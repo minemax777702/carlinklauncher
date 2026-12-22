@@ -17,6 +17,7 @@ import android.widget.TextView;
 public final class Dashboard extends Activity {
     private static final int REQUEST_EMULATOR_LOCATION = 71;
     private static final int REQUEST_BLUETOOTH_STATUS = 72;
+    private ConnectionHome connectionHome;
     private Button bluetoothStatus;
     private Button signalPermission;
 
@@ -90,8 +91,8 @@ public final class Dashboard extends Activity {
             }
             return;
         }
-        setContentView(createPanel(this));
-        WidgetSetupActivity.offerInitialSetup(this);
+        connectionHome = new ConnectionHome(this, false);
+        setContentView(connectionHome);
         if (getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
                 && getSharedPreferences("wireless", MODE_PRIVATE).getBoolean("enabled", false)
                 && !WifiLinkService.Companion.getActive()
@@ -207,6 +208,9 @@ public final class Dashboard extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 42 && connectionHome != null) {
+            connectionHome.permissionResult(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+        }
         if (requestCode == REQUEST_EMULATOR_LOCATION) startEmulator();
         if (requestCode == REQUEST_BLUETOOTH_STATUS && bluetoothStatus != null
                 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {

@@ -639,6 +639,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "list" to "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01",
             "traffic-cone" to "M9.3 7l-4.3 13 M14.7 7l4.3 13 M9.3 7l1.5-4.3a1.3 1.3 0 0 1 2.4 0L14.7 7 M8 11h8 M6.5 15h11 M3 20h18v2H3z",
             "bluetooth" to "M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11",
+            "usb" to "M12 17v-14 M9 6l3-3 3 3 M12 14l-6-4V8 M12 16l6-4V9 M5 7a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 M17 7h2v2h-2z M10 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
             "wifi" to "M2 8.82a15 15 0 0 1 20 0 M5 12.86a10 10 0 0 1 14 0 M8.5 16.5a5 5 0 0 1 7 0 M12 20h.01",
             "signal-zero" to "M2 20h.01",
             "signal-low" to "M2 20h.01 M7 20v-4",

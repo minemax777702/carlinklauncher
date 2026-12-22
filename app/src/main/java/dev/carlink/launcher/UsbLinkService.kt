@@ -62,6 +62,7 @@ class UsbLinkService : Service() {
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, notification("Подключение"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (!wakeLock.isHeld) wakeLock.acquire()
         if (session != null && accessory == device) return START_NOT_STICKY
+        active = true
         accessory = device
         attempt = 0
         generation++
@@ -113,11 +114,17 @@ class UsbLinkService : Service() {
     }
 
     private fun update(message: String) {
+        status = message
+        if (message.contains("видеопоток активен")) streaming = true
+        else if (message.startsWith("Переподключение") || message == "CarbitLink: подключение") streaming = false
         android.util.Log.i("CarLinkUSB", message)
         getSystemService(NotificationManager::class.java).notify(ID, notification(message))
     }
 
     override fun onDestroy() {
+        active = false
+        streaming = false
+        status = "Отключено"
         stopped = true
         generation++
         main.removeCallbacksAndMessages(null)
@@ -134,6 +141,12 @@ class UsbLinkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile var active = false
+            private set
+        @Volatile var streaming = false
+            private set
+        @Volatile var status = "Отключено"
+            private set
         private const val CHANNEL = "carlink_usb"
         private const val ID = 10922
         private const val ACTION_STOP = "dev.carlink.launcher.STOP_USB"
