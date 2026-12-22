@@ -16,6 +16,8 @@ import android.widget.TextView;
 
 public final class Dashboard extends Activity {
     private static final int REQUEST_EMULATOR_LOCATION = 71;
+    private static final int REQUEST_BLUETOOTH_STATUS = 72;
+    private Button bluetoothStatus;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -62,6 +64,15 @@ public final class Dashboard extends Activity {
         status.setText("Экран автомобиля работает отдельно от экрана смартфона.");
         status.setGravity(Gravity.CENTER);
         layout.addView(status);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            bluetoothStatus = new Button(this);
+            bluetoothStatus.setText("Разрешить отображение статуса Bluetooth");
+            bluetoothStatus.setVisibility(checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                    == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);
+            bluetoothStatus.setOnClickListener(view -> requestPermissions(
+                    new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
+            layout.addView(bluetoothStatus);
+        }
         Button stop = new Button(this);
         stop.setText("Отключить эмулятор");
         stop.setOnClickListener(view -> {
@@ -75,6 +86,10 @@ public final class Dashboard extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_EMULATOR_LOCATION) startEmulator();
+        if (requestCode == REQUEST_BLUETOOTH_STATUS && bluetoothStatus != null
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+            bluetoothStatus.setVisibility(View.GONE);
+        }
     }
 
     static View createPanel(Context context) {

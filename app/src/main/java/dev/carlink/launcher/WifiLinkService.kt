@@ -50,6 +50,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     private fun restartDiscovery() {
+        streaming = false
         epoch++
         main.removeCallbacksAndMessages(null)
         hello?.interrupt()
@@ -91,7 +92,11 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         current = Session(this, { message -> main.post {
             if (!stopped && session === current) {
                 report(message)
-                if (message.contains("видеопоток активен")) { connecting = false; main.removeCallbacks(timeout) }
+                if (message.contains("видеопоток активен")) {
+                    streaming = true
+                    connecting = false
+                    main.removeCallbacks(timeout)
+                }
             }
         } }, { reason -> main.post { if (!stopped && session === current) retry(reason) } })
         session = current
@@ -118,6 +123,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
 
     private fun retry(reason: String) {
         if (stopped) return
+        streaming = false
         report("Переподключение: $reason")
         connecting = false
         val old = session
@@ -149,6 +155,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     override fun onDestroy() {
         stopped = true
         active = false
+        streaming = false
         status = "Отключено"
         peers = emptyList()
         main.removeCallbacksAndMessages(null)
@@ -167,6 +174,8 @@ class WifiLinkService : Service(), WirelessLink.Listener {
 
     companion object {
         @Volatile var active = false
+            private set
+        @Volatile var streaming = false
             private set
         @Volatile var peers: List<NearbyDevice> = emptyList()
             private set

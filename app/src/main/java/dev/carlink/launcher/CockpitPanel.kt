@@ -36,8 +36,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val accent = 0xffa5ddff.toInt()
     private val uiScale = minOf(resources.displayMetrics.widthPixels / 960f, resources.displayMetrics.heightPixels / 540f).coerceIn(0.7f, 3f)
     private val host get() = WidgetRuntime.host(context)
-    private val battery = BatteryIcon(context)
-    private val clock = TextClock(context)
+    private val hud = PhoneHud(context,uiScale)
+    private val pages = LinearLayout(context).apply { orientation=HORIZONTAL }
     private val linkState = label("", 13f, muted)
     private val musicTitle = label("Яндекс Музыка", 22f)
     private val artist = label("", 16f, muted)
@@ -147,14 +147,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     
     init {
         orientation=HORIZONTAL
-        setBackgroundColor(Color.BLACK)
-        setPadding(0,dp(4),dp(4),dp(4))
+        setBackgroundColor(0xff080b0f.toInt())
+        setPadding(0,0,dp(5),dp(5))
         val dock=vertical().apply { gravity=Gravity.CENTER_HORIZONTAL }
         addView(dock,LayoutParams(dp(74),-1))
-        clock.format24Hour="HH:mm"; clock.format12Hour="HH:mm"
-        clock.setTextColor(ink); clock.setTextSize(0,19f*uiScale)
-        dock.addView(clock)
-        dock.addView(battery,LayoutParams(dp(62),dp(26)))
+        dock.setPadding(0,dp(43),0,0)
         fun item(icon:String,name:String,action:()->Unit) {
             val b=button(icon,name,action)
 
@@ -170,14 +167,23 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         item("music","Музыка"){showPage(2)}
         item("settings","Настройки"){showPage(3)}
         item("phone","Телефон"){launch(Intent(Intent.ACTION_DIAL))}
-        addView(musicCard,LayoutParams(0,-1,32f))
-        addView(mapCard,LayoutParams(0,-1,68f))
-        addView(settings,LayoutParams(0,-1,1f))
+        addView(LinearLayout(context).apply {
+            orientation=VERTICAL
+            addView(hud,LayoutParams(-1,dp(43)))
+            addView(pages,LayoutParams(-1,0,1f))
+        }, LayoutParams(0,-1,1f))
+        pages.addView(musicCard,LayoutParams(0,-1,32f))
+        pages.addView(mapCard,LayoutParams(0,-1,68f))
+        pages.addView(settings,LayoutParams(0,-1,1f))
         settings.addView(label("Настройки",26f))
         settings.addView(linkState)
         settings.addView(control("Переподключить 2ГИС") { home(); hostCheck.start() },LayoutParams(-1,dp(52)))
         settings.addView(control("Доступ к уведомлениям"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))},LayoutParams(-1,dp(52)))
         settings.addView(control("Wi-Fi Direct"){launch(Intent(context,WifiLinkActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(16)})
+        settings.addView(control("Разрешения смартфона"){
+            launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:"+context.packageName)))
+        },LayoutParams(-1,dp(52)).apply{topMargin=dp(8)})
 
         for(card in listOf(mapCard,musicCard)){
             card.clipToOutline=true
@@ -304,7 +310,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private fun refresh() {
-        battery.invalidate()
+        hud.refresh(hostCheck.hasFreshLocation())
         linkState.text = if (WifiLinkService.active) WifiLinkService.status else ""
         updateWidgets()
         val hint = NowPlayingService.hint
@@ -420,30 +426,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         super.onDetachedFromWindow()
     }
 
-    private class BatteryIcon(context: Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun onDraw(canvas: Canvas) {
-            val battery = context.getSystemService(BatteryManager::class.java)
-            val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            val percent = level.takeIf { it in 0..100 }
-            canvas.save()
-            canvas.scale(width / 85f, height / 34f)
-            paint.color = 0xffa4afbf.toInt(); paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.8f
-            canvas.drawRoundRect(2f, 9f, 31f, 25f, 4f, 4f, paint)
-            paint.style = Paint.Style.FILL
-            canvas.drawRoundRect(32f, 14f, 35f, 20f, 1f, 1f, paint)
-            paint.color = if ((percent ?: 100) <= 15) 0xffff776c.toInt() else 0xffa5ddff.toInt()
-            percent?.let { canvas.drawRoundRect(5f, 12f, 5f + 23f * it / 100f, 22f, 2f, 2f, paint) }
-            if (battery.isCharging) {
-                paint.color = 0xfff0f3f8.toInt()
-                val bolt = Path().apply { moveTo(18f, 9f); lineTo(12f, 18f); lineTo(17f, 18f); lineTo(15f, 26f); lineTo(23f, 15f); lineTo(18f, 15f); close() }
-                canvas.drawPath(bolt, paint)
-            }
-            paint.color = 0xfff0f3f8.toInt(); paint.textSize = 15f
-            canvas.drawText(percent?.let { "$it%" } ?: "—", 41f, 23f, paint)
-            canvas.restore()
-        }
-    }
+
 }
 
 /** One listener per widget host ID. The car display has priority while attached. */
@@ -480,7 +463,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 */
-private class Lucide(name:String,private val size:Int):android.graphics.drawable.Drawable(){
+internal class Lucide(name:String,private val size:Int):android.graphics.drawable.Drawable(){
     private val path=androidx.core.graphics.PathParser.createPathFromPathData(paths.getValue(name))!!
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
         color=Color.WHITE; style=Paint.Style.STROKE; strokeWidth=2f
@@ -506,6 +489,23 @@ private class Lucide(name:String,private val size:Int):android.graphics.drawable
             "settings" to "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
             "phone" to "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
             "locate-fixed" to "M2 12h3 M19 12h3 M12 2v3 M12 19v3 M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
+            "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
+            "chevron-left" to "M15 18l-6-6 6-6",
+            "plus" to "M12 5v14 M5 12h14",
+            "minus" to "M5 12h14",
+            "bookmark" to "M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z",
+            "history" to "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5 M12 7v5l4 2",
+            "circle-x" to "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20 M15 9l-6 6 M9 9l6 6",
+            "route" to "M6 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M18 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M8 18h8.5a3 3 0 0 0 0-6h-9a3 3 0 0 1 0-6H16",
+            "list" to "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01",
+            "traffic-cone" to "M9.3 7l-4.3 13 M14.7 7l4.3 13 M9.3 7l1.5-4.3a1.3 1.3 0 0 1 2.4 0L14.7 7 M8 11h8 M6.5 15h11 M3 20h18v2H3z",
+            "bluetooth" to "M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11",
+            "wifi" to "M2 8.82a15 15 0 0 1 20 0 M5 12.86a10 10 0 0 1 14 0 M8.5 16.5a5 5 0 0 1 7 0 M12 20h.01",
+            "signal-zero" to "M2 20h.01",
+            "signal-low" to "M2 20h.01 M7 20v-4",
+            "signal-medium" to "M2 20h.01 M7 20v-4 M12 20v-8",
+            "signal-high" to "M2 20h.01 M7 20v-4 M12 20v-8 M17 20V8",
+            "signal" to "M2 20h.01 M7 20v-4 M12 20v-8 M17 20V8 M22 20V4",
             "move" to "M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3",
             "skip-back" to "M19 20 9 12 19 4 19 20Z M5 19L5 5",
             "skip-forward" to "M5 4 15 12 5 20 5 4Z M19 5L19 19",
@@ -516,6 +516,8 @@ private class Lucide(name:String,private val size:Int):android.graphics.drawable
 }
 
 private class MapsCheck(private val ctx:Context){
+    private val mapScale=minOf(ctx.resources.displayMetrics.widthPixels/960f,ctx.resources.displayMetrics.heightPixels/540f).coerceIn(0.75f,2f)
+    private fun mp(value:Int)=(value*mapScale+0.5f).toInt().coerceAtLeast(1)
     val status=TextView(ctx).apply { setTextColor(Color.WHITE); maxLines=3 }
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
     private var connection:ServiceConnection?=null
@@ -532,6 +534,11 @@ private class MapsCheck(private val ctx:Context){
     private var frameFingerprint=0L
     @Volatile private var lastGpsAt=0L
     private var currentLocation:android.location.Location?=null
+    fun hasFreshLocation():Boolean {
+        val location=currentLocation ?: return false
+        val age=android.os.SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
+        return age in 0L..30_000_000_000L
+    }
     private var localLocationListener:android.location.LocationListener?=null
     private fun useLocation(location:android.location.Location,fromProvider:Boolean){
         if(fromProvider){
@@ -1009,11 +1016,11 @@ private class MapsCheck(private val ctx:Context){
         updateGpsIndicator()
         fitMapControls()
         requestMapAreas()
-        val width=(if(gridMode)panel.width-114 else minOf(560,(panel.width*(if(activeSearch!=null)0.73f else 0.55f)).toInt())).coerceAtLeast(1)
+        val width=(if(gridMode)panel.width-mp(75) else minOf(mp(400),(panel.width*(if(activeSearch!=null)0.73f else 0.52f)).toInt())).coerceAtLeast(1)
         val current=scroll.layoutParams as FrameLayout.LayoutParams
-        if(current.width!=width || current.bottomMargin!=keyboardHeight+14){
+        if(current.width!=width || current.bottomMargin!=keyboardHeight+mp(10)){
             scroll.layoutParams=FrameLayout.LayoutParams(width,-2,Gravity.TOP or Gravity.START).apply{
-                setMargins(14,14,0,keyboardHeight+14)
+                setMargins(mp(10),mp(10),0,keyboardHeight+mp(10))
             }
         }
     }
@@ -1097,22 +1104,44 @@ private class MapsCheck(private val ctx:Context){
             }
         }
     }
-    private fun tile()=android.graphics.drawable.GradientDrawable().apply{
-        cornerRadius=20f;setColor(0xf21d242b.toInt());setStroke(1,0x33ffffff)
+    private fun tile(color:Int=0xf019222b.toInt(),radius:Int=16)=GradientDrawable().apply{
+        cornerRadius=mp(radius).toFloat()
+        setColor(color)
+        setStroke(1,0x337d93a3)
+    }
+    private fun actionBackground(side:Boolean,primary:Boolean=false,danger:Boolean=false):android.graphics.drawable.Drawable{
+        val radius=if(side)18 else 14
+        val normal=when{
+            primary->0xffa5ddff.toInt()
+            danger->0xf04b2930.toInt()
+            else->0xf019222b.toInt()
+        }
+        val states=android.graphics.drawable.StateListDrawable().apply{
+            addState(intArrayOf(-android.R.attr.state_enabled),tile(0xe01a2128.toInt(),radius))
+            addState(intArrayOf(android.R.attr.state_activated),tile(0xf03b5669.toInt(),radius))
+            addState(intArrayOf(),tile(normal,radius))
+        }
+        return android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(if(primary)0x28000000 else 0x44a5ddff),states,null
+        )
     }
     init{
         panel.setBackgroundColor(0xff14191e.toInt())
         panel.addView(loader,FrameLayout.LayoutParams(54,54,Gravity.CENTER))
-        panel.addView(scroll,FrameLayout.LayoutParams(300,-2).apply{setMargins(14,14,0,14)})
+        panel.addView(scroll,FrameLayout.LayoutParams(300,-2).apply{setMargins(mp(10),mp(10),0,mp(10))})
         scroll.setOnScrollChangeListener{_,_,_,_,_->reportVisibleItems()}
         scroll.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->reportVisibleItems();requestMapAreas()}
-        panel.addView(android.widget.ScrollView(ctx).apply{addView(controls)},FrameLayout.LayoutParams(84,-2,Gravity.END or Gravity.CENTER_VERTICAL).apply{setMargins(0,10,12,10)})
+        panel.addView(android.widget.ScrollView(ctx).apply{
+            isVerticalScrollBarEnabled=false
+            overScrollMode=View.OVER_SCROLL_NEVER
+            addView(controls)
+        },FrameLayout.LayoutParams(mp(55),-2,Gravity.END or Gravity.CENTER_VERTICAL).apply{setMargins(0,mp(9),mp(10),mp(9))})
         routeCard.addView(routeManeuver,LinearLayout.LayoutParams(-1,-2))
         routeCard.addView(routeLanes,LinearLayout.LayoutParams(-1,64))
         routeCard.addView(routeEstimate,LinearLayout.LayoutParams(-1,-2))
         panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)})
         routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
-        panel.addView(gpsIndicator,FrameLayout.LayoutParams(104,76,Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,110,14)})
+        panel.addView(gpsIndicator,FrameLayout.LayoutParams(mp(86),mp(63),Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,mp(75),mp(10))})
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
     }
@@ -1127,15 +1156,28 @@ private class MapsCheck(private val ctx:Context){
             }.getOrNull()
         return drawable?.mutate()?.apply{setBounds(0,0,42,42)}
     }
-    private fun key(parent:LinearLayout,title:String,image:Any?=null,action:()->Unit):View{
+    private fun key(parent:LinearLayout,title:String,image:Any?=null,semanticIcon:String?=null,action:()->Unit):View{
         val side=parent===controls
         val displayTitle=RoutePresentation.localize(title)
-        val glyph=icon(image)
+        val mapped=semanticIcon ?: MapActionGlyph.resolve(displayTitle)
+        val primary=!side && displayTitle=="Найти"
+        val danger=displayTitle=="Завершить"
+        val ink=when{
+            primary->0xff102432.toInt()
+            danger->0xffffc5cc.toInt()
+            else->0xffeaf0f4.toInt()
+        }
+        val glyph=mapped?.let{Lucide(it,mp(if(side)26 else 22)).apply{
+            setBounds(0,0,mp(if(side)26 else 22),mp(if(side)26 else 22))
+            colorFilter=PorterDuffColorFilter(ink,PorterDuff.Mode.SRC_IN)
+        }} ?: icon(image)?.apply {
+            setBounds(0,0,mp(if(side)26 else 24),mp(if(side)26 else 24))
+        }
         val view:View=if(side && glyph!=null){
             ImageButton(ctx).apply{
                 setImageDrawable(glyph)
                 scaleType=ImageView.ScaleType.FIT_CENTER
-                setPadding(16,16,16,16)
+                setPadding(mp(13),mp(13),mp(13),mp(13))
                 contentDescription=displayTitle
                 stateListAnimator=null
             }
@@ -1144,36 +1186,40 @@ private class MapsCheck(private val ctx:Context){
             isAllCaps=false;minWidth=0;stateListAnimator=null
             contentDescription=displayTitle
             text=displayTitle
-            gravity=if(side)Gravity.CENTER else Gravity.CENTER_VERTICAL
-            setTextColor(if(title=="Найти" || title=="Поиск")0xffabe0ff.toInt() else Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,if(side)32f else 28f)
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            gravity=if(side || primary)Gravity.CENTER else Gravity.CENTER_VERTICAL
+            setTextColor(ink)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(side)24 else 19).toFloat())
             if(glyph!=null){
                 setCompoundDrawables(glyph,null,null,null)
-                compoundDrawablePadding=12
+                compoundDrawablePadding=mp(10)
             }
-            if(side)setPadding(0,0,0,0)else setPadding(18,12,16,12)
-            minHeight=if(side)0 else 72
+            if(side)setPadding(0,0,0,0)else setPadding(mp(14),mp(10),mp(12),mp(10))
+            minHeight=if(side)0 else mp(50)
+            maxLines=if(side)2 else 4
         }
-        view.background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55abe0ff),tile(),null)
+        view.background=actionBackground(side,primary,danger)
         view.setOnClickListener{
             android.util.Log.i("CarLinkMaps","Нажатие: "+title.takeIf{side}.orEmpty())
             runCatching{action()}.onFailure{showActionError(title,it)}
         }
-        parent.addView(view,LinearLayout.LayoutParams(-1,if(side)72 else -2).apply{bottomMargin=7})
+        parent.addView(view,LinearLayout.LayoutParams(-1,if(side)mp(54) else -2).apply{bottomMargin=mp(6)})
         return view
     }
     private fun fitMapControls(){
         val count=controls.childCount
         if(count==0 || panel.height<=0)return
-        val height=((panel.height-20-4*count)/count).coerceIn(48,76)
+        val gap=mp(6)
+        val height=((panel.height-mp(18)-gap*count)/count).coerceIn(mp(48),mp(55))
         for(i in 0 until count){
             val child=controls.getChildAt(i)
             val layout=child.layoutParams as LinearLayout.LayoutParams
-            if(layout.height!=height || layout.bottomMargin!=4){
+            if(layout.height!=height || layout.bottomMargin!=gap){
                 layout.height=height
-                layout.bottomMargin=4
+                layout.bottomMargin=gap
                 child.layoutParams=layout
             }
+            child.alpha=if(child.isEnabled)1f else 0.48f
             if(child is ImageButton){
                 val padding=(height*0.22f).toInt()
                 child.setPadding(padding,padding,padding,padding)
@@ -1186,12 +1232,13 @@ private class MapsCheck(private val ctx:Context){
             text=RoutePresentation.localize(title)
             isAllCaps=false
             setTextColor(if(enabled)Color.WHITE else 0xff82909b.toInt())
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,27f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(19).toFloat())
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             gravity=Gravity.CENTER_VERTICAL
-            setPadding(18,12,16,12)
-            compoundDrawablePadding=14
-            minHeight=74
-            background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55abe0ff),tile(),null)
+            setPadding(mp(14),mp(10),mp(12),mp(10))
+            compoundDrawablePadding=mp(10)
+            minHeight=mp(53)
+            background=actionBackground(false)
             buttonTintList=android.content.res.ColorStateList(
                 arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf()),
                 intArrayOf(0xff66717c.toInt(),0xffabe0ff.toInt(),0xffc7d0d8.toInt())
@@ -1209,7 +1256,7 @@ private class MapsCheck(private val ctx:Context){
                 }
             }
         }
-        menu.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=7})
+        menu.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=mp(6)})
     }
     private fun render(wrapper:TemplateWrapper){
         val t=wrapper.template
@@ -1273,7 +1320,13 @@ private class MapsCheck(private val ctx:Context){
             }.getOrDefault("")
             val mapButtonName=if(title.isNotBlank())title else "№${controls.childCount+1} [$iconId]"
             val locate=mapButton && isLocationAction(title,resourceName,t.javaClass.simpleName,controls.childCount+1,iconId)
-            val view=key(parent,if(locate)"Моё местоположение" else name,a.icon){
+            val glyph=when{
+                locate->"locate-fixed"
+                isPan->"move"
+                isBack->"chevron-left"
+                else->MapActionGlyph.resolve(title,resourceName)
+            }
+            val view=key(parent,if(locate)"Моё местоположение" else name,a.icon,glyph){
                 when{
                     isBack->goBack()
                     isPan && panDelegate!=null->{
@@ -1291,16 +1344,9 @@ private class MapsCheck(private val ctx:Context){
                     else->click?.sendClick(if(mapButton)mapActionCallback(mapButtonName,locate) else actionDone(title.ifBlank{"Кнопка карты"}))
                 }
             }
-            if(isPan && a.icon==null && view is Button){
-                view.text=""
-                view.setCompoundDrawables(null,Lucide("move",38).apply{setBounds(0,0,38,38)},null,null)
-            }
-            if(locate && view is ImageButton){
-                view.setImageDrawable(Lucide("locate-fixed",42))
-                view.contentDescription="Моё местоположение"
-            }
             view.isEnabled=a.isEnabled
-            if(isPan && panMode)view.backgroundTintList=android.content.res.ColorStateList.valueOf(0xff385268.toInt())
+            view.alpha=if(a.isEnabled)1f else 0.48f
+            view.isActivated=isPan && panMode
         }
         fun actions(obj:Any?,target:LinearLayout?=null){
             (obj as? List<*>)?.filterIsInstance<Action>()?.forEach{action(it,target)}
@@ -1342,8 +1388,8 @@ private class MapsCheck(private val ctx:Context){
         fun note(value:Any?){
             if(value==null)return
             menu.addView(TextView(ctx).apply{
-                text=RoutePresentation.localize(value.toString());setTextColor(Color.WHITE);background=tile()
-                setPadding(20,16,20,16);setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,21f)
+                text=RoutePresentation.localize(value.toString());setTextColor(0xffc7d1dc.toInt());background=tile()
+                setPadding(mp(14),mp(11),mp(14),mp(11));setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(17).toFloat())
             })
         }
         val providerMessage=read(content,"getMessage")
@@ -1418,14 +1464,19 @@ private class MapsCheck(private val ctx:Context){
             }
             val cursor=searchField?.selectionStart?.coerceIn(0,query.length) ?: query.length
             val field=EditText(ctx).apply{
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,28f)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(20).toFloat())
                 hint=search.searchHint ?: "Куда?"
                 setSingleLine()
                 showSoftInputOnFocus=false
                 imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
                 background=tile()
-                setPadding(18,12,18,12)
-                setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY)
+                setPadding(mp(14),mp(10),mp(14),mp(10))
+                setCompoundDrawables(Lucide("search",mp(22)).apply{
+                    setBounds(0,0,mp(22),mp(22))
+                    colorFilter=PorterDuffColorFilter(0xffa4afbf.toInt(),PorterDuff.Mode.SRC_IN)
+                },null,null,null)
+                compoundDrawablePadding=mp(10)
+                setTextColor(0xffeaf0f4.toInt());setHintTextColor(0xffa4afbf.toInt())
                 setText(query);setSelection(cursor)
                 setOnClickListener{showKeyboard(true)}
                 setOnEditorActionListener{_,_,_->submitSearch();true}
@@ -1442,7 +1493,7 @@ private class MapsCheck(private val ctx:Context){
                 }
                 override fun afterTextChanged(s:android.text.Editable?){}
             })
-            menu.addView(field,0,LinearLayout.LayoutParams(-1,72).apply{bottomMargin=8})
+            menu.addView(field,0,LinearLayout.LayoutParams(-1,mp(54)).apply{bottomMargin=mp(6)})
             key(menu,"Найти"){submitSearch()}
             android.util.Log.i("CarLinkMaps","Результаты поиска: ${search.itemList?.items?.size ?: 0}; загрузка: ${search.isLoading}")
             if(!search.isLoading && !search.itemList?.items.isNullOrEmpty() &&
