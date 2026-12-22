@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'dev.carlink.launcher'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'dev.carlink.launcher'
+  minSdk 29
+  targetSdk 35
+  versionCode 1
+  versionName '0.1'
+ }
+}
