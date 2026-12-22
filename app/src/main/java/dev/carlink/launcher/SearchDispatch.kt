@@ -43,11 +43,15 @@ internal class SearchDispatch {
         }
     }
 
-    fun next(): Command? {
+    fun hasPendingChange(): Boolean = delivered != input || inFlight?.kind == Kind.CHANGE
+
+    fun hasPendingSubmit(): Boolean = submitRequested
+
+    fun next(allowSubmit: Boolean = true): Command? {
         if (inFlight != null || failed == input) return null
         val kind = when {
             delivered != input -> Kind.CHANGE
-            submitRequested -> Kind.SUBMIT
+            submitRequested && allowSubmit -> Kind.SUBMIT
             else -> return null
         }
         if (kind == Kind.SUBMIT) submitRequested = false

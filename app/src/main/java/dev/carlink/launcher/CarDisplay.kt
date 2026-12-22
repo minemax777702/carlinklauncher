@@ -26,6 +26,8 @@ internal class CarDisplay(context: Context, surface: Surface, width: Int, height
         try {
             panel = Dashboard.createPanel(window.context)
             window.setContentView(panel)
+            // Applies only to this private, own-content virtual display.
+            window.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
             window.show()
         } catch (e: Exception) {
             runCatching { window.dismiss() }

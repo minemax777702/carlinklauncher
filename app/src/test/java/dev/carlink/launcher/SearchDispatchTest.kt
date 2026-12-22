@@ -21,6 +21,18 @@ class SearchDispatchTest {
         assertNull(search.next())
     }
 
+    @Test fun submittingCanWaitForSearchTextToSettle() {
+        val search=SearchDispatch()
+        search.start("",false)
+        search.submit("Москва")
+        val change=search.next(allowSubmit=false)!!
+        assertEquals(SearchDispatch.Kind.CHANGE,change.kind)
+        search.complete(change,true)
+        assertTrue(search.hasPendingSubmit())
+        assertNull(search.next(allowSubmit=false))
+        assertEquals(SearchDispatch.Kind.SUBMIT,search.next(allowSubmit=true)!!.kind)
+    }
+
     @Test fun newerTextSupersedesBusyRequest() {
         val search=SearchDispatch()
         search.start("",false)

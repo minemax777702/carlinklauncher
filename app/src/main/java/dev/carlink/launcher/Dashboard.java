@@ -1,136 +1,80 @@
 package dev.carlink.launcher;
 
+import android.Manifest;
 import android.app.Activity;
-import android.media.*;
-import android.view.*;
-import android.os.SystemClock;
-import java.net.*;
-import java.io.*;
 import android.content.Context;
-import android.media.AudioManager;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
-import android.view.KeyEvent;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.TextClock;
+import android.widget.TextView;
 
 public final class Dashboard extends Activity {
+    private static final int REQUEST_EMULATOR_LOCATION = 71;
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        boolean emulator = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                && getIntent().getBooleanExtra("emulator", false);
+        if (emulator) {
+            showEmulatorStatus();
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                    && !getPreferences(MODE_PRIVATE).getBoolean("emulator_location_requested", false)) {
+                getPreferences(MODE_PRIVATE).edit().putBoolean("emulator_location_requested", true).apply();
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST_EMULATOR_LOCATION);
+            } else {
+                startEmulator();
+            }
+            return;
+        }
         setContentView(createPanel(this));
         WidgetSetupActivity.offerInitialSetup(this);
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-                && getIntent().getBooleanExtra("emulator", false)) {
-            new Thread(this::serve).start();
-        } else if (getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
+        if (getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
                 && getSharedPreferences("wireless", MODE_PRIVATE).getBoolean("enabled", false)
                 && !WifiLinkService.Companion.getActive()
-                && checkSelfPermission(android.os.Build.VERSION.SDK_INT >= 33
-                    ? "android.permission.NEARBY_WIFI_DEVICES" : android.Manifest.permission.ACCESS_FINE_LOCATION)
-                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            startForegroundService(new android.content.Intent(this, WifiLinkService.class));
+                && checkSelfPermission(Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.NEARBY_WIFI_DEVICES : Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED) {
+            startForegroundService(new Intent(this, WifiLinkService.class));
         }
     }
 
-    private volatile ServerSocket listener;
-    private volatile Socket peer;
-    private volatile boolean stopped;
-    private long start;
-
-    @Override protected void onDestroy() {
-        stopped = true;
-        try { if (listener != null) listener.close(); } catch (IOException ignored) {}
-        try { if (peer != null) peer.close(); } catch (IOException ignored) {}
-        super.onDestroy();
+    private void startEmulator() {
+        startForegroundService(new Intent(this, EmulatorLinkService.class));
     }
 
-    private void serve() {
-        try (ServerSocket server = new ServerSocket(38765, 1, InetAddress.getByName("127.0.0.1"))) {
-            listener = server;
-            while (!stopped) {
-                try (Socket client = server.accept()) {
-                    peer = client;
-                    if (stopped) return;
-                    stream(client);
-                } catch (Exception e) {
-                    if (!stopped) android.util.Log.w("CarLink", "Session ended", e);
-                }
-            }
-        } catch (IOException e) {
-            android.util.Log.e("CarLink", "Cannot listen", e);
-        }
+    private void showEmulatorStatus() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        TextView title = new TextView(this);
+        title.setText("CarLink · эмулятор ГУ");
+        title.setTextSize(24);
+        layout.addView(title);
+        TextView status = new TextView(this);
+        status.setText("Экран автомобиля работает отдельно от экрана смартфона.");
+        status.setGravity(Gravity.CENTER);
+        layout.addView(status);
+        Button stop = new Button(this);
+        stop.setText("Отключить эмулятор");
+        stop.setOnClickListener(view -> {
+            stopService(new Intent(this, EmulatorLinkService.class));
+            finish();
+        });
+        layout.addView(stop);
+        setContentView(layout);
     }
 
-    private void stream(Socket client) throws IOException {
-        MediaCodec codec = MediaCodec.createEncoderByType("video/avc");
-        Surface surface = null;
-        try {
-            MediaFormat format = MediaFormat.createVideoFormat("video/avc",1280,720);
-            format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-            format.setInteger(MediaFormat.KEY_BIT_RATE,3000000);
-            format.setInteger(MediaFormat.KEY_FRAME_RATE,30);
-            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
-            format.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-            codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
-            surface = codec.createInputSurface();
-            codec.start();
-            Surface target = surface;
-            View root = findViewById(android.R.id.content);
-            new Thread(() -> readTouches(client,root)).start();
-            DataOutputStream out = new DataOutputStream(client.getOutputStream());
-            ByteArrayOutputStream packet = new ByteArrayOutputStream();
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            while (!stopped && !client.isClosed()) {
-                runOnUiThread(() -> {
-                    if (!target.isValid() || root.getWidth()==0 || root.getHeight()==0) return;
-                    android.graphics.Canvas canvas = target.lockHardwareCanvas();
-                    try {
-                        canvas.scale(1280f/root.getWidth(),720f/root.getHeight());
-                        root.draw(canvas);
-                    } finally { target.unlockCanvasAndPost(canvas); }
-                });
-                SystemClock.sleep(33);
-                int index;
-                while ((index=codec.dequeueOutputBuffer(info,0))>=0) {
-                    byte[] data = new byte[info.size];
-                    codec.getOutputBuffer(index).get(data);
-                    codec.releaseOutputBuffer(index,false);
-                    packet.write(data);
-                    if (packet.size()>8388608) throw new IOException("Oversized AVC frame");
-                    if ((info.flags & (MediaCodec.BUFFER_FLAG_CODEC_CONFIG | MediaCodec.BUFFER_FLAG_PARTIAL_FRAME)) != 0 || packet.size()==0) continue;
-                    out.writeInt(packet.size());
-                    packet.writeTo(out);
-                    packet.reset();
-                }
-            }
-        } finally {
-            if (surface != null) surface.release();
-            codec.release();
-        }
-    }
-
-    private void readTouches(Socket client, View root) {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream()))) {
-            String line;
-            while ((line=reader.readLine())!=null) {
-                String[] parts=line.split(" ");
-                int action=Integer.parseInt(parts[0]);
-                int x=Integer.parseInt(parts[1]), y=Integer.parseInt(parts[2]);
-                if (action<0 || action>2 || x<0 || x>=1280 || y<0 || y>=720) continue;
-                runOnUiThread(() -> {
-                    long now=SystemClock.uptimeMillis();
-                    if (action==0) start=now;
-                    MotionEvent event=MotionEvent.obtain(start,now,action,x*root.getWidth()/1280f,y*root.getHeight()/720f,0);
-                    root.dispatchTouchEvent(event);
-                    event.recycle();
-                });
-            }
-        } catch (Exception e) {
-            android.util.Log.d("CarLink","Input disconnected",e);
-        } finally {
-            try { client.close(); } catch (IOException ignored) {}
-        }
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_EMULATOR_LOCATION) startEmulator();
     }
 
     static View createPanel(Context context) {

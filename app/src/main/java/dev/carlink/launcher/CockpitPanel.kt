@@ -2,6 +2,7 @@ package dev.carlink.launcher
 
 import android.app.ActivityOptions
 import androidx.car.app.*
+import androidx.car.app.constraints.IConstraintHost
 import androidx.car.app.serialization.Bundleable
 import androidx.car.app.model.Distance
 import androidx.car.app.navigation.model.NavigationTemplate
@@ -504,6 +505,7 @@ private class Lucide(name:String,private val size:Int):android.graphics.drawable
             "music" to "M9 18V5l12-2v13 M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
             "settings" to "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
             "phone" to "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
+            "locate-fixed" to "M2 12h3 M19 12h3 M12 2v3 M12 19v3 M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
             "move" to "M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3",
             "skip-back" to "M19 20 9 12 19 4 19 20Z M5 19L5 5",
             "skip-forward" to "M5 4 15 12 5 20 5 4Z M19 5L19 19",
@@ -529,6 +531,92 @@ private class MapsCheck(private val ctx:Context){
     private var frameSerial=0L
     private var frameFingerprint=0L
     @Volatile private var lastGpsAt=0L
+    private var currentLocation:android.location.Location?=null
+    private var localLocationListener:android.location.LocationListener?=null
+    private fun useLocation(location:android.location.Location,fromProvider:Boolean){
+        if(fromProvider){
+            lastGpsAt=android.os.SystemClock.elapsedRealtime()
+        }
+        val present=currentLocation
+        if(present==null || location.elapsedRealtimeNanos>=present.elapsedRealtimeNanos){
+            currentLocation=android.location.Location(location)
+            updateGpsIndicator()
+        }
+    }
+    private fun startPhoneLocation(){
+        val manager=ctx.getSystemService(android.location.LocationManager::class.java)
+        val fine=ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED
+        val coarse=ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED
+        if(!fine && !coarse)return
+        val listener=object:android.location.LocationListener{
+            override fun onLocationChanged(location:android.location.Location){useLocation(location,false)}
+            override fun onProviderEnabled(provider:String){}
+            override fun onProviderDisabled(provider:String){}
+            override fun onStatusChanged(provider:String?,status:Int,extras:android.os.Bundle?){}
+        }
+        localLocationListener=listener
+        val providers=if(fine)listOf(android.location.LocationManager.GPS_PROVIDER,android.location.LocationManager.NETWORK_PROVIDER)
+            else listOf(android.location.LocationManager.NETWORK_PROVIDER)
+        for(provider in providers)runCatching{
+            if(manager.isProviderEnabled(provider)){
+                manager.getLastKnownLocation(provider)?.let{useLocation(it,false)}
+                manager.requestLocationUpdates(provider,1000L,0f,listener,handler.looper)
+            }
+        }.onFailure{android.util.Log.w("CarLinkMaps","GPS смартфона: $provider",it)}
+    }
+    private fun stopPhoneLocation(){
+        localLocationListener?.let{listener->
+            runCatching{ctx.getSystemService(android.location.LocationManager::class.java).removeUpdates(listener)}
+        }
+        localLocationListener=null
+    }
+    private var visibleMapArea:Rect?=null
+    private var locateSerial=0L
+    private val gpsExpiry=Runnable{updateGpsIndicator()}
+    private val resultRefresh=Runnable{if(connection!=null)refresh()}
+    private val resultRefreshLate=Runnable{if(connection!=null)refresh()}
+    private fun refreshResults(){
+        handler.removeCallbacks(resultRefresh)
+        handler.removeCallbacks(resultRefreshLate)
+        handler.postDelayed(resultRefresh,700)
+        handler.postDelayed(resultRefreshLate,2400)
+    }
+    private fun updateGpsIndicator(){
+        val location=currentLocation
+        val now=android.os.SystemClock.elapsedRealtimeNanos()
+        val age=location?.let{now-it.elapsedRealtimeNanos} ?: Long.MAX_VALUE
+        val fresh=location!=null && age in 0L..30_000_000_000L
+        gpsIndicator.visibility=if(fresh && !keyboardOpen && lastScreenType?.simpleName in setOf(
+            "NavigationTemplate","MapTemplate","MapWithContentTemplate","PlaceListNavigationTemplate","RoutePreviewNavigationTemplate"
+        ))View.VISIBLE else View.GONE
+        gpsIndicator.location=if(fresh)location else null
+        gpsIndicator.invalidate()
+        handler.removeCallbacks(gpsExpiry)
+        if(fresh)handler.postDelayed(gpsExpiry,((30_000_000_000L-age)/1_000_000L).coerceAtLeast(1L)+1L)
+    }
+    private fun centerAndZoom(){
+        val owner=connection ?: return
+        val serial=++locateSerial
+        val before=frameSerial
+        val scope=lastScreenType
+        val deadline=android.os.SystemClock.elapsedRealtime()+5000L
+        rotationDegrees=0f
+        updateMapMatrix()
+        requestMapAreas()
+        fun zoomAfterFrame(){
+            if(connection!==owner || locateSerial!=serial || touching || keyboardOpen || lastScreenType!=scope)return
+            if(frameSerial>before && !awaitingRouteFrame && reader!=null){
+                scaleBy(2f)
+                android.util.Log.i("CarLinkMaps","Увеличение после центрирования GPS")
+            }else if(android.os.SystemClock.elapsedRealtime()<deadline){
+                handler.postDelayed({zoomAfterFrame()},250L)
+            }
+        }
+        handler.postDelayed({zoomAfterFrame()},950L)
+    }
+    private fun isLocationAction(title:String,resourceName:String,screen:String,ordinal:Int,iconId:String):Boolean{
+        return MapHostConstraints.isLocationAction(title,resourceName,screen,ordinal,iconId=="растровая")
+    }
     private var publishMapAreas:()->Unit={}
     private val mapAreaUpdate=Runnable{publishMapAreas()}
     private fun requestMapAreas(){
@@ -542,12 +630,13 @@ private class MapsCheck(private val ctx:Context){
         }
         return hash
     }
-    private fun mapActionCallback(name:String):OnDoneCallback{
+    private fun mapActionCallback(name:String,locate:Boolean=false):OnDoneCallback{
         val owner=connection
         val before=frameSerial
         val fingerprint=frameFingerprint
         val scope=lastScreenType
         return actionDone(name,onAccepted={
+            if(locate)centerAndZoom()
             requestMapAreas()
             handler.postDelayed({
                 if(connection===owner && lastScreenType==scope){
@@ -652,7 +741,10 @@ private class MapsCheck(private val ctx:Context){
     }
     private fun scaleBy(factor:Float){
         android.util.Log.i("CarLinkMaps","Zoom $factor")
-        gesture("Zoom"){it.onScale((reader?.width?:picture.width)/2f,(reader?.height?:picture.height)/2f,factor)}
+        val area=visibleMapArea
+        val x=area?.exactCenterX() ?: (reader?.width?:picture.width)/2f
+        val y=area?.exactCenterY() ?: (reader?.height?:picture.height)/2f
+        gesture("Zoom"){it.onScale(x,y,factor)}
     }
     private var picturePressed=false
     private var previousAngle:Double?=null
@@ -687,6 +779,7 @@ private class MapsCheck(private val ctx:Context){
         override fun dispatchTouchEvent(ev:MotionEvent):Boolean{
             if(ev.actionMasked==MotionEvent.ACTION_DOWN){
                 touching=true
+                locateSerial++
                 handler.removeCallbacks(flush)
                 android.util.Log.d("CarLinkMaps","Касание карты")
             }
@@ -835,11 +928,27 @@ private class MapsCheck(private val ctx:Context){
         if(connection==null || scroll.visibility!=View.VISIBLE)return
         visibleLists.forEach{it()}
     }
+    private val gpsIndicator=GpsIndicator(ctx).apply{visibility=View.GONE}
     private val loader=android.widget.ProgressBar(ctx).apply{indeterminateTintList=android.content.res.ColorStateList.valueOf(0xffabe0ff.toInt())}
     private var query=""
     private var activeSearch:androidx.car.app.model.SearchTemplate?=null
     private val searchDispatch=SearchDispatch()
     private var searchField:EditText?=null
+    private var searchSubmitAfter=0L
+    private var waitingForSearchResult=false
+    private var searchResultDeadline=0L
+    private val clearSearchWaiting=Runnable{
+        if(waitingForSearchResult){
+            waitingForSearchResult=false
+            redrawChoices()
+        }
+    }
+    private fun awaitSearchResult(){
+        waitingForSearchResult=true
+        searchResultDeadline=android.os.SystemClock.elapsedRealtime()+3500L
+        handler.removeCallbacks(clearSearchWaiting)
+        handler.postDelayed(clearSearchWaiting,3500L)
+    }
     private var keyboardOpen=false
     private var keyboardLatin=false
     private var gridMode=false
@@ -852,16 +961,31 @@ private class MapsCheck(private val ctx:Context){
     private val sendSearchChange=Runnable{dispatchSearch()}
     private fun dispatchSearch(){
         val search=activeSearch ?: return
-        val command=searchDispatch.next() ?: return
+        val delay=searchSubmitAfter-android.os.SystemClock.elapsedRealtime()
+        val command=searchDispatch.next(allowSubmit=delay<=0L)
+        if(command==null){
+            if(delay>0L && searchDispatch.hasPendingSubmit()){
+                handler.removeCallbacks(sendSearchChange)
+                handler.postDelayed(sendSearchChange,delay)
+            }
+            return
+        }
         val stage=if(command.kind==SearchDispatch.Kind.CHANGE)"Текст поиска" else "Отправка поиска"
         android.util.Log.i("CarLinkMaps","$stage: ${command.text.length} символов")
         val done=actionDone(stage,onAccepted={
             if(searchDispatch.complete(command,true)){
+                if(command.kind==SearchDispatch.Kind.CHANGE){
+                    searchSubmitAfter=android.os.SystemClock.elapsedRealtime()+650L
+                }
+                refreshResults()
                 handler.removeCallbacks(sendSearchChange)
-                handler.postDelayed(sendSearchChange,100)
+                handler.post(sendSearchChange)
             }
         },onRejected={
-            if(searchDispatch.complete(command,false))handler.post(sendSearchChange)
+            if(searchDispatch.complete(command,false)){
+                waitingForSearchResult=false
+                handler.post(sendSearchChange)
+            }
         })
         runCatching{
             when(command.kind){
@@ -870,6 +994,7 @@ private class MapsCheck(private val ctx:Context){
             }
         }.onFailure{
             searchDispatch.complete(command,false)
+            waitingForSearchResult=false
             showActionError("Поиск",it)
         }
     }
@@ -881,6 +1006,7 @@ private class MapsCheck(private val ctx:Context){
         val cardWidth=minOf((panel.width*0.52f).toInt(),520).coerceAtLeast(1)
         if(routeCard.layoutParams.width!=cardWidth)routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)}
         updateRouteCard()
+        updateGpsIndicator()
         fitMapControls()
         requestMapAreas()
         val width=(if(gridMode)panel.width-114 else minOf(560,(panel.width*(if(activeSearch!=null)0.73f else 0.55f)).toInt())).coerceAtLeast(1)
@@ -901,6 +1027,7 @@ private class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(sendSearchChange)
         showKeyboard(false)
         searchField?.clearFocus()
+        if(query.isNotBlank())awaitSearchResult()
         searchDispatch.submit(query.trim())
         dispatchSearch()
     }
@@ -985,6 +1112,7 @@ private class MapsCheck(private val ctx:Context){
         routeCard.addView(routeEstimate,LinearLayout.LayoutParams(-1,-2))
         panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)})
         routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
+        panel.addView(gpsIndicator,FrameLayout.LayoutParams(104,76,Gravity.BOTTOM or Gravity.END).apply{setMargins(0,0,110,14)})
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
     }
@@ -1137,8 +1265,15 @@ private class MapsCheck(private val ctx:Context){
                 if(compat?.type==androidx.core.graphics.drawable.IconCompat.TYPE_RESOURCE)
                     compat.resPackage+":"+compat.resId else "растровая"
             }.getOrDefault("неизвестная")
+            val resourceName=runCatching{
+                val compat=a.icon?.icon
+                if(compat?.type==androidx.core.graphics.drawable.IconCompat.TYPE_RESOURCE)
+                    ctx.packageManager.getResourcesForApplication(compat.resPackage).getResourceEntryName(compat.resId)
+                else ""
+            }.getOrDefault("")
             val mapButtonName=if(title.isNotBlank())title else "№${controls.childCount+1} [$iconId]"
-            val view=key(parent,name,a.icon){
+            val locate=mapButton && isLocationAction(title,resourceName,t.javaClass.simpleName,controls.childCount+1,iconId)
+            val view=key(parent,if(locate)"Моё местоположение" else name,a.icon){
                 when{
                     isBack->goBack()
                     isPan && panDelegate!=null->{
@@ -1153,12 +1288,16 @@ private class MapsCheck(private val ctx:Context){
                             override fun onFailure(response:Bundleable){callback.onFailure(response)}
                         })
                     }
-                    else->click?.sendClick(if(mapButton)mapActionCallback(mapButtonName) else actionDone(title.ifBlank{"Кнопка карты"}))
+                    else->click?.sendClick(if(mapButton)mapActionCallback(mapButtonName,locate) else actionDone(title.ifBlank{"Кнопка карты"}))
                 }
             }
             if(isPan && a.icon==null && view is Button){
                 view.text=""
                 view.setCompoundDrawables(null,Lucide("move",38).apply{setBounds(0,0,38,38)},null,null)
+            }
+            if(locate && view is ImageButton){
+                view.setImageDrawable(Lucide("locate-fixed",42))
+                view.contentDescription="Моё местоположение"
             }
             view.isEnabled=a.isEnabled
             if(isPan && panMode)view.backgroundTintList=android.content.res.ColorStateList.valueOf(0xff385268.toInt())
@@ -1207,7 +1346,9 @@ private class MapsCheck(private val ctx:Context){
                 setPadding(20,16,20,16);setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,21f)
             })
         }
-        note(read(content,"getMessage"))
+        val providerMessage=read(content,"getMessage")
+        if(providerMessage!=null)android.util.Log.i("CarLinkMaps","Сообщение от 2ГИС: ${content.javaClass.simpleName}; длина=${providerMessage.toString().length}")
+        note(providerMessage)
         if(content is androidx.car.app.model.MessageTemplate || grid){
             handler.removeCallbacks(timeout);loader.visibility=View.GONE
         }
@@ -1215,6 +1356,7 @@ private class MapsCheck(private val ctx:Context){
             val change=providerChoices.begin(key,value)
             val callback=actionDone("Настройка",onAccepted={
                 if(providerChoices.complete(key,change.token,true))redrawChoices()
+                refreshResults()
             },onRejected={
                 if(providerChoices.complete(key,change.token,false))redrawChoices()
             })
@@ -1251,7 +1393,7 @@ private class MapsCheck(private val ctx:Context){
                 }
                 click!=null->key(menu,title,row.image){
                     showKeyboard(false)
-                    click.sendClick(actionDone("Строка"))
+                    click.sendClick(actionDone("Строка",onAccepted={refreshResults()}))
                 }.isEnabled=row.isEnabled
                 else->note(title)
             }
@@ -1266,6 +1408,7 @@ private class MapsCheck(private val ctx:Context){
             if(entering){
                 query=search.initialSearchText.orEmpty()
                 keyboardOpen=search.isShowKeyboardByDefault
+                searchSubmitAfter=0L
                 val requestInitial=search.itemList?.items.isNullOrEmpty()
                 searchDispatch.start(query,requestInitial)
                 if(requestInitial){
@@ -1273,6 +1416,7 @@ private class MapsCheck(private val ctx:Context){
                     handler.postDelayed(sendSearchChange,200)
                 }
             }
+            val cursor=searchField?.selectionStart?.coerceIn(0,query.length) ?: query.length
             val field=EditText(ctx).apply{
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,28f)
                 hint=search.searchHint ?: "Куда?"
@@ -1282,7 +1426,7 @@ private class MapsCheck(private val ctx:Context){
                 background=tile()
                 setPadding(18,12,18,12)
                 setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY)
-                setText(query);setSelection(query.length)
+                setText(query);setSelection(cursor)
                 setOnClickListener{showKeyboard(true)}
                 setOnEditorActionListener{_,_,_->submitSearch();true}
             }
@@ -1291,6 +1435,7 @@ private class MapsCheck(private val ctx:Context){
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
                 override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
                     query=s.toString()
+                    awaitSearchResult()
                     searchDispatch.edit(query)
                     handler.removeCallbacks(sendSearchChange)
                     handler.postDelayed(sendSearchChange,250)
@@ -1300,16 +1445,25 @@ private class MapsCheck(private val ctx:Context){
             menu.addView(field,0,LinearLayout.LayoutParams(-1,72).apply{bottomMargin=8})
             key(menu,"Найти"){submitSearch()}
             android.util.Log.i("CarLinkMaps","Результаты поиска: ${search.itemList?.items?.size ?: 0}; загрузка: ${search.isLoading}")
-            if(search.isLoading)note("Поиск…")
+            if(!search.isLoading && !search.itemList?.items.isNullOrEmpty() &&
+                !searchDispatch.hasPendingChange()){
+                waitingForSearchResult=false
+                handler.removeCallbacks(clearSearchWaiting)
+            }
+            if(search.isLoading || waitingForSearchResult && android.os.SystemClock.elapsedRealtime()<searchResultDeadline)note("Поиск…")
         }else{
             handler.removeCallbacks(sendSearchChange)
             activeSearch=null;searchField=null;keyboardOpen=false;query=""
             searchDispatch.clear()
+            searchSubmitAfter=0L
+            waitingForSearchResult=false
+            handler.removeCallbacks(clearSearchWaiting)
         }
         val listsSeen=providerIdentitySet<ItemList>()
         fun renderList(list:ItemList){
             if(!listsSeen.add(list))return
             val ordinal=listsSeen.size
+            android.util.Log.i("CarLinkMaps","Список ${content.javaClass.simpleName}: ${list.items.size}, выбор: ${list.onSelectedDelegate!=null}")
             val rowViews=mutableListOf<Pair<Int,View>>()
             var line=LinearLayout(ctx)
             list.items.forEachIndexed{i,row->
@@ -1328,7 +1482,10 @@ private class MapsCheck(private val ctx:Context){
                     if(menu.childCount>before)rowViews.add(i to menu.getChildAt(before))
                 }
             }
-            if(list.items.isEmpty())note(list.noItemsMessage)
+            if(list.items.isEmpty()){
+                android.util.Log.i("CarLinkMaps","Пустой список: ${content.javaClass.simpleName}; показано сообщение: ${list.noItemsMessage!=null}")
+                if(search==null || !search.isLoading && !waitingForSearchResult)note(list.noItemsMessage)
+            }
             val delegate=list.onItemVisibilityChangedDelegate
             if(delegate!=null && rowViews.isNotEmpty()){
                 val signature=list.items.hashCode()
@@ -1396,6 +1553,12 @@ private class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(restart)
         handler.removeCallbacks(resize);resizeMap={};recoverSurface={}
         handler.removeCallbacks(mapAreaUpdate);publishMapAreas={};lastGpsAt=0L
+        handler.removeCallbacks(gpsExpiry)
+        handler.removeCallbacks(resultRefresh);handler.removeCallbacks(resultRefreshLate)
+        handler.removeCallbacks(clearSearchWaiting)
+        stopPhoneLocation()
+        currentLocation=null;visibleMapArea=null;gpsIndicator.visibility=View.GONE
+        locateSerial++;searchSubmitAfter=0L;waitingForSearchResult=false
         frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
         routeCard.visibility=View.GONE
         visibleLists.clear();reportedRanges.clear()
@@ -1422,6 +1585,7 @@ private class MapsCheck(private val ctx:Context){
     }
     fun start(){
         close()
+        startPhoneLocation()
         val provider="2ГИС"
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
         status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews()
@@ -1495,6 +1659,7 @@ private class MapsCheck(private val ctx:Context){
                                     if(area.isEmpty)area.set(0,0,source.width,source.height)
                                     if(force || lastArea!=area){
                                         lastArea=Rect(area)
+                                        visibleMapArea=Rect(area)
                                         runCatching{
                                             cb.onVisibleAreaChanged(area,silentDone())
                                             cb.onStableAreaChanged(area,silentDone())
@@ -1650,10 +1815,12 @@ private class MapsCheck(private val ctx:Context){
                                             5->{
                                                 val location=if(p.readInt()!=0)android.location.Location.CREATOR.createFromParcel(p) else null
                                                 if(location!=null){
-                                                    lastGpsAt=android.os.SystemClock.elapsedRealtime()
-                                                    if(!receivedLocation){
-                                                        receivedLocation=true
-                                                        android.util.Log.i("CarLinkMaps","Получено местоположение от 2ГИС, точность: ${location.accuracy} м")
+                                                    step{
+                                                        useLocation(location,true)
+                                                        if(!receivedLocation){
+                                                            receivedLocation=true
+                                                            android.util.Log.i("CarLinkMaps","Получено местоположение от 2ГИС, точность: ${location.accuracy} м; курс: ${location.hasBearing()}")
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1705,10 +1872,19 @@ private class MapsCheck(private val ctx:Context){
                                         out?.writeNoException();return true
                                     }
                                 }
+                                val constraints=object:IConstraintHost.Stub(){
+                                    override fun getContentLimit(contentType:Int):Int{
+                                        val limit=MapHostConstraints.limit(contentType)
+                                        android.util.Log.i("CarLinkMaps","Ограничение списка 2ГИС: тип=$contentType, лимит=$limit")
+                                        return limit
+                                    }
+                                    override fun isAppDrivenRefreshEnabled()=true
+                                }
                                 val car=object:ICarHost.Stub(){
                                     override fun getHost(type:String):IBinder?=when(type){
                                         "app"->appHost
                                         "navigation"->nav
+                                        "constraints"->constraints
                                         else->{android.util.Log.d("CarLinkMaps","Запрошен host: $type");null}
                                     }
                                     override fun startCarApp(request:Intent){step{if(request.action=="androidx.car.app.action.NAVIGATE" || request.action==Intent.ACTION_VIEW)app.onNewIntent(request,callback("Маршрут"){})}}
