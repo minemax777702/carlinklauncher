@@ -51,34 +51,24 @@ fn connect(wake: egui::Context) -> std::io::Result<Screen> {
     let counters = stats.clone();
     let output = frame.clone();
     thread::spawn(move || {
-        let mut pending = Vec::<u8>::new();
-        let mut buf = [0u8; 65536];
-        let mut zeros = 0usize;
-        while let Ok(n) = source.read(&mut buf) {
-            if n == 0 { break; }
-            counters.lock().unwrap().0 += n as u64;
-            for &byte in &buf[..n] {
-                if byte == 1 && zeros >= 2 {
-                    pending.truncate(pending.len() - zeros);
-                    if pending.len() > 4 {
-                        let decoded = decoder.decode(&pending);
-                        if decoded.is_err() { counters.lock().unwrap().2 += 1; }
-                        if let Ok(Some(image)) = decoded {
-                            if image.dimensions() == (1280,720) {
-                                let mut rgb = vec![0;1280*720*3];
-                                image.write_rgb8(&mut rgb);
-                                *output.lock().unwrap() = Some(rgb);
-                                counters.lock().unwrap().1 += 1;
-                                wake.request_repaint();
-                            }
-                        }
-                    }
-                    pending.clear();
-                    pending.extend_from_slice(&[0,0,0]);
+        let mut header = [0u8;4];
+        let mut packet = Vec::new();
+        while source.read_exact(&mut header).is_ok() {
+            let size = u32::from_be_bytes(header) as usize;
+            if !(1..=8388608).contains(&size) { break; }
+            packet.resize(size,0);
+            if source.read_exact(&mut packet).is_err() { break; }
+            counters.lock().unwrap().0 += size as u64;
+            match decoder.decode(&packet) {
+                Ok(Some(image)) if image.dimensions()==(1280,720) => {
+                    let mut rgb = vec![0;1280*720*3];
+                    image.write_rgb8(&mut rgb);
+                    *output.lock().unwrap() = Some(rgb);
+                    counters.lock().unwrap().1 += 1;
+                    wake.request_repaint();
                 }
-                pending.push(byte);
-                zeros = if byte == 0 { zeros + 1 } else { 0 };
-                if pending.len() > 8388608 { counters.lock().unwrap().3 = true; return; }
+                Ok(None) => (),
+                _ => counters.lock().unwrap().2 += 1,
             }
         }
         counters.lock().unwrap().3 = true;
