@@ -1,6 +1,10 @@
 package dev.carlink.launcher
 
 import android.app.ActivityOptions
+import androidx.car.app.*
+import androidx.car.app.serialization.Bundleable
+import android.os.IBinder
+import android.os.Parcel
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.*
@@ -113,13 +117,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         addView(settings,LayoutParams(0,-1,1f))
         settings.addView(label("Настройки",26f))
         settings.addView(linkState)
-        settings.addView(control("Проверить автомобильный режим Яндекс Карт") {
-            hostCheck.start()
-        },LayoutParams(-1,dp(56)))
-        settings.addView(control("Проверить 2ГИС") { hostCheck.start(true) },LayoutParams(-1,dp(52)))
-        settings.addView(hostCheck.status)
+        settings.addView(control("Переподключить 2ГИС") { home(); hostCheck.start() },LayoutParams(-1,dp(52)))
+        settings.addView(control("Доступ к уведомлениям"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))},LayoutParams(-1,dp(52)))
         settings.addView(control("Wi-Fi Direct"){launch(Intent(context,WifiLinkActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(16)})
-        settings.addView(control("Виджеты и доступ к уведомлениям"){launch(Intent(context,WidgetSetupActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(8)})
+
         for(card in listOf(mapCard,musicCard)){
             card.clipToOutline=true
             card.outlineProvider=object:ViewOutlineProvider(){
@@ -214,19 +215,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val owner = WidgetRuntime.owner === this
         val changed = owner != lastWidgetOwner
         lastWidgetOwner = owner
-        val map = if (owner) Widgets.id(context, Widgets.MAPS) else -1
-        if (force || changed || map != currentMaps) {
-            currentMaps = map
+        if (changed || mapCard.childCount==0) {
             mapCard.removeAllViews()
-            if (!nativeWidget(mapCard, Widgets.MAPS, map)) {
-                mapCard.addView(appIcon(Widgets.MAPS), LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-                mapCard.addView(label("Яндекс Карты", 24f).apply { gravity = Gravity.CENTER }, LayoutParams(-1, -2).apply { topMargin = dp(12) })
-                val available = Widgets.providers(context, Widgets.MAPS).isNotEmpty()
-                val message = if (!owner) "Виджет отображается на ГУ" else if (available) "Виджет ещё не добавлен" else "В этой версии приложения виджет недоступен"
-                mapCard.addView(label(message, 15f, muted).apply { gravity = Gravity.CENTER })
-                if (owner && available) mapCard.addView(control("Добавить виджет") { setupWidget(Widgets.MAPS) }, LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
-            }
-            mapCard.addView(navigation, LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            if(owner) mapCard.addView(hostCheck.panel,LayoutParams(-1,-1))
+            else mapCard.addView(label("2ГИС · экран автомобиля",18f))
         }
         if (!playerBuilt) {
             playerBuilt = true
@@ -447,23 +439,64 @@ private class MapsCheck(private val ctx:Context){
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
     private var connection:ServiceConnection?=null
     private val timeout=Runnable { finish("Нет ответа от сервиса за 12 секунд") }
+    private var reader:android.media.ImageReader?=null
+    private var surfaceCallback:ISurfaceCallback?=null
+    private var manager:IAppManager?=null
+    private var refresh:()->Unit={}
+    private val picture=ImageView(ctx).apply { scaleType=ImageView.ScaleType.FIT_XY }
+    private val gestures=GestureDetector(ctx,object:GestureDetector.SimpleOnGestureListener(){
+        override fun onDown(e:MotionEvent)=true
+        override fun onSingleTapUp(e:MotionEvent):Boolean { runCatching{surfaceCallback?.onClick(e.x,e.y)};return true }
+        override fun onScroll(e:MotionEvent?,last:MotionEvent,x:Float,y:Float):Boolean{
+            if(last.pointerCount==1)runCatching{surfaceCallback?.onScroll(x,y)}
+            return true
+        }
+    })
+    private val zoom=ScaleGestureDetector(ctx,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
+        override fun onScale(d:ScaleGestureDetector):Boolean{
+            runCatching{surfaceCallback?.onScale(d.focusX,d.focusY,d.scaleFactor)}
+            return true
+        }
+    })
+    val panel=FrameLayout(ctx).apply{
+        addView(picture,FrameLayout.LayoutParams(-1,-1))
+        addView(status,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
+        status.gravity=Gravity.CENTER
+        status.setOnClickListener{start()}
+        picture.setOnTouchListener{_,event->zoom.onTouchEvent(event);gestures.onTouchEvent(event);true}
+        addOnLayoutChangeListener{_,l,t,r,b,ol,ot,oright,ob->
+            if(r>l && b>t && (r-l!=oright-ol || b-t!=ob-ot)) schedule()
+        }
+        addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
+            override fun onViewAttachedToWindow(v:View){schedule()}
+            override fun onViewDetachedFromWindow(v:View){close()}
+        })
+    }
+    private val restart=Runnable{if(panel.isAttachedToWindow && panel.width>0)start()}
+    private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
     fun close(){
+        handler.removeCallbacks(restart)
+        refresh={}
+        manager=null
+        surfaceCallback=null
+        reader?.close()
+        reader=null
+        picture.setImageDrawable(null)
         handler.removeCallbacks(timeout)
         connection?.let { runCatching { ctx.unbindService(it) } }
         connection=null
     }
     private fun finish(message:String){
         android.util.Log.i("CarLinkMaps",message)
-        status.text=message
+        status.visibility=View.VISIBLE;status.text=message
         close()
     }
-    fun start(dgis:Boolean=false){
+    fun start(){
         close()
-        val provider=if(dgis) "2ГИС" else "Яндекс Карты"
+        val provider="2ГИС"
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
-        status.text="Подключение: $provider…"
-        val intent=if(dgis) Intent("androidx.car.app.CarAppService").setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService") else Intent("androidx.car.app.CarAppService").setClassName(Widgets.MAPS,
-            "ru.yandex.yandexnavi.projected.platformkit.presentation.service.NavigationCarAppService")
+        status.visibility=View.VISIBLE;status.text="Подключение: $provider…"
+        val intent=Intent("androidx.car.app.CarAppService").setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService")
         val client=object:ServiceConnection{
             override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился")}
             override fun onNullBinding(name:ComponentName){if(connection===this) finish("Сервис не предоставил Binder")}
@@ -502,7 +535,94 @@ private class MapsCheck(private val ctx:Context){
                         require(level>=info.minCarAppApiLevel){"Несовместимые версии API"}
                         val data=androidx.car.app.HandshakeInfo(ctx.packageName,level)
                         app.onHandshakeCompleted(androidx.car.app.serialization.Bundleable.create(data),
-                            callback("Рукопожатие"){finish("Сервис $provider принял CarLink · API "+level)})
+                            callback("Рукопожатие"){
+                                val w=panel.width.coerceAtLeast(1)
+                                val h=panel.height.coerceAtLeast(1)
+                                val dpi=160
+                                val config=android.content.res.Configuration(ctx.resources.configuration).apply{
+                                    densityDpi=dpi;screenWidthDp=w;screenHeightDp=h
+                                    smallestScreenWidthDp=minOf(w,h)
+                                    orientation=android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                                }
+                                fun offer(cb:ISurfaceCallback){
+                                    if(reader!=null)return
+                                    val source=android.media.ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
+                                    reader=source
+                                    var bitmap:Bitmap?=null
+                                    source.setOnImageAvailableListener({src->
+                                        if(reader===src)src.acquireLatestImage()?.use{frame->
+                                            val plane=frame.planes[0]
+                                            val stride=plane.rowStride/4
+                                            val target=bitmap?:Bitmap.createBitmap(stride,h,Bitmap.Config.ARGB_8888).also{bitmap=it}
+                                            val buffer=plane.buffer
+                                            if(buffer.remaining()>=target.byteCount)target.copyPixelsFromBuffer(buffer)
+                                            else return@use
+                                            if(picture.drawable==null){
+                                                picture.setImageDrawable(android.graphics.drawable.BitmapDrawable(ctx.resources,target).apply{
+                                                    gravity=Gravity.LEFT or Gravity.TOP
+                                                    setTargetDensity(target.density)
+                                                })
+                                                picture.scaleType=ImageView.ScaleType.MATRIX
+                                                status.visibility=View.GONE
+                                                handler.removeCallbacks(timeout)
+                                                android.util.Log.i("CarLinkMaps","Первый кадр 2ГИС")
+                                            }
+                                            picture.invalidate()
+                                        }
+                                    },handler)
+                                    val box=Bundleable.create(SurfaceContainer(source.surface,w,h,dpi))
+                                    cb.onSurfaceAvailable(box,callback("Surface"){
+                                        cb.onVisibleAreaChanged(Rect(0,0,w,h),callback("Visible"){})
+                                        cb.onStableAreaChanged(Rect(0,0,w,h),callback("Stable"){})
+                                    })
+                                }
+                                val appHost=object:android.os.Binder(){
+                                    override fun onTransact(code:Int,p:Parcel,out:Parcel?,flags:Int):Boolean{
+                                        if(code !in 2..7)return super.onTransact(code,p,out,flags)
+                                        p.enforceInterface("androidx.car.app.IAppHost")
+                                        when(code){
+                                            2->step{refresh()}
+                                            4->{
+                                                val cb=ISurfaceCallback.Stub.asInterface(p.readStrongBinder())
+                                                step{surfaceCallback=cb;if(cb!=null)offer(cb)}
+                                            }
+                                        }
+                                        out?.writeNoException()
+                                        return true
+                                    }
+                                }
+                                val nav=object:android.os.Binder(){
+                                    override fun onTransact(code:Int,p:Parcel,out:Parcel?,flags:Int):Boolean{
+                                        if(code !in 2..5)return super.onTransact(code,p,out,flags)
+                                        p.enforceInterface("androidx.car.app.navigation.INavigationHost")
+                                        out?.writeNoException();return true
+                                    }
+                                }
+                                val car=object:ICarHost.Stub(){
+                                    override fun getHost(type:String):IBinder?=when(type){
+                                        "app"->appHost
+                                        "navigation"->nav
+                                        else->null
+                                    }
+                                    override fun startCarApp(request:Intent){}
+                                    override fun finish(){step{this@MapsCheck.finish("2ГИС завершил сеанс")}}
+                                }
+                                app.onAppCreate(car,Intent(Intent.ACTION_MAIN),config,callback("Создание"){
+                                    app.onAppStart(callback("Запуск"){
+                                        app.onAppResume(callback("Активация"){
+                                            app.getManager("app",callback("Менеджер"){value->
+                                                manager=value?.get() as IAppManager
+                                                refresh={
+                                                    manager?.getTemplate(callback("Шаблон"){data->
+                                                        android.util.Log.i("CarLinkMaps","Шаблон: "+data?.get()?.javaClass?.name)
+                                                    })
+                                                }
+                                                refresh()
+                                            })
+                                        })
+                                    })
+                                })
+                            })
                     })
                 }
             }
