@@ -443,7 +443,51 @@ private class MapsCheck(private val ctx:Context){
     private var surfaceCallback:ISurfaceCallback?=null
     private var manager:IAppManager?=null
     private var refresh:()->Unit={}
-    private val picture=ImageView(ctx).apply { scaleType=ImageView.ScaleType.FIT_XY }
+    private val picture=ImageView(ctx).apply { scaleType=ImageView.ScaleType.MATRIX }
+    private var rotationDegrees=0f
+    private var resizeMap:()->Unit={}
+    private val resize=Runnable { resizeMap() }
+    private val inverse=Matrix()
+    private fun updateMapMatrix(){
+        val drawable=picture.drawable ?: return
+        val w=picture.width.toFloat()
+        val h=picture.height.toFloat()
+        val sw=drawable.intrinsicWidth.toFloat()
+        val sh=drawable.intrinsicHeight.toFloat()
+        if(minOf(w,h,sw,sh)<=0f)return
+        val scale=MapViewport.coverScale(w,h,sw,sh,rotationDegrees)
+        val matrix=Matrix().apply{
+            setTranslate(-sw/2f,-sh/2f)
+            postRotate(rotationDegrees)
+            postScale(scale,scale)
+            postTranslate(w/2f,h/2f)
+        }
+        picture.imageMatrix=matrix
+        matrix.invert(inverse)
+    }
+    private fun mapPoint(x:Float,y:Float):FloatArray{
+        return floatArrayOf(x,y).also{inverse.mapPoints(it)}
+    }
+    private fun mapDelta(x:Float,y:Float):FloatArray{
+        return floatArrayOf(x,y).also{inverse.mapVectors(it)}
+    }
+    private fun releaseSurface(){
+        val old=reader ?: return
+        reader=null
+        val callback=surfaceCallback
+        val release=Runnable{runCatching{old.close()}}
+        if(callback==null){release.run();return}
+        handler.postDelayed(release,1500)
+        runCatching{
+            callback.onSurfaceDestroyed(
+                Bundleable.create(SurfaceContainer(old.surface,old.width,old.height,160)),
+                object:IOnDoneCallback.Stub(){
+                    override fun onSuccess(response:Bundleable?){handler.post{handler.removeCallbacks(release);release.run()}}
+                    override fun onFailure(error:Bundleable){handler.post{handler.removeCallbacks(release);release.run()}}
+                }
+            )
+        }.onFailure{handler.removeCallbacks(release);release.run()}
+    }
     private fun gesture(name:String,send:(ISurfaceCallback)->Unit){
         val cb=surfaceCallback
         if(cb==null){android.util.Log.w("CarLinkMaps","$name: нет SurfaceCallback");return}
@@ -461,7 +505,8 @@ private class MapsCheck(private val ctx:Context){
     private var multi=false
     private val zoom=ScaleGestureDetector(ctx,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
         override fun onScale(d:ScaleGestureDetector):Boolean{
-            gesture("Pinch"){it.onScale(d.focusX*(reader?.width?:picture.width)/picture.width,d.focusY*(reader?.height?:picture.height)/picture.height,d.scaleFactor)}
+            val point=mapPoint(d.focusX,d.focusY)
+            gesture("Pinch"){it.onScale(point[0],point[1],d.scaleFactor)}
             return true
         }
     })
@@ -488,13 +533,8 @@ private class MapsCheck(private val ctx:Context){
                 val angle=kotlin.math.atan2((ev.getY(1)-ev.getY(0)).toDouble(),(ev.getX(1)-ev.getX(0)).toDouble())
                 val delta=angle-(previousAngle?:angle)
                 previousAngle=angle
-                val rotationDegrees=(picture.rotation+Math.toDegrees(kotlin.math.atan2(kotlin.math.sin(delta),kotlin.math.cos(delta))).toFloat())%360f
-                val radians=Math.toRadians(rotationDegrees.toDouble())
-                val ratio=picture.width.toDouble()/picture.height.coerceAtLeast(1)
-                val fit=(kotlin.math.abs(kotlin.math.cos(radians))+kotlin.math.abs(kotlin.math.sin(radians))*maxOf(ratio,1.0/ratio)).toFloat()
-                picture.rotation=rotationDegrees
-                picture.scaleX=fit
-                picture.scaleY=fit
+                rotationDegrees=(rotationDegrees+Math.toDegrees(kotlin.math.atan2(kotlin.math.sin(delta),kotlin.math.cos(delta))).toFloat())%360f
+                updateMapMatrix()
             }
             if(ev.actionMasked==MotionEvent.ACTION_POINTER_UP || ev.pointerCount!=2)previousAngle=null
             val handled=super.dispatchTouchEvent(ev)
@@ -520,11 +560,15 @@ private class MapsCheck(private val ctx:Context){
                     if(drag || dx*dx+dy*dy>=9f){
                         if(!drag)android.util.Log.i("CarLinkMaps","Pan")
                         drag=true
-                        gesture("Pan"){it.onScroll(dx*(reader?.width?:picture.width)/picture.width,dy*(reader?.height?:picture.height)/picture.height)}
+                        val delta=mapDelta(dx,dy)
+                        gesture("Pan"){it.onScroll(delta[0],delta[1])}
                         lastX=event.x;lastY=event.y
                     }
                 }
-                MotionEvent.ACTION_UP->if(!drag && !multi)gesture("Tap"){it.onClick(event.x*(reader?.width?:picture.width)/picture.width,event.y*(reader?.height?:picture.height)/picture.height)}
+                MotionEvent.ACTION_UP->if(!drag && !multi){
+                    val point=mapPoint(event.x,event.y)
+                    gesture("Tap"){it.onClick(point[0],point[1])}
+                }
             }
             zoom.onTouchEvent(event)
             true
@@ -532,9 +576,15 @@ private class MapsCheck(private val ctx:Context){
         addOnLayoutChangeListener{_,l,t,r,b,ol,ot,oright,ob->
             if(r>l && b>t && (r-l!=oright-ol || b-t!=ob-ot)){
                 if(connection==null)schedule()
-                else if(reader!=null){picture.scaleType=ImageView.ScaleType.FIT_XY}
+                else {
+                    handler.removeCallbacks(resize)
+                    handler.postDelayed(resize,180)
+                }
+                updateMapMatrix()
+                layoutOverlays()
             }
         }
+        picture.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->updateMapMatrix()}
         addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
             override fun onViewAttachedToWindow(v:View){schedule()}
             override fun onViewDetachedFromWindow(v:View){close()}
@@ -545,6 +595,111 @@ private class MapsCheck(private val ctx:Context){
     private val scroll=android.widget.ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
     private val loader=android.widget.ProgressBar(ctx).apply{indeterminateTintList=android.content.res.ColorStateList.valueOf(0xffabe0ff.toInt())}
     private var query=""
+    private var activeSearch:androidx.car.app.model.SearchTemplate?=null
+    private var searchField:EditText?=null
+    private var keyboardOpen=false
+    private var keyboardLatin=false
+    private var gridMode=false
+    private val keyboard=LinearLayout(ctx).apply{
+        orientation=LinearLayout.VERTICAL
+        setPadding(8,8,8,8)
+        setBackgroundColor(0xff14191e.toInt())
+        visibility=View.GONE
+    }
+    private val sendSearchChange=Runnable{
+        val search=activeSearch ?: return@Runnable
+        runCatching{search.searchCallbackDelegate.sendSearchTextChanged(query,actionDone("Поиск"))}
+            .onFailure{showActionError("Поиск",it)}
+    }
+    private fun layoutOverlays(){
+        if(panel.width<=0 || panel.height<=0)return
+        val keyboardHeight=if(keyboardOpen)minOf(320,(panel.height*0.44f).toInt()) else 0
+        if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
+        keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
+        val width=(if(gridMode)panel.width-114 else minOf(560,(panel.width*(if(activeSearch!=null)0.73f else 0.55f)).toInt())).coerceAtLeast(1)
+        val current=scroll.layoutParams as FrameLayout.LayoutParams
+        if(current.width!=width || current.bottomMargin!=keyboardHeight+14){
+            scroll.layoutParams=FrameLayout.LayoutParams(width,-2,Gravity.TOP or Gravity.START).apply{
+                setMargins(14,14,0,keyboardHeight+14)
+            }
+        }
+    }
+    private fun showKeyboard(show:Boolean){
+        keyboardOpen=show
+        layoutOverlays()
+        if(show)keyboard.bringToFront()
+    }
+    private fun submitSearch(){
+        val search=activeSearch ?: return
+        handler.removeCallbacks(sendSearchChange)
+        showKeyboard(false)
+        searchField?.clearFocus()
+        runCatching{search.searchCallbackDelegate.sendSearchSubmitted(query,actionDone("Отправка поиска"))}
+            .onFailure{showActionError("Поиск",it)}
+    }
+    private fun buildKeyboard(){
+        keyboard.removeAllViews()
+        fun row(values:List<String>,action:(String)->Unit){
+            val line=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL}
+            keyboard.addView(line,LinearLayout.LayoutParams(-1,0,1f))
+            for(value in values){
+                line.addView(Button(ctx).apply{
+                    text=value;isAllCaps=false;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
+                    setPadding(2,0,2,0);setTextColor(Color.WHITE);setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24f)
+                    isFocusable=false;background=tile();stateListAnimator=null
+                    setOnClickListener{action(value)}
+                },LinearLayout.LayoutParams(0,-1,if(value=="Пробел")4f else if(value=="Найти")2f else 1f).apply{setMargins(3,3,3,3)})
+            }
+        }
+        fun insert(value:String){
+            val field=searchField ?: return
+            val start=field.selectionStart.coerceIn(0,field.length())
+            val end=field.selectionEnd.coerceIn(start,field.length())
+            if(value=="⌫"){
+                if(start!=end)field.text.delete(start,end)
+                else if(start>0)field.text.delete(start-1,start)
+            }else field.text.replace(start,end,if(value=="Пробел")" " else value)
+        }
+        row("1234567890".map{it.toString()},::insert)
+        val rows=if(keyboardLatin)listOf("qwertyuiop","asdfghjkl","zxcvbnm")else listOf("йцукенгшщзх","фывапролджэ","ячсмитьбюёъ")
+        rows.forEach{row(it.map{letter->letter.toString()},::insert)}
+        row(listOf(if(keyboardLatin)"РУС" else "ENG","Пробел","⌫","Найти","⌄")){value->
+            when(value){
+                "РУС","ENG"->{keyboardLatin=!keyboardLatin;buildKeyboard()}
+                "Найти"->submitSearch()
+                "⌄"->showKeyboard(false)
+                else->insert(value)
+            }
+        }
+    }
+    private fun showActionError(name:String,error:Throwable){
+        android.util.Log.e("CarLinkMaps",name,error)
+        Toast.makeText(ctx,"2ГИС: действие не выполнено",Toast.LENGTH_SHORT).show()
+    }
+    private fun actionDone(name:String):OnDoneCallback{
+        val owner=connection
+        val requested=requestSerial
+        interactionSerial++
+        pending=null
+        return object:OnDoneCallback{
+            override fun onSuccess(response:Bundleable?){
+                handler.post{
+                    if(connection===owner && owner!=null){
+                        android.util.Log.i("CarLinkMaps","Действие принято: $name")
+                        handler.postDelayed({if(connection===owner && requestSerial==requested)refresh()},150)
+                    }
+                }
+            }
+            override fun onFailure(response:Bundleable){
+                handler.post{
+                    if(connection===owner && owner!=null){
+                        android.util.Log.e("CarLinkMaps","Действие $name: "+runCatching{(response.get() as? FailureResponse)?.stackTrace}.getOrNull())
+                        Toast.makeText(ctx,"2ГИС: действие отклонено",Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
     private fun tile()=android.graphics.drawable.GradientDrawable().apply{
         cornerRadius=20f;setColor(0xf21d242b.toInt());setStroke(1,0x33ffffff)
     }
@@ -553,6 +708,8 @@ private class MapsCheck(private val ctx:Context){
         panel.addView(loader,FrameLayout.LayoutParams(54,54,Gravity.CENTER))
         panel.addView(scroll,FrameLayout.LayoutParams(300,-2).apply{setMargins(14,14,0,14)})
         panel.addView(android.widget.ScrollView(ctx).apply{addView(controls)},FrameLayout.LayoutParams(84,-2,Gravity.END or Gravity.CENTER_VERTICAL).apply{setMargins(0,10,12,10)})
+        panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
+        buildKeyboard()
     }
     private fun icon(value:Any?)=runCatching{
         (value as? androidx.car.app.model.CarIcon)?.icon?.loadDrawable(ctx)?.mutate()?.apply{
@@ -585,30 +742,40 @@ private class MapsCheck(private val ctx:Context){
         controls.removeAllViews()
         menu.removeAllViews()
 
-        val done=object:androidx.car.app.OnDoneCallback{
-            override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Действие принято")}
-            override fun onFailure(response:Bundleable){android.util.Log.e("CarLinkMaps","Действие: "+(response.get() as? FailureResponse)?.stackTrace)}
-        }
+        val previousScroll=scroll.scrollY
         fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
-        fun actions(obj:Any?){
-            (obj as? List<*>)?.filterIsInstance<androidx.car.app.model.Action>()?.forEach{a->
-                val click=a.onClickDelegate?:return@forEach
-                val title=a.title?.toString().orEmpty()
-                key(if(title.isBlank())controls else menu,title.ifBlank{"⋯"},a.icon){click.sendClick(done)}
+        val seen=mutableSetOf<androidx.car.app.model.Action>()
+        fun action(a:androidx.car.app.model.Action,target:LinearLayout?=null){
+            if(!seen.add(a))return
+            val click=a.onClickDelegate
+            val title=a.title?.toString().orEmpty()
+            val isBack=a.type==androidx.car.app.model.Action.TYPE_BACK
+            if(click==null && !isBack)return
+            val parent=target ?: if(title.isBlank())controls else menu
+            key(parent,title.ifBlank{if(isBack)"‹" else "⋯"},a.icon){
+                if(isBack)goBack() else click?.sendClick(actionDone(title.ifBlank{"Кнопка карты"}))
             }
+            parent.getChildAt(parent.childCount-1).isEnabled=a.isEnabled
+        }
+        fun actions(obj:Any?,target:LinearLayout?=null){
+            (obj as? List<*>)?.filterIsInstance<androidx.car.app.model.Action>()?.forEach{action(it,target)}
         }
         val content=read(t,"getContentTemplate")?:t
-        for(item in listOf(t,content,read(t,"getMapController")).distinct()){
+        for(item in listOf(t,content,read(t,"getMapController")).filterNotNull().distinct()){
             actions(read(read(item,"getActionStrip"),"getActions"))
-            actions(read(read(item,"getMapActionStrip"),"getActions"))
+            actions(read(read(item,"getMapActionStrip"),"getActions"),controls)
             actions(read(item,"getActions"))
+            val header=read(item,"getHeader")
+            actions(read(header,"getEndHeaderActions"))
+            (read(header,"getStartHeaderAction") as? androidx.car.app.model.Action)?.let{action(it,controls)}
+            (read(item,"getHeaderAction") as? androidx.car.app.model.Action)?.let{action(it,controls)}
         }
         if(controls.childCount<2 && content !is androidx.car.app.model.GridTemplate && content !is androidx.car.app.model.SearchTemplate){
             key(controls,"+"){scaleBy(2f)}
             key(controls,"−"){scaleBy(0.5f)}
         }
         val grid=content is androidx.car.app.model.GridTemplate
-        scroll.layoutParams=FrameLayout.LayoutParams((if(grid)panel.width-114 else minOf(520,(panel.width*0.55f).toInt())).coerceAtLeast(100),-2).apply{setMargins(14,14,0,14)}
+        gridMode=grid
         val pane=read(content,"getPane")
         actions(read(pane,"getActions"))
         fun note(value:Any?){
@@ -625,14 +792,41 @@ private class MapsCheck(private val ctx:Context){
         (read(pane,"getRows") as? List<*>)?.forEach{note(read(it,"getTitle"))}
         val search=content as? androidx.car.app.model.SearchTemplate
         if(search!=null){
-            val field=android.widget.EditText(ctx).apply{setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,32f);hint="Куда?";setSingleLine();background=tile();setPadding(18,16,18,16);setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY);setText(query);setSelection(query.length)}
+            val entering=activeSearch==null
+            activeSearch=search
+            if(entering){
+                query=search.initialSearchText.orEmpty()
+                keyboardOpen=true
+            }
+            val field=EditText(ctx).apply{
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,28f)
+                hint=search.searchHint ?: "Куда?"
+                setSingleLine()
+                showSoftInputOnFocus=false
+                imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                background=tile()
+                setPadding(18,12,18,12)
+                setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY)
+                setText(query);setSelection(query.length)
+                setOnClickListener{showKeyboard(true)}
+                setOnEditorActionListener{_,_,_->submitSearch();true}
+            }
+            searchField=field
             field.addTextChangedListener(object:android.text.TextWatcher{
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString()}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
+                    query=s.toString()
+                    handler.removeCallbacks(sendSearchChange)
+                    handler.postDelayed(sendSearchChange,250)
+                }
                 override fun afterTextChanged(s:android.text.Editable?){}
             })
-            menu.addView(field,LinearLayout.LayoutParams(-1,86).apply{bottomMargin=8})
-            key(menu,"Найти"){query=field.text.toString();search.searchCallbackDelegate.sendSearchTextChanged(query,done);search.searchCallbackDelegate.sendSearchSubmitted(query,done)}
+            menu.addView(field,0,LinearLayout.LayoutParams(-1,72).apply{bottomMargin=8})
+            key(menu,"Найти"){submitSearch()}
+            if(search.isLoading)note("Поиск…")
+        }else{
+            handler.removeCallbacks(sendSearchChange)
+            activeSearch=null;searchField=null;keyboardOpen=false;query=""
         }
         val list=read(content,"getSingleList")?:read(content,"getItemList")?:read(content,"getRouteList")?:read(content,"getPlaceList")
         var line=LinearLayout(ctx)
@@ -641,30 +835,57 @@ private class MapsCheck(private val ctx:Context){
                 if(i%2==0){line=LinearLayout(ctx);menu.addView(line)}
                 val cell=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
                 line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=6})
-                key(cell,row.title?.toString()?:"⋯",row.image){row.onClickDelegate?.sendClick(done)}
+                key(cell,row.title?.toString()?:"⋯",row.image){row.onClickDelegate?.sendClick(actionDone("Пункт меню"))}
             }
             if(row is androidx.car.app.model.Row)key(menu,(listOf(row.title)+row.texts).joinToString("\n"),row.image){
-                row.onClickDelegate?.sendClick(done)?:list.onSelectedDelegate?.sendSelected(i,done)
+                showKeyboard(false)
+                val toggle=row.toggle
+                when{
+                    toggle!=null->toggle.onCheckedChangeDelegate.sendCheckedChange(!toggle.isChecked,actionDone("Переключатель"))
+                    row.onClickDelegate!=null->row.onClickDelegate?.sendClick(actionDone("Строка"))
+                    list.onSelectedDelegate!=null->list.onSelectedDelegate?.sendSelected(i,actionDone("Выбор"))
+                }
             }
         }
         scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
-        key(controls,"‹"){manager?.onBackPressed(object:IOnDoneCallback.Stub(){
-            override fun onSuccess(response:Bundleable?){}
-            override fun onFailure(error:Bundleable){android.util.Log.e("CarLinkMaps","Назад: "+error.get())}
-        })}
+        if(seen.none{it.type==androidx.car.app.model.Action.TYPE_BACK})key(controls,"‹"){goBack()}
+        layoutOverlays()
+        if(keyboardOpen)keyboard.bringToFront()
+        scroll.post{scroll.scrollTo(0,previousScroll)}
     }
+    private fun goBack(){
+        showKeyboard(false)
+        val done=actionDone("Назад")
+        manager?.onBackPressed(object:IOnDoneCallback.Stub(){
+            override fun onSuccess(response:Bundleable?){done.onSuccess(response)}
+            override fun onFailure(error:Bundleable){done.onFailure(error)}
+        })
+    }
+    private fun silentDone()=object:IOnDoneCallback.Stub(){
+        override fun onSuccess(response:Bundleable?){}
+        override fun onFailure(error:Bundleable){android.util.Log.w("CarLinkMaps","Ответ сервиса: "+runCatching{(error.get() as? FailureResponse)?.stackTrace}.getOrNull())}
+    }
+    @Volatile private var receivedLocation=false
+    private var requestSerial=0L
+    private var interactionSerial=0L
     private var busy=false
     private var again=false
     private val restart=Runnable{if(panel.isAttachedToWindow && panel.width>0)start()}
     private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
     fun close(){
         handler.removeCallbacks(restart)
+        handler.removeCallbacks(resize);resizeMap={}
+        handler.removeCallbacks(sendSearchChange)
+        activeSearch=null;searchField=null;query="";keyboardOpen=false
+        keyboard.visibility=View.GONE
         handler.removeCallbacks(flush);pending=null;touching=false
         refresh={};busy=false;again=false
+        manager?.let { active -> runCatching { active.stopLocationUpdates(silentDone()) } }
         manager=null
+        receivedLocation=false
+        releaseSurface()
         surfaceCallback=null
-        reader?.close()
-        reader=null
+        rotationDegrees=0f
         picture.setImageDrawable(null)
         handler.removeCallbacks(timeout)
         connection?.let { runCatching { ctx.unbindService(it) } }
@@ -720,22 +941,27 @@ private class MapsCheck(private val ctx:Context){
                         val data=androidx.car.app.HandshakeInfo(ctx.packageName,level)
                         app.onHandshakeCompleted(androidx.car.app.serialization.Bundleable.create(data),
                             callback("Рукопожатие"){
-                                val w=panel.width.coerceAtLeast(1)
-                                val h=panel.height.coerceAtLeast(1)
                                 val dpi=160
-                                val config=android.content.res.Configuration(ctx.resources.configuration).apply{
+                                fun configuration(w:Int,h:Int)=android.content.res.Configuration(ctx.resources.configuration).apply{
                                     densityDpi=dpi;screenWidthDp=w;screenHeightDp=h
                                     smallestScreenWidthDp=minOf(w,h)
                                     orientation=android.content.res.Configuration.ORIENTATION_LANDSCAPE
                                 }
                                 fun offer(cb:ISurfaceCallback){
-                                    if(reader!=null)return
+                                    val w=panel.width
+                                    val h=panel.height
+                                    if(w<=0 || h<=0)return
+                                    if(reader?.width==w && reader?.height==h)return
+                                    releaseSurface()
+                                    android.util.Log.i("CarLinkMaps","Поверхность 2ГИС: ${w}x${h}")
                                     val source=android.media.ImageReader.newInstance(w,h,PixelFormat.RGBX_8888,3)
                                     reader=source
                                     var bitmap:Bitmap?=null
+                                    var firstFrame=true
                                     var scratch:java.nio.ByteBuffer?=null
                                     source.setOnImageAvailableListener({src->
-                                        if(reader===src)try { src.acquireLatestImage()?.use{frame->
+                                        try { src.acquireLatestImage()?.use{frame->
+                                            if(reader!==src)return@use
                                             val plane=frame.planes[0]
                                             require(plane.pixelStride==4 && plane.rowStride>=w*4)
                                             val target=bitmap?:Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also{
@@ -758,12 +984,13 @@ private class MapsCheck(private val ctx:Context){
                                                 packed.flip()
                                                 target.copyPixelsFromBuffer(packed)
                                             }
-                                            if(picture.drawable==null){
+                                            if(firstFrame){
+                                                firstFrame=false
                                                 picture.setImageDrawable(android.graphics.drawable.BitmapDrawable(ctx.resources,target).apply{
                                                     gravity=Gravity.LEFT or Gravity.TOP
                                                     setTargetDensity(target.density)
                                                 })
-                                                picture.scaleType=ImageView.ScaleType.FIT_XY
+                                                updateMapMatrix()
                                                 status.visibility=View.GONE;loader.visibility=View.GONE
                                                 handler.removeCallbacks(timeout)
                                                 android.util.Log.i("CarLinkMaps","Первый кадр 2ГИС")
@@ -771,14 +998,36 @@ private class MapsCheck(private val ctx:Context){
                                             picture.invalidate()
                                         } } catch(e:RuntimeException){
                                             android.util.Log.e("CarLinkMaps","Ошибка кадра 2ГИС",e)
-                                            finish("2ГИС: "+e.message)
+                                            if(reader===src)finish("2ГИС: "+e.message)
                                         }
                                     },handler)
                                     val box=Bundleable.create(SurfaceContainer(source.surface,w,h,dpi))
-                                    cb.onSurfaceAvailable(box,callback("Surface"){
-                                        cb.onVisibleAreaChanged(Rect(0,0,w,h),callback("Visible"){})
-                                        cb.onStableAreaChanged(Rect(0,0,w,h),callback("Stable"){})
+                                    cb.onSurfaceAvailable(box,object:IOnDoneCallback.Stub(){
+                                        override fun onSuccess(response:Bundleable?){
+                                            step{
+                                                if(reader===source && surfaceCallback===cb){
+                                                    cb.onVisibleAreaChanged(Rect(0,0,w,h),silentDone())
+                                                    cb.onStableAreaChanged(Rect(0,0,w,h),silentDone())
+                                                }
+                                            }
+                                        }
+                                        override fun onFailure(error:Bundleable){
+                                            step{
+                                                if(reader===source){
+                                                    android.util.Log.e("CarLinkMaps","Поверхность: "+runCatching{(error.get() as? FailureResponse)?.stackTrace}.getOrNull())
+                                                }
+                                            }
+                                        }
                                     })
+                                }
+                                resizeMap={
+                                    val cb=surfaceCallback
+                                    val w=panel.width
+                                    val h=panel.height
+                                    if(cb!=null && w>0 && h>0 && (reader?.width!=w || reader?.height!=h)){
+                                        app.onConfigurationChanged(configuration(w,h),silentDone())
+                                        offer(cb)
+                                    }
                                 }
                                 val appHost=object:android.os.Binder(){
                                     override fun onTransact(code:Int,p:Parcel,out:Parcel?,flags:Int):Boolean{
@@ -786,9 +1035,21 @@ private class MapsCheck(private val ctx:Context){
                                         p.enforceInterface("androidx.car.app.IAppHost")
                                         when(code){
                                             2->step{refresh()}
+                                            3->{
+                                                val message=if(p.readInt()!=0)android.text.TextUtils.CHAR_SEQUENCE_CREATOR.createFromParcel(p) else null
+                                                val duration=p.readInt()
+                                                step{if(message!=null)Toast.makeText(ctx,message,if(duration==Toast.LENGTH_LONG)Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()}
+                                            }
                                             4->{
                                                 val cb=ISurfaceCallback.Stub.asInterface(p.readStrongBinder())
-                                                step{if(surfaceCallback?.asBinder()!=cb?.asBinder()){reader?.close();reader=null;picture.setImageDrawable(null);surfaceCallback=cb;if(cb!=null)offer(cb)}}
+                                                step{if(surfaceCallback?.asBinder()!=cb?.asBinder()){releaseSurface();surfaceCallback=cb;if(cb!=null)offer(cb)}else if(cb!=null && reader==null)offer(cb)}
+                                            }
+                                            5->{
+                                                val location=if(p.readInt()!=0)android.location.Location.CREATOR.createFromParcel(p) else null
+                                                if(location!=null && !receivedLocation){
+                                                    receivedLocation=true
+                                                    android.util.Log.i("CarLinkMaps","Получено местоположение от 2ГИС, точность: ${location.accuracy} м")
+                                                }
                                             }
                                         }
                                         out?.writeNoException()
@@ -811,11 +1072,19 @@ private class MapsCheck(private val ctx:Context){
                                     override fun startCarApp(request:Intent){step{if(request.action=="androidx.car.app.action.NAVIGATE" || request.action==Intent.ACTION_VIEW)app.onNewIntent(request,callback("Маршрут"){})}}
                                     override fun finish(){step{this@MapsCheck.finish("2ГИС завершил сеанс")}}
                                 }
-                                app.onAppCreate(car,Intent(Intent.ACTION_MAIN),config,callback("Создание"){
+                                app.onAppCreate(car,Intent(Intent.ACTION_MAIN),configuration(panel.width.coerceAtLeast(1),panel.height.coerceAtLeast(1)),callback("Создание"){
                                     app.onAppStart(callback("Запуск"){
                                         app.onAppResume(callback("Активация"){
                                             app.getManager("app",callback("Менеджер"){value->
                                                 manager=value?.get() as IAppManager
+                                                val locationManager=ctx.getSystemService(android.location.LocationManager::class.java)
+                                                val packageName="ru.dublgis.dgismobile"
+                                                val fine=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                android.util.Log.i("CarLinkMaps","Геолокация телефона: ${locationManager.isLocationEnabled}, точная: $fine, фоновая: $background")
+                                                handler.postDelayed({
+                                                    if(connection===owner && !receivedLocation)android.util.Log.w("CarLinkMaps","2ГИС не передал данные геолокации за 15 секунд")
+                                                },15000)
                                                 runCatching { manager?.startLocationUpdates(object:IOnDoneCallback.Stub(){
                                                     override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Запрос геолокации принят")}
                                                     override fun onFailure(error:Bundleable){android.util.Log.w("CarLinkMaps","GPS: "+(error.get() as? FailureResponse)?.stackTrace)}
@@ -823,11 +1092,16 @@ private class MapsCheck(private val ctx:Context){
                                                 refresh={
                                                     if(busy)again=true else {
                                                     busy=true
+                                                    requestSerial++
+                                                    val interaction=interactionSerial
                                                     manager?.getTemplate(callback("Шаблон"){data->
                                                         busy=false
-                                                        if(again){again=false;refresh()}else{
-                                                        val wrapper=data?.get() as androidx.car.app.model.TemplateWrapper;pending=wrapper.template;if(!touching && !handler.hasCallbacks(flush))handler.post(flush)
-                                                        }
+                                                        val wrapper=data?.get() as androidx.car.app.model.TemplateWrapper
+                                                        if(interaction==interactionSerial){
+                                                            pending=wrapper.template
+                                                            if(!touching && !handler.hasCallbacks(flush))handler.post(flush)
+                                                        }else again=true
+                                                        if(again){again=false;refresh()}
                                                     })
                                                     }
                                                 }
