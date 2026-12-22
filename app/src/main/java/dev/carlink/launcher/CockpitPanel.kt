@@ -444,17 +444,22 @@ private class MapsCheck(private val ctx:Context){
     private var manager:IAppManager?=null
     private var refresh:()->Unit={}
     private val picture=ImageView(ctx).apply { scaleType=ImageView.ScaleType.FIT_XY }
-    private val gestures=GestureDetector(ctx,object:GestureDetector.SimpleOnGestureListener(){
-        override fun onDown(e:MotionEvent)=true
-        override fun onSingleTapUp(e:MotionEvent):Boolean { runCatching{surfaceCallback?.onClick(e.x,e.y)};return true }
-        override fun onScroll(e:MotionEvent?,last:MotionEvent,x:Float,y:Float):Boolean{
-            if(last.pointerCount==1)runCatching{surfaceCallback?.onScroll(x,y)}
-            return true
-        }
-    })
+    private fun gesture(name:String,send:(ISurfaceCallback)->Unit){
+        val cb=surfaceCallback
+        if(cb==null){android.util.Log.w("CarLinkMaps","$name: нет SurfaceCallback");return}
+        runCatching{send(cb)}.onFailure{android.util.Log.e("CarLinkMaps",name,it)}
+    }
+    private fun scaleBy(factor:Float){
+        android.util.Log.i("CarLinkMaps","Zoom $factor")
+        gesture("Zoom"){it.onScale(picture.width/2f,picture.height/2f,factor)}
+    }
+    private var lastX=0f
+    private var lastY=0f
+    private var drag=false
+    private var multi=false
     private val zoom=ScaleGestureDetector(ctx,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
         override fun onScale(d:ScaleGestureDetector):Boolean{
-            runCatching{surfaceCallback?.onScale(d.focusX,d.focusY,d.scaleFactor)}
+            gesture("Pinch"){it.onScale(d.focusX,d.focusY,d.scaleFactor)}
             return true
         }
     })
@@ -488,8 +493,23 @@ private class MapsCheck(private val ctx:Context){
         status.setOnClickListener{start()}
         picture.setOnTouchListener{v,event->
             v.parent.requestDisallowInterceptTouchEvent(true)
-            if(event.actionMasked==MotionEvent.ACTION_DOWN)android.util.Log.d("CarLinkMaps","Жест: surface="+(surfaceCallback!=null))
-            zoom.onTouchEvent(event);gestures.onTouchEvent(event);true
+            when(event.actionMasked){
+                MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;drag=false;multi=false}
+                MotionEvent.ACTION_POINTER_DOWN->multi=true
+                MotionEvent.ACTION_MOVE->if(!multi && event.pointerCount==1){
+                    val dx=lastX-event.x
+                    val dy=lastY-event.y
+                    if(drag || dx*dx+dy*dy>=9f){
+                        if(!drag)android.util.Log.i("CarLinkMaps","Pan")
+                        drag=true
+                        gesture("Pan"){it.onScroll(dx,dy)}
+                        lastX=event.x;lastY=event.y
+                    }
+                }
+                MotionEvent.ACTION_UP->if(!drag && !multi)gesture("Tap"){it.onClick(event.x,event.y)}
+            }
+            zoom.onTouchEvent(event)
+            true
         }
         addOnLayoutChangeListener{_,l,t,r,b,ol,ot,oright,ob->
             if(r>l && b>t && (r-l!=oright-ol || b-t!=ob-ot)) schedule()
@@ -542,8 +562,8 @@ private class MapsCheck(private val ctx:Context){
         android.util.Log.i("CarLinkMaps","Экран: "+t.javaClass.name)
         controls.removeAllViews()
         menu.removeAllViews()
-        key(controls,"+"){surfaceCallback?.onScale(-1f,-1f,2f)}
-        key(controls,"−"){surfaceCallback?.onScale(-1f,-1f,0.5f)}
+        key(controls,"+"){scaleBy(2f)}
+        key(controls,"−"){scaleBy(0.5f)}
         val done=object:androidx.car.app.OnDoneCallback{
             override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Действие принято")}
             override fun onFailure(response:Bundleable){android.util.Log.e("CarLinkMaps","Действие: "+(response.get() as? FailureResponse)?.stackTrace)}
@@ -736,7 +756,7 @@ private class MapsCheck(private val ctx:Context){
                                             2->step{refresh()}
                                             4->{
                                                 val cb=ISurfaceCallback.Stub.asInterface(p.readStrongBinder())
-                                                step{surfaceCallback=cb;if(cb!=null)offer(cb)}
+                                                step{if(surfaceCallback?.asBinder()!=cb?.asBinder()){reader?.close();reader=null;picture.setImageDrawable(null);surfaceCallback=cb;if(cb!=null)offer(cb)}}
                                             }
                                         }
                                         out?.writeNoException()
