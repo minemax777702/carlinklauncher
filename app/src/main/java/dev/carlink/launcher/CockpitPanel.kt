@@ -605,8 +605,7 @@ private class MapsCheck(private val ctx:Context){
                 "Фоновый доступ 2ГИС · "+if(background)"есть" else "нет",
                 "Последняя позиция · ${describe(currentLocation)}",
                 "От 2ГИС · ${describe(providerLocation)}"
-            ).joinToString("
-")
+            ).joinToString("\n")
             handler.postDelayed(this,1000L)
         }
     }
