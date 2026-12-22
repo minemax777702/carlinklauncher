@@ -116,6 +116,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         settings.addView(control("Проверить автомобильный режим Яндекс Карт") {
             hostCheck.start()
         },LayoutParams(-1,dp(56)))
+        settings.addView(control("Проверить 2ГИС") { hostCheck.start(true) },LayoutParams(-1,dp(52)))
         settings.addView(hostCheck.status)
         settings.addView(control("Wi-Fi Direct"){launch(Intent(context,WifiLinkActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(16)})
         settings.addView(control("Виджеты и доступ к уведомлениям"){launch(Intent(context,WidgetSetupActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(8)})
@@ -445,7 +446,7 @@ private class MapsCheck(private val ctx:Context){
     val status=TextView(ctx).apply { setTextColor(Color.WHITE); maxLines=3 }
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
     private var connection:ServiceConnection?=null
-    private val timeout=Runnable { finish("Нет ответа от Яндекс Карт за 12 секунд") }
+    private val timeout=Runnable { finish("Нет ответа от сервиса за 12 секунд") }
     fun close(){
         handler.removeCallbacks(timeout)
         connection?.let { runCatching { ctx.unbindService(it) } }
@@ -456,10 +457,12 @@ private class MapsCheck(private val ctx:Context){
         status.text=message
         close()
     }
-    fun start(){
+    fun start(dgis:Boolean=false){
         close()
-        status.text="Подключение к Яндекс Картам…"
-        val intent=Intent("androidx.car.app.CarAppService").setClassName(Widgets.MAPS,
+        val provider=if(dgis) "2ГИС" else "Яндекс Карты"
+        android.util.Log.i("CarLinkMaps","Проверка: $provider")
+        status.text="Подключение: $provider…"
+        val intent=if(dgis) Intent("androidx.car.app.CarAppService").setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService") else Intent("androidx.car.app.CarAppService").setClassName(Widgets.MAPS,
             "ru.yandex.yandexnavi.projected.platformkit.presentation.service.NavigationCarAppService")
         val client=object:ServiceConnection{
             override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился")}
@@ -487,7 +490,7 @@ private class MapsCheck(private val ctx:Context){
                                     android.util.Log.e("CarLinkMaps", "$stage [$code]\n$trace")
                                     val reason = trace.lineSequence().firstOrNull { it.isNotBlank() }
                                         ?: "Нет описания ошибки"
-                                    finish("$stage [$code]: $reason")
+                                    finish("$provider: $stage [$code]: $reason")
                                 }
                             }
                         }
@@ -499,7 +502,7 @@ private class MapsCheck(private val ctx:Context){
                         require(level>=info.minCarAppApiLevel){"Несовместимые версии API"}
                         val data=androidx.car.app.HandshakeInfo(ctx.packageName,level)
                         app.onHandshakeCompleted(androidx.car.app.serialization.Bundleable.create(data),
-                            callback("Рукопожатие"){finish("Яндекс Карты приняли CarLink · API "+level)})
+                            callback("Рукопожатие"){finish("Сервис $provider принял CarLink · API "+level)})
                     })
                 }
             }
@@ -508,7 +511,7 @@ private class MapsCheck(private val ctx:Context){
             if(ctx.bindService(intent,client,Context.BIND_AUTO_CREATE)){
                 connection=client
                 handler.postDelayed(timeout,12000)
-            }else finish("Android не подключил сервис Яндекс Карт")
+            }else finish("Android не подключил сервис: $provider")
         }catch(e:Exception){finish("Подключение: "+e.message)}
     }
 }
