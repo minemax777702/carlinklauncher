@@ -474,13 +474,13 @@ private class MapsCheck(private val ctx:Context){
     }
     private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xe6202328.toInt())}
-    private val scroll=ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
+    private val scroll=android.widget.ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
     init{
         panel.addView(scroll,FrameLayout.LayoutParams(-1,-1).apply{rightMargin=100})
         panel.addView(controls,FrameLayout.LayoutParams(-2,-2,Gravity.END or Gravity.CENTER_VERTICAL))
     }
     private fun key(parent:LinearLayout,title:String,action:()->Unit){
-        parent.addView(Button(ctx).apply{text=title;isAllCaps=false;setOnClickListener{
+        parent.addView(android.widget.Button(ctx).apply{text=title;isAllCaps=false;setOnClickListener{
             runCatching{action()}.onFailure{android.util.Log.e("CarLinkMaps",title,it)}
         }})
     }
@@ -490,7 +490,7 @@ private class MapsCheck(private val ctx:Context){
         menu.removeAllViews()
         key(controls,"+"){surfaceCallback?.onScale(-1f,-1f,2f)}
         key(controls,"−"){surfaceCallback?.onScale(-1f,-1f,0.5f)}
-        val done=object:OnDoneCallback{
+        val done=object:androidx.car.app.OnDoneCallback{
             override fun onSuccess(result:Any?){}
             override fun onFailure(failure:Throwable){android.util.Log.e("CarLinkMaps","Действие",failure)}
         }
@@ -509,7 +509,7 @@ private class MapsCheck(private val ctx:Context){
         }
         val search=content as? androidx.car.app.model.SearchTemplate
         if(search!=null){
-            val field=EditText(ctx).apply{hint="Куда?";setSingleLine()}
+            val field=android.widget.EditText(ctx).apply{hint="Куда?";setSingleLine()}
             menu.addView(field)
             key(menu,"Найти"){search.searchCallbackDelegate.sendSearchSubmitted(field.text.toString(),done)}
         }
@@ -685,7 +685,10 @@ private class MapsCheck(private val ctx:Context){
                                         app.onAppResume(callback("Активация"){
                                             app.getManager("app",callback("Менеджер"){value->
                                                 manager=value?.get() as IAppManager
-                                                manager?.startLocationUpdates(callback("Геолокация"){android.util.Log.i("CarLinkMaps","Обновления местоположения запрошены")})
+                                                runCatching { manager?.startLocationUpdates(object:IOnDoneCallback.Stub(){
+                                                    override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Запрос геолокации принят")}
+                                                    override fun onFailure(error:Bundleable){android.util.Log.w("CarLinkMaps","GPS: "+(error.get() as? FailureResponse)?.stackTrace)}
+                                                }) }.onFailure{android.util.Log.w("CarLinkMaps","GPS",it)}
                                                 refresh={
                                                     manager?.getTemplate(callback("Шаблон"){data->
                                                         val wrapper=data?.get() as androidx.car.app.model.TemplateWrapper;render(wrapper.template)
