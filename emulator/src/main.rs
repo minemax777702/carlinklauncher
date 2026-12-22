@@ -20,7 +20,7 @@ impl eframe::App for Screen {
             }
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            let Some(t) = &self.texture else { ui.label("Waiting for H.264"); return };
+            let Some(t) = &self.texture else { ui.label("Waiting for H.264"); ctx.request_repaint_after(std::time::Duration::from_millis(33)); return };
             let r = ui.add(egui::Image::new(t).fit_to_exact_size(ui.available_size()));
             let (pos,down) = ctx.input(|i| (i.pointer.latest_pos(),i.pointer.primary_down()));
             if let Some(p) = pos {
