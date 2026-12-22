@@ -4,6 +4,7 @@ use std::{io::{Read,Write},net::TcpStream,sync::{Arc,Mutex},thread};
 
 type Frame = Arc<Mutex<Option<Vec<u8>>>>;
 struct Screen {
+    stats: Arc<Mutex<(u64,u64,u64,bool)>>,
     frame: Frame,
     texture: Option<egui::TextureHandle>,
     socket: TcpStream,
@@ -11,6 +12,8 @@ struct Screen {
 }
 impl eframe::App for Screen {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let (bytes,frames,errors,ended) = *self.stats.lock().unwrap();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("CarLink | {} KiB | Frames: {} | Errors: {} {}",bytes/1024,frames,errors,if ended {"DISCONNECTED"} else {""})));
         if let Some(rgb) = self.frame.lock().unwrap().take() {
             let image = egui::ColorImage::from_rgb([1280,720], &rgb);
             if let Some(t) = &mut self.texture {
@@ -38,12 +41,14 @@ impl eframe::App for Screen {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
 }
-fn connect() -> std::io::Result<Screen> {
+fn connect(wake: egui::Context) -> std::io::Result<Screen> {
     let socket = TcpStream::connect("127.0.0.1:38765")?;
     let mut source = socket.try_clone()?;
     use openh264::{decoder::Decoder, formats::YUVSource};
     let mut decoder = Decoder::new().map_err(|e| std::io::Error::other(e.to_string()))?;
     let frame: Frame = Default::default();
+    let stats = Arc::new(Mutex::new((0u64,0u64,0u64,false)));
+    let counters = stats.clone();
     let output = frame.clone();
     thread::spawn(move || {
         let mut pending = Vec::<u8>::new();
@@ -51,15 +56,20 @@ fn connect() -> std::io::Result<Screen> {
         let mut zeros = 0usize;
         while let Ok(n) = source.read(&mut buf) {
             if n == 0 { break; }
+            counters.lock().unwrap().0 += n as u64;
             for &byte in &buf[..n] {
                 if byte == 1 && zeros >= 2 {
                     pending.truncate(pending.len() - zeros);
                     if pending.len() > 4 {
-                        if let Ok(Some(image)) = decoder.decode(&pending) {
+                        let decoded = decoder.decode(&pending);
+                        if decoded.is_err() { counters.lock().unwrap().2 += 1; }
+                        if let Ok(Some(image)) = decoded {
                             if image.dimensions() == (1280,720) {
                                 let mut rgb = vec![0;1280*720*3];
                                 image.write_rgb8(&mut rgb);
                                 *output.lock().unwrap() = Some(rgb);
+                                counters.lock().unwrap().1 += 1;
+                                wake.request_repaint();
                             }
                         }
                     }
@@ -68,11 +78,12 @@ fn connect() -> std::io::Result<Screen> {
                 }
                 pending.push(byte);
                 zeros = if byte == 0 { zeros + 1 } else { 0 };
-                if pending.len() > 8388608 { return; }
+                if pending.len() > 8388608 { counters.lock().unwrap().3 = true; return; }
             }
         }
+        counters.lock().unwrap().3 = true;
     });
-    Ok(Screen{frame,texture:None,socket,pressed:false})
+    Ok(Screen{stats,frame,texture:None,socket,pressed:false})
 }
 
 #[derive(Default)]
@@ -93,7 +104,7 @@ impl eframe::App for Launcher {
             ui.code("adb forward tcp:38765 tcp:38765");
             ui.code("adb shell am start -S -n dev.carlink.launcher/.Dashboard --ez emulator true");
             if ui.button("Подключиться").clicked() {
-                match connect() {
+                match connect(ctx.clone()) {
                     Ok(screen) => self.screen = Some(screen),
                     Err(e) => self.error = format!("Ошибка подключения: {e}"),
                 }
