@@ -491,8 +491,8 @@ private class MapsCheck(private val ctx:Context){
         key(controls,"+"){surfaceCallback?.onScale(-1f,-1f,2f)}
         key(controls,"−"){surfaceCallback?.onScale(-1f,-1f,0.5f)}
         val done=object:androidx.car.app.OnDoneCallback{
-            override fun onSuccess(result:Any?){}
-            override fun onFailure(failure:Throwable){android.util.Log.e("CarLinkMaps","Действие",failure)}
+            override fun onSuccess(response:Bundleable?){}
+            override fun onFailure(response:Bundleable){android.util.Log.e("CarLinkMaps","Действие: "+(response.get() as? FailureResponse)?.stackTrace)}
         }
         fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
         fun actions(obj:Any?){
