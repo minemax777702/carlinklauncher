@@ -546,17 +546,34 @@ private class MapsCheck(private val ctx:Context){
                                 }
                                 fun offer(cb:ISurfaceCallback){
                                     if(reader!=null)return
-                                    val source=android.media.ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,3)
+                                    val source=android.media.ImageReader.newInstance(w,h,PixelFormat.RGBX_8888,3)
                                     reader=source
                                     var bitmap:Bitmap?=null
+                                    var scratch:java.nio.ByteBuffer?=null
                                     source.setOnImageAvailableListener({src->
-                                        if(reader===src)src.acquireLatestImage()?.use{frame->
+                                        if(reader===src)try { src.acquireLatestImage()?.use{frame->
                                             val plane=frame.planes[0]
-                                            val stride=plane.rowStride/4
-                                            val target=bitmap?:Bitmap.createBitmap(stride,h,Bitmap.Config.ARGB_8888).also{bitmap=it}
+                                            require(plane.pixelStride==4 && plane.rowStride>=w*4)
+                                            val target=bitmap?:Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also{
+                                                it.setHasAlpha(false)
+                                                bitmap=it
+                                            }
                                             val buffer=plane.buffer
-                                            if(buffer.remaining()>=target.byteCount)target.copyPixelsFromBuffer(buffer)
-                                            else return@use
+                                            if(plane.rowStride==w*4) target.copyPixelsFromBuffer(buffer)
+                                            else {
+                                                val packed=scratch?.takeIf{it.capacity()==target.byteCount}
+                                                    ?:java.nio.ByteBuffer.allocateDirect(target.byteCount).also{scratch=it}
+                                                packed.clear()
+                                                val start=buffer.position()
+                                                for(y in 0 until h){
+                                                    val offset=start+y*plane.rowStride
+                                                    buffer.limit(offset+w*4)
+                                                    buffer.position(offset)
+                                                    packed.put(buffer)
+                                                }
+                                                packed.flip()
+                                                target.copyPixelsFromBuffer(packed)
+                                            }
                                             if(picture.drawable==null){
                                                 picture.setImageDrawable(android.graphics.drawable.BitmapDrawable(ctx.resources,target).apply{
                                                     gravity=Gravity.LEFT or Gravity.TOP
@@ -568,6 +585,9 @@ private class MapsCheck(private val ctx:Context){
                                                 android.util.Log.i("CarLinkMaps","Первый кадр 2ГИС")
                                             }
                                             picture.invalidate()
+                                        } } catch(e:RuntimeException){
+                                            android.util.Log.e("CarLinkMaps","Ошибка кадра 2ГИС",e)
+                                            finish("2ГИС: "+e.message)
                                         }
                                     },handler)
                                     val box=Bundleable.create(SurfaceContainer(source.surface,w,h,dpi))
