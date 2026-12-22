@@ -32,7 +32,8 @@ jobs:
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           expected=$(keytool -exportcert -keystore "$store" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
           "$signer" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee signer.txt
-          grep -Fxi "Signer #1 certificate SHA-256 digest: $expected" signer.txt
+          actual=$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' signer.txt | sort -u)
+          test "$actual" = "$expected"
       - uses: actions/upload-artifact@v4
         with:
           name: CarLink
