@@ -451,7 +451,7 @@ private class MapsCheck(private val ctx:Context){
     }
     private fun scaleBy(factor:Float){
         android.util.Log.i("CarLinkMaps","Zoom $factor")
-        gesture("Zoom"){it.onScale(picture.width/2f,picture.height/2f,factor)}
+        gesture("Zoom"){it.onScale((reader?.width?:picture.width)/2f,(reader?.height?:picture.height)/2f,factor)}
     }
     private var lastX=0f
     private var lastY=0f
@@ -459,7 +459,7 @@ private class MapsCheck(private val ctx:Context){
     private var multi=false
     private val zoom=ScaleGestureDetector(ctx,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
         override fun onScale(d:ScaleGestureDetector):Boolean{
-            gesture("Pinch"){it.onScale(d.focusX,d.focusY,d.scaleFactor)}
+            gesture("Pinch"){it.onScale(d.focusX*(reader?.width?:picture.width)/picture.width,d.focusY*(reader?.height?:picture.height)/picture.height,d.scaleFactor)}
             return true
         }
     })
@@ -502,11 +502,11 @@ private class MapsCheck(private val ctx:Context){
                     if(drag || dx*dx+dy*dy>=9f){
                         if(!drag)android.util.Log.i("CarLinkMaps","Pan")
                         drag=true
-                        gesture("Pan"){it.onScroll(dx,dy)}
+                        gesture("Pan"){it.onScroll(dx*(reader?.width?:picture.width)/picture.width,dy*(reader?.height?:picture.height)/picture.height)}
                         lastX=event.x;lastY=event.y
                     }
                 }
-                MotionEvent.ACTION_UP->if(!drag && !multi)gesture("Tap"){it.onClick(event.x,event.y)}
+                MotionEvent.ACTION_UP->if(!drag && !multi)gesture("Tap"){it.onClick(event.x*(reader?.width?:picture.width)/picture.width,event.y*(reader?.height?:picture.height)/picture.height)}
             }
             zoom.onTouchEvent(event)
             true
@@ -750,7 +750,7 @@ private class MapsCheck(private val ctx:Context){
                                                     gravity=Gravity.LEFT or Gravity.TOP
                                                     setTargetDensity(target.density)
                                                 })
-                                                picture.scaleType=ImageView.ScaleType.MATRIX
+                                                picture.scaleType=ImageView.ScaleType.FIT_XY
                                                 status.visibility=View.GONE;loader.visibility=View.GONE
                                                 handler.removeCallbacks(timeout)
                                                 android.util.Log.i("CarLinkMaps","Первый кадр 2ГИС")
