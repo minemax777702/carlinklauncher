@@ -19,3 +19,5 @@ android.testOptions.unitTests.returnDefaultValues = true
 dependencies { testImplementation 'junit:junit:4.13.2' }
 
 dependencies { implementation 'androidx.core:core:1.13.1' }
+
+dependencies { implementation 'androidx.car.app:app:1.4.0' }
