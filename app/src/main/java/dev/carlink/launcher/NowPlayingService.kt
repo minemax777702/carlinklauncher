@@ -37,7 +37,7 @@ class NowPlayingService : NotificationListenerService() {
     }
 
     private fun update(sbn: StatusBarNotification) {
-        if (sbn.packageName !in setOf(Widgets.MAPS, "ru.yandex.yandexnavi")) return
+        if (sbn.packageName !in setOf("ru.yandex.yandexmaps", "ru.yandex.yandexnavi")) return
         val notification = sbn.notification
         if (notification.category != Notification.CATEGORY_NAVIGATION) {
             navigation.remove(sbn.key)

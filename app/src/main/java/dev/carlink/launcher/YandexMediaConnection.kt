@@ -17,7 +17,7 @@ internal class YandexMediaConnection(private val context: Context) {
     fun connect() {
         if (browser != null) return
         val services = context.packageManager.queryIntentServices(
-            Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(Widgets.MUSIC), 0
+            Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(MusicAccess.MUSIC), 0
         ).mapNotNull { result ->
             result.serviceInfo?.takeIf { it.exported && it.enabled }?.let { ComponentName(it.packageName, it.name) }
         }.distinct()
