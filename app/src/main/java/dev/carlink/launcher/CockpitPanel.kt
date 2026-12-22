@@ -8,6 +8,10 @@ import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.TravelEstimate
 import androidx.car.app.navigation.model.Trip
+import androidx.car.app.navigation.model.PanModeDelegate
+import androidx.car.app.model.Action
+import androidx.car.app.model.ItemList
+import androidx.car.app.model.Row
 import android.os.IBinder
 import android.os.Parcel
 import android.appwidget.AppWidgetHost
@@ -431,6 +435,7 @@ private class Lucide(name:String,private val size:Int):android.graphics.drawable
             "music" to "M9 18V5l12-2v13 M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
             "settings" to "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
             "phone" to "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
+            "move" to "M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3",
             "skip-back" to "M19 20 9 12 19 4 19 20Z M5 19L5 5",
             "skip-forward" to "M5 4 15 12 5 20 5 4Z M19 5L19 19",
             "play" to "M6 3 20 12 6 21 6 3Z",
@@ -455,6 +460,7 @@ private class MapsCheck(private val ctx:Context){
     private var frameSerial=0L
     private var frameCheckSerial=0L
     private var awaitingRouteFrame=false
+    private var panMode=false
     private var activeNavigation=false
     private var routeTrip:Trip?=null
     private var routeTemplate:NavigationTemplate?=null
@@ -716,6 +722,12 @@ private class MapsCheck(private val ctx:Context){
     private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     private val scroll=android.widget.ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
+    private val visibleLists=mutableListOf<()->Unit>()
+    private val reportedRanges=mutableMapOf<Int,Triple<Int,Int,Int>>()
+    private fun reportVisibleItems(){
+        if(connection==null || scroll.visibility!=View.VISIBLE)return
+        visibleLists.forEach{it()}
+    }
     private val loader=android.widget.ProgressBar(ctx).apply{indeterminateTintList=android.content.res.ColorStateList.valueOf(0xffabe0ff.toInt())}
     private var query=""
     private var activeSearch:androidx.car.app.model.SearchTemplate?=null
@@ -742,6 +754,7 @@ private class MapsCheck(private val ctx:Context){
         val cardWidth=minOf((panel.width*0.52f).toInt(),520).coerceAtLeast(1)
         if(routeCard.layoutParams.width!=cardWidth)routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)}
         updateRouteCard()
+        fitMapControls()
         val width=(if(gridMode)panel.width-114 else minOf(560,(panel.width*(if(activeSearch!=null)0.73f else 0.55f)).toInt())).coerceAtLeast(1)
         val current=scroll.layoutParams as FrameLayout.LayoutParams
         if(current.width!=width || current.bottomMargin!=keyboardHeight+14){
@@ -833,6 +846,8 @@ private class MapsCheck(private val ctx:Context){
         panel.setBackgroundColor(0xff14191e.toInt())
         panel.addView(loader,FrameLayout.LayoutParams(54,54,Gravity.CENTER))
         panel.addView(scroll,FrameLayout.LayoutParams(300,-2).apply{setMargins(14,14,0,14)})
+        scroll.setOnScrollChangeListener{_,_,_,_,_->reportVisibleItems()}
+        scroll.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->reportVisibleItems()}
         panel.addView(android.widget.ScrollView(ctx).apply{addView(controls)},FrameLayout.LayoutParams(84,-2,Gravity.END or Gravity.CENTER_VERTICAL).apply{setMargins(0,10,12,10)})
         routeCard.addView(routeManeuver,LinearLayout.LayoutParams(-1,-2))
         routeCard.addView(routeLanes,LinearLayout.LayoutParams(-1,64))
@@ -841,32 +856,95 @@ private class MapsCheck(private val ctx:Context){
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
     }
-    private fun icon(value:Any?)=runCatching{
-        (value as? androidx.car.app.model.CarIcon)?.icon?.loadDrawable(ctx)?.mutate()?.apply{
-            setBounds(0,0,42,42)
-        }
-    }.getOrNull()
-    private fun key(parent:LinearLayout,title:String,image:Any?=null,action:()->Unit){
+    private fun icon(value:Any?):android.graphics.drawable.Drawable?{
+        val carIcon=value as? androidx.car.app.model.CarIcon ?: return null
+        val compat=carIcon.icon ?: return null
+        val drawable=runCatching{compat.loadDrawable(ctx)}.getOrNull()
+            ?: runCatching{
+                if(compat.type==androidx.core.graphics.drawable.IconCompat.TYPE_RESOURCE){
+                    compat.loadDrawable(ctx.createPackageContext(compat.resPackage,0))
+                }else null
+            }.getOrNull()
+        return drawable?.mutate()?.apply{setBounds(0,0,42,42)}
+    }
+    private fun key(parent:LinearLayout,title:String,image:Any?=null,action:()->Unit):View{
         val side=parent===controls
         val displayTitle=RoutePresentation.localize(title)
         val glyph=icon(image)
-        parent.addView(android.widget.Button(ctx).apply{
+        val view:View=if(side && glyph!=null){
+            ImageButton(ctx).apply{
+                setImageDrawable(glyph)
+                scaleType=ImageView.ScaleType.FIT_CENTER
+                setPadding(16,16,16,16)
+                contentDescription=displayTitle
+                stateListAnimator=null
+            }
+        }else Button(ctx).apply{
             minimumHeight=0;minimumWidth=0;includeFontPadding=false;backgroundTintList=null
-            isAllCaps=false;isClickable=true;isFocusable=true;minWidth=0;stateListAnimator=null
+            isAllCaps=false;minWidth=0;stateListAnimator=null
             contentDescription=displayTitle
-            text=if(side && glyph!=null)"" else displayTitle
+            text=displayTitle
             gravity=if(side)Gravity.CENTER else Gravity.CENTER_VERTICAL
             setTextColor(if(title=="Найти" || title=="Поиск")0xffabe0ff.toInt() else Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,if(side)38f else 30f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,if(side)32f else 28f)
             if(glyph!=null){
-                if(side)setCompoundDrawables(null,glyph,null,null) else setCompoundDrawables(glyph,null,null,null)
+                setCompoundDrawables(glyph,null,null,null)
                 compoundDrawablePadding=12
             }
-            if(side)setPadding(0,if(glyph!=null)19 else 0,0,0) else setPadding(18,12,16,12)
-            minHeight=82
+            if(side)setPadding(0,0,0,0)else setPadding(18,12,16,12)
+            minHeight=if(side)0 else 72
+        }
+        view.background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55abe0ff),tile(),null)
+        view.setOnClickListener{
+            android.util.Log.i("CarLinkMaps","Нажатие: "+title.takeIf{side}.orEmpty())
+            runCatching{action()}.onFailure{showActionError(title,it)}
+        }
+        parent.addView(view,LinearLayout.LayoutParams(-1,if(side)72 else -2).apply{bottomMargin=7})
+        return view
+    }
+    private fun fitMapControls(){
+        val count=controls.childCount
+        if(count==0 || panel.height<=0)return
+        val height=((panel.height-20-4*count)/count).coerceIn(48,76)
+        for(i in 0 until count){
+            val child=controls.getChildAt(i)
+            val layout=child.layoutParams as LinearLayout.LayoutParams
+            if(layout.height!=height || layout.bottomMargin!=4){
+                layout.height=height
+                layout.bottomMargin=4
+                child.layoutParams=layout
+            }
+            if(child is ImageButton){
+                val padding=(height*0.22f).toInt()
+                child.setPadding(padding,padding,padding,padding)
+            }
+        }
+    }
+    private fun checkableRow(title:String,checked:Boolean,enabled:Boolean,radio:Boolean,action:()->Unit){
+        val view:CompoundButton=if(radio)RadioButton(ctx) else CheckBox(ctx)
+        view.apply{
+            text=RoutePresentation.localize(title)
+            isAllCaps=false
+            setTextColor(if(enabled)Color.WHITE else 0xff82909b.toInt())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,27f)
+            gravity=Gravity.CENTER_VERTICAL
+            setPadding(18,12,16,12)
+            compoundDrawablePadding=14
+            minHeight=74
             background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55abe0ff),tile(),null)
-            setOnClickListener{android.util.Log.i("CarLinkMaps","Нажатие: "+title.takeIf{side}.orEmpty());runCatching{action()}.onFailure{android.util.Log.e("CarLinkMaps",title,it)}}
-        },LinearLayout.LayoutParams(-1,if(side)80 else -2).apply{bottomMargin=7})
+            buttonTintList=android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf()),
+                intArrayOf(0xff66717c.toInt(),0xffabe0ff.toInt(),0xffc7d0d8.toInt())
+            )
+            isChecked=checked
+            isEnabled=enabled
+            setOnClickListener{
+                // Settings are confirmed by the next provider template, not by an optimistic local value.
+                isChecked=checked
+                runCatching{action()}.onFailure{showActionError("Настройка",it)}
+            }
+        }
+        menu.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=7})
     }
     private fun render(t:androidx.car.app.model.Template){
         android.util.Log.i("CarLinkMaps","Экран: "+t.javaClass.name)
@@ -883,37 +961,76 @@ private class MapsCheck(private val ctx:Context){
             picture.alpha=1f
             loader.visibility=View.GONE
         }
+        if(previousType!=lastScreenType)reportedRanges.clear()
+        visibleLists.clear()
         controls.removeAllViews()
         menu.removeAllViews()
 
         val previousScroll=scroll.scrollY
         fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
-        val seen=mutableSetOf<androidx.car.app.model.Action>()
-        fun action(a:androidx.car.app.model.Action,target:LinearLayout?=null){
+        val seen=providerIdentitySet<Action>()
+        val sourceSeen=providerIdentitySet<Any>()
+        val content=read(t,"getContentTemplate")?:t
+        val mapController=read(t,"getMapController")
+        val panDelegate=(read(mapController,"getPanModeDelegate") ?: read(t,"getPanModeDelegate")) as? PanModeDelegate
+        if(panDelegate==null || previousType!=lastScreenType)panMode=false
+        var hasBack=false
+        var hasPan=false
+        fun action(a:Action,target:LinearLayout?=null){
             if(!seen.add(a))return
             val click=a.onClickDelegate
             val title=a.title?.toString().orEmpty()
-            val isBack=a.type==androidx.car.app.model.Action.TYPE_BACK
-            if(click==null && !isBack)return
+            val isBack=a.type==Action.TYPE_BACK
+            val isPan=a.type==Action.TYPE_PAN
+            if(isBack && hasBack || isPan && hasPan)return
+            if(click==null && !isBack && !(isPan && panDelegate!=null))return
+            if(isBack)hasBack=true
+            if(isPan)hasPan=true
             val parent=target ?: if(title.isBlank())controls else menu
-            key(parent,title.ifBlank{if(isBack)"‹" else "⋯"},a.icon){
-                if(isBack)goBack() else click?.sendClick(actionDone(title.ifBlank{"Кнопка карты"}))
+            val name=title.ifBlank{when{
+                isBack->"‹"
+                isPan->"Перемещение карты"
+                else->"⋯"
+            }}
+            val view=key(parent,name,a.icon){
+                when{
+                    isBack->goBack()
+                    isPan && panDelegate!=null->{
+                        val entering=!panMode
+                        val owner=connection
+                        val callback=actionDone("Перемещение карты")
+                        panDelegate.sendPanModeChanged(entering,object:OnDoneCallback{
+                            override fun onSuccess(response:Bundleable?){
+                                handler.post{if(connection===owner)panMode=entering}
+                                callback.onSuccess(response)
+                            }
+                            override fun onFailure(response:Bundleable){callback.onFailure(response)}
+                        })
+                    }
+                    else->click?.sendClick(actionDone(title.ifBlank{"Кнопка карты"}))
+                }
             }
-            parent.getChildAt(parent.childCount-1).isEnabled=a.isEnabled
+            if(isPan && a.icon==null && view is Button){
+                view.text=""
+                view.setCompoundDrawables(null,Lucide("move",38).apply{setBounds(0,0,38,38)},null,null)
+            }
+            view.isEnabled=a.isEnabled
+            if(isPan && panMode)view.backgroundTintList=android.content.res.ColorStateList.valueOf(0xff385268.toInt())
         }
         fun actions(obj:Any?,target:LinearLayout?=null){
-            (obj as? List<*>)?.filterIsInstance<androidx.car.app.model.Action>()?.forEach{action(it,target)}
+            (obj as? List<*>)?.filterIsInstance<Action>()?.forEach{action(it,target)}
         }
-        val content=read(t,"getContentTemplate")?:t
-        for(item in listOf(t,content,read(t,"getMapController")).filterNotNull().distinct()){
+        for(item in listOf(t,content,mapController).filterNotNull()){
+            if(!sourceSeen.add(item))continue
             actions(read(read(item,"getActionStrip"),"getActions"))
             actions(read(read(item,"getMapActionStrip"),"getActions"),controls)
             actions(read(item,"getActions"))
             val header=read(item,"getHeader")
             actions(read(header,"getEndHeaderActions"))
-            (read(header,"getStartHeaderAction") as? androidx.car.app.model.Action)?.let{action(it,controls)}
-            (read(item,"getHeaderAction") as? androidx.car.app.model.Action)?.let{action(it,controls)}
+            (read(header,"getStartHeaderAction") as? Action)?.let{action(it,controls)}
+            (read(item,"getHeaderAction") as? Action)?.let{action(it,controls)}
         }
+        android.util.Log.i("CarLinkMaps","Действия шаблона: ${seen.size}; кнопок карты: ${controls.childCount}")
         if(controls.childCount<2 && content !is androidx.car.app.model.GridTemplate && content !is androidx.car.app.model.SearchTemplate){
             key(controls,"+"){scaleBy(2f)}
             key(controls,"−"){scaleBy(0.5f)}
@@ -933,13 +1050,27 @@ private class MapsCheck(private val ctx:Context){
         if(content is androidx.car.app.model.MessageTemplate || grid){
             handler.removeCallbacks(timeout);loader.visibility=View.GONE
         }
+        fun renderRow(row:Row,list:ItemList?=null,index:Int=-1){
+            val title=(listOf(row.title)+row.texts).joinToString("\n")
+            val toggle=row.toggle
+            val selection=list?.onSelectedDelegate
+            val click=row.onClickDelegate
+            when{
+                toggle!=null->checkableRow(title,toggle.isChecked,row.isEnabled && toggle.isEnabled,false){
+                    toggle.onCheckedChangeDelegate.sendCheckedChange(!toggle.isChecked,actionDone("Переключатель"))
+                }
+                list!=null && selection!=null->checkableRow(title,list.selectedIndex==index,row.isEnabled,true){
+                    if(list.selectedIndex!=index)selection.sendSelected(index,actionDone("Выбор"))
+                }
+                click!=null->key(menu,title,row.image){
+                    showKeyboard(false)
+                    click.sendClick(actionDone("Строка"))
+                }.isEnabled=row.isEnabled
+                else->note(title)
+            }
+        }
         (read(pane,"getRows") as? List<*>)?.forEach{row->
-            if(row is androidx.car.app.model.Row){
-                val title=(listOf(row.title)+row.texts).joinToString("\n")
-                if(row.onClickDelegate!=null){
-                    key(menu,title,row.image){row.onClickDelegate?.sendClick(actionDone("Данные маршрута"))}
-                }else note(title)
-            }else note(read(row,"getTitle"))
+            if(row is Row)renderRow(row)else note(read(row,"getTitle"))
         }
         val search=content as? androidx.car.app.model.SearchTemplate
         if(search!=null){
@@ -947,7 +1078,11 @@ private class MapsCheck(private val ctx:Context){
             activeSearch=search
             if(entering){
                 query=search.initialSearchText.orEmpty()
-                keyboardOpen=true
+                keyboardOpen=search.isShowKeyboardByDefault
+                if(search.itemList?.items.isNullOrEmpty()){
+                    handler.removeCallbacks(sendSearchChange)
+                    handler.postDelayed(sendSearchChange,200)
+                }
             }
             val field=EditText(ctx).apply{
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,28f)
@@ -979,30 +1114,72 @@ private class MapsCheck(private val ctx:Context){
             handler.removeCallbacks(sendSearchChange)
             activeSearch=null;searchField=null;keyboardOpen=false;query=""
         }
-        val list=read(content,"getSingleList")?:read(content,"getItemList")?:read(content,"getRouteList")?:read(content,"getPlaceList")
-        var line=LinearLayout(ctx)
-        (list as? androidx.car.app.model.ItemList)?.items?.forEachIndexed{i,row->
-            if(row is androidx.car.app.model.GridItem){
-                if(i%2==0){line=LinearLayout(ctx);menu.addView(line)}
-                val cell=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
-                line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=6})
-                key(cell,row.title?.toString()?:"⋯",row.image){row.onClickDelegate?.sendClick(actionDone("Пункт меню"))}
+        val listsSeen=providerIdentitySet<ItemList>()
+        fun renderList(list:ItemList){
+            if(!listsSeen.add(list))return
+            val ordinal=listsSeen.size
+            val rowViews=mutableListOf<Pair<Int,View>>()
+            var line=LinearLayout(ctx)
+            list.items.forEachIndexed{i,row->
+                if(row is androidx.car.app.model.GridItem){
+                    if(i%2==0){line=LinearLayout(ctx);menu.addView(line)}
+                    val cell=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+                    line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=6})
+                    val title=listOfNotNull(row.title?.toString(),row.text?.toString()).joinToString("\n").ifBlank{"⋯"}
+                    val click=row.onClickDelegate
+                    key(cell,title,row.image){click?.sendClick(actionDone("Пункт меню"))}.isEnabled=click!=null
+                    rowViews.add(i to line)
+                }
+                if(row is Row){
+                    val before=menu.childCount
+                    renderRow(row,list,i)
+                    if(menu.childCount>before)rowViews.add(i to menu.getChildAt(before))
+                }
             }
-            if(row is androidx.car.app.model.Row)key(menu,(listOf(row.title)+row.texts).joinToString("\n"),row.image){
-                showKeyboard(false)
-                val toggle=row.toggle
-                when{
-                    toggle!=null->toggle.onCheckedChangeDelegate.sendCheckedChange(!toggle.isChecked,actionDone("Переключатель"))
-                    row.onClickDelegate!=null->row.onClickDelegate?.sendClick(actionDone("Строка"))
-                    list.onSelectedDelegate!=null->list.onSelectedDelegate?.sendSelected(i,actionDone("Выбор"))
+            if(list.items.isEmpty())note(list.noItemsMessage)
+            val delegate=list.onItemVisibilityChangedDelegate
+            if(delegate!=null && rowViews.isNotEmpty()){
+                val signature=list.items.hashCode()
+                visibleLists.add{
+                    if(scroll.height>0){
+                        val top=scroll.scrollY
+                        val bottom=top+scroll.height
+                        val visible=rowViews.filter{(_,view)->view.height>0 && view.bottom>top && view.top<bottom}
+                        if(visible.isNotEmpty()){
+                            val first=visible.first().first
+                            val end=visible.last().first+1
+                            val range=Triple(signature,first,end)
+                            if(reportedRanges[ordinal]!=range){
+                                reportedRanges[ordinal]=range
+                                runCatching{
+                                    delegate.sendItemVisibilityChanged(first,end,object:OnDoneCallback{
+                                        override fun onSuccess(response:Bundleable?){}
+                                        override fun onFailure(response:Bundleable){
+                                            android.util.Log.w("CarLinkMaps","Список: "+runCatching{(response.get() as? FailureResponse)?.stackTrace}.getOrNull())
+                                        }
+                                    })
+                                }.onFailure{android.util.Log.w("CarLinkMaps","Видимые элементы",it)}
+                            }
+                        }
+                    }
                 }
             }
         }
+        for(name in listOf("getSingleList","getItemList","getRouteList","getPlaceList")){
+            (read(content,name) as? ItemList)?.let(::renderList)
+        }
+        (read(content,"getSectionedLists") as? List<*>)?.forEach{section->
+            val items=read(section,"getItemList") as? ItemList
+            if(items!=null && !listsSeen.contains(items)){
+                note(read(section,"getHeader"))
+                renderList(items)
+            }
+        }
         scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
-        if(seen.none{it.type==androidx.car.app.model.Action.TYPE_BACK})key(controls,"‹"){goBack()}
+        if(!hasBack)key(controls,"‹"){goBack()}
         layoutOverlays()
         if(keyboardOpen)keyboard.bringToFront()
-        scroll.post{scroll.scrollTo(0,previousScroll)}
+        scroll.post{scroll.scrollTo(0,previousScroll);reportVisibleItems()}
     }
     private fun goBack(){
         showKeyboard(false)
@@ -1026,8 +1203,9 @@ private class MapsCheck(private val ctx:Context){
     fun close(){
         handler.removeCallbacks(restart)
         handler.removeCallbacks(resize);resizeMap={};recoverSurface={}
-        frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
+        frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
         routeCard.visibility=View.GONE
+        visibleLists.clear();reportedRanges.clear()
         handler.removeCallbacks(sendSearchChange)
         activeSearch=null;searchField=null;query="";keyboardOpen=false
         keyboard.visibility=View.GONE
