@@ -50,6 +50,7 @@ class UsbProbe : Activity() {
     }
 
     private fun connect(device: UsbAccessory) {
+        getSharedPreferences("wireless", MODE_PRIVATE).edit().putBoolean("enabled", false).apply()
         stopService(Intent(this, WifiLinkService::class.java))
         startForegroundService(Intent(this, UsbLinkService::class.java).putExtra(UsbManager.EXTRA_ACCESSORY, device))
         startActivity(Intent(this, Dashboard::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))

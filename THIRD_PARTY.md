@@ -39,3 +39,14 @@ grants binding, and reads Yandex Music's media session after notification access
 is granted. If no map widget exists, the Maps button opens the installed app on
 the phone. Interactive embedded map rendering would require a MapKit API key
 and appropriate SDK integration. No synthetic map or music metadata is shown.
+
+## Widget display
+The dashboard tabs expand the actual map or music panel within CarLink rather
+than opening an external activity. On first launch with available, unbound
+Yandex providers, Android is asked to bind the largest available widgets.
+The user may choose other sizes in the widget screen. CarLink does not bypass
+the required widget consent dialog. Provider-defined clicks may still perform
+the provider's own actions. Interactive turn-by-turn map drawing is not
+implemented without MapKit. A separate navigation summary uses only notifications
+with the Android navigation category from Yandex Maps or Navigator, after
+notification access is granted; no notification history is stored.

@@ -19,6 +19,7 @@ public final class Dashboard extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(createPanel(this));
+        WidgetSetupActivity.offerInitialSetup(this);
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 && getIntent().getBooleanExtra("emulator", false)) {
             new Thread(this::serve).start();
