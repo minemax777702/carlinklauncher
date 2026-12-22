@@ -63,13 +63,15 @@ public final class Dashboard extends Activity {
             format.setInteger(MediaFormat.KEY_BIT_RATE,3000000);
             format.setInteger(MediaFormat.KEY_FRAME_RATE,30);
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
+            format.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
             codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
             surface = codec.createInputSurface();
             codec.start();
             Surface target = surface;
             View root = findViewById(android.R.id.content);
             new Thread(() -> readTouches(client,root)).start();
-            OutputStream out = client.getOutputStream();
+            DataOutputStream out = new DataOutputStream(client.getOutputStream());
+            ByteArrayOutputStream packet = new ByteArrayOutputStream();
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             while (!stopped && !client.isClosed()) {
                 runOnUiThread(() -> {
@@ -86,7 +88,12 @@ public final class Dashboard extends Activity {
                     byte[] data = new byte[info.size];
                     codec.getOutputBuffer(index).get(data);
                     codec.releaseOutputBuffer(index,false);
-                    out.write(data);
+                    packet.write(data);
+                    if (packet.size()>8388608) throw new IOException("Oversized AVC frame");
+                    if ((info.flags & (MediaCodec.BUFFER_FLAG_CODEC_CONFIG | MediaCodec.BUFFER_FLAG_PARTIAL_FRAME)) != 0 || packet.size()==0) continue;
+                    out.writeInt(packet.size());
+                    packet.writeTo(out);
+                    packet.reset();
                 }
             }
         } finally {
