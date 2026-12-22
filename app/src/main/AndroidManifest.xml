@@ -19,8 +19,6 @@
  <queries>
   <package android:name="ru.dublgis.dgismobile"/>
   <package android:name="ru.yandex.music"/>
-  <package android:name="ru.yandex.yandexmaps"/>
-  <package android:name="ru.yandex.yandexnavi"/>
  </queries>
  <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="CarLink" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
   <activity android:name=".Dashboard" android:exported="true" android:screenOrientation="landscape">
@@ -32,7 +30,6 @@
   <activity android:name=".Dashboard$SignalPermission" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name=".CarPreviewActivity" android:exported="false" android:screenOrientation="landscape"/>
   <activity android:name=".WifiLinkActivity" android:exported="false"/>
-  <activity android:name=".WidgetSetupActivity" android:exported="false"/>
   <service android:name=".EmulatorLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
   <service android:name=".WifiLinkService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
   <service android:name=".NowPlayingService" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

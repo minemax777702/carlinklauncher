@@ -78,8 +78,8 @@ public final class Dashboard extends Activity {
         super.onCreate(state);
         boolean emulator = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 && getIntent().getBooleanExtra("emulator", false);
+        showStartScreen(emulator);
         if (emulator) {
-            showEmulatorStatus();
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
                     && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
                     && !getPreferences(MODE_PRIVATE).getBoolean("emulator_location_requested", false)) {
@@ -91,8 +91,7 @@ public final class Dashboard extends Activity {
             }
             return;
         }
-        connectionHome = new ConnectionHome(this, false);
-        setContentView(connectionHome);
+
         if (getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
                 && getSharedPreferences("wireless", MODE_PRIVATE).getBoolean("enabled", false)
                 && !WifiLinkService.Companion.getActive()
@@ -152,33 +151,23 @@ public final class Dashboard extends Activity {
                 android.net.Uri.parse("package:" + pkg)));
     }
 
-    private void showEmulatorStatus() {
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(0xff0c1116);
+    private void showStartScreen(boolean emulator) {
         LinearLayout layout = new LinearLayout(this);
-        layout.setGravity(Gravity.CENTER_VERTICAL);
-        layout.setPadding(dp(28), dp(18), dp(28), dp(18));
-        scroll.addView(layout, new android.widget.FrameLayout.LayoutParams(-1, -2));
-        LinearLayout intro = new LinearLayout(this);
-        intro.setOrientation(LinearLayout.VERTICAL);
-        intro.setPadding(0, 0, dp(24), 0);
-        layout.addView(intro, new LinearLayout.LayoutParams(0, -2, 1.1f));
-        TextView brand = caption("CarLink", 16, 0xffa4e7cf, true);
-        brand.setLetterSpacing(0.06f);
-        brand.setBackground(surface(0xff17342f, 20));
-        brand.setPadding(dp(14), dp(6), dp(14), dp(6));
-        intro.addView(brand);
-        TextView title = caption("Экран автомобиля", 27, 0xfff0f5fa, true);
-        title.setPadding(0, dp(16), 0, dp(8));
-        intro.addView(title);
-        intro.addView(caption("Экран работает независимо. Можно заблокировать смартфон или открыть другое приложение.", 15, 0xffadc0ce, false));
+        layout.setBackgroundColor(0xff09131c);
+        layout.setPadding(0, dp(8), dp(14), dp(8));
+        layout.setBaselineAligned(false);
+        connectionHome = new ConnectionHome(this, false);
+        layout.addView(connectionHome, new LinearLayout.LayoutParams(0, -1, 1.32f));
+        android.widget.ScrollView controls = new android.widget.ScrollView(this);
+        controls.setFillViewport(true);
+        controls.setBackground(surface(0xff13232f, 20));
+        layout.addView(controls, new LinearLayout.LayoutParams(0, -1, 1f));
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.VERTICAL);
-        actions.setBackground(surface(0xff161f27, 22));
-        actions.setPadding(dp(16), dp(16), dp(16), dp(16));
-        layout.addView(actions, new LinearLayout.LayoutParams(0, -2, 1f));
-        actions.addView(caption("Управление", 18, 0xffabe0ff, true));
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setPadding(dp(14), dp(14), dp(14), dp(14));
+        controls.addView(actions);
+        actions.addView(caption("Управление и доступ", 18, 0xffabe0ff, true));
         signalPermission = action(actions, "Разрешить доступ к SIM-картам", false,
                 view -> startActivity(new Intent(this, SignalPermission.class)));
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
@@ -187,11 +176,13 @@ public final class Dashboard extends Activity {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
         }
-        action(actions, "Отключить эмулятор", true, view -> {
+        action(actions, "Доступ к уведомлениям", false, view ->
+                startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        if (emulator) action(actions, "Отключить эмулятор", true, view -> {
             stopService(new Intent(this, EmulatorLinkService.class));
             finish();
         });
-        setContentView(scroll);
+        setContentView(layout);
     }
 
     @Override protected void onResume() {

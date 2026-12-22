@@ -16,8 +16,6 @@ import androidx.car.app.model.Row
 import androidx.car.app.model.TemplateWrapper
 import android.os.IBinder
 import android.os.Parcel
-import android.appwidget.AppWidgetHost
-import android.appwidget.AppWidgetManager
 import android.content.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -35,7 +33,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val muted = 0xffa4afbf.toInt()
     private val accent = 0xffa5ddff.toInt()
     private val uiScale = minOf(resources.displayMetrics.widthPixels / 960f, resources.displayMetrics.heightPixels / 540f).coerceIn(0.7f, 3f)
-    private val host get() = WidgetRuntime.host(context)
     private var closeShade:()->Unit={}
     private var toggleShade:()->Unit={}
     private val hud = PhoneHud(context,uiScale)
@@ -128,8 +125,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val musicCard = vertical()
     private val mediaConnection = YandexMediaConnection(context.applicationContext)
     private val mapCard = vertical()
-    private var currentMaps = -2
-    private var lastWidgetOwner = false
+    private var lastMapOwner = false
     private var controller: MediaController? = null
     private var playerBuilt = false
     private var shownArt: Bitmap? = null
@@ -283,6 +279,16 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             isClickable=true
         }
         hud.setBackgroundColor(Color.TRANSPARENT)
+        val back=button("chevron-left","Назад к подключению и разрешениям"){
+            closeShade()
+            if(context is CarPreviewActivity)context.finish()
+            else launch(Intent(context,Dashboard::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }.apply{
+            background=rounded(0xff293b49.toInt(),dp(15))
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+        }
+        bar.addView(back,LayoutParams(dp(48),dp(48)))
         bar.addView(hud,LayoutParams(0,-1,1f))
         shade.addView(bar,LayoutParams(-1,travel.toInt()))
         var expanded=false
@@ -383,37 +389,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         } catch (_: Exception) { Toast.makeText(context, "Не удалось открыть приложение", Toast.LENGTH_SHORT).show() }
     }
 
-    private fun setupWidget(pkg: String) {
-        launch(Intent(context, WidgetSetupActivity::class.java).putExtra("widget", pkg))
-    }
-
-    private fun nativeWidget(card: LinearLayout, pkg: String, id: Int): Boolean {
-        if (id < 0) return false
-        val info = AppWidgetManager.getInstance(context).getAppWidgetInfo(id) ?: return false
-        if (info.provider.packageName != pkg) return false
-        return runCatching {
-            val widget = host.createView(context, id, info).apply { setPadding(0, 0, 0, 0) }
-            card.addView(widget, LayoutParams(-1, 0, 1f))
-            widget.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
-                if (r > l && b > t && (r-l != oldR-oldL || b-t != oldB-oldT)) {
-                    val density = resources.displayMetrics.density
-                    val w = ((r - l) / density).toInt(); val h = ((b - t) / density).toInt()
-                    widget.updateAppWidgetSize(null, w, h, w, h)
-                }
-            }
-            true
-        }.getOrDefault(false)
-    }
-
     private fun appIcon(pkg: String): ImageView = ImageView(context).apply {
         scaleType = ImageView.ScaleType.FIT_CENTER
         runCatching { setImageDrawable(context.packageManager.getApplicationIcon(pkg)) }
     }
 
-    private fun updateWidgets(force: Boolean = false) {
-        val owner = WidgetRuntime.owner === this
-        val changed = owner != lastWidgetOwner
-        lastWidgetOwner = owner
+    private fun updatePanels() {
+        val owner = DisplayPanels.owner === this
+        val changed = owner != lastMapOwner
+        lastMapOwner = owner
         if (changed || mapCard.childCount==0) {
             mapCard.removeAllViews()
             if(owner) mapCard.addView(hostCheck.panel,LayoutParams(-1,-1))
@@ -427,7 +411,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             next.background = null
             progress.progressTintList = android.content.res.ColorStateList.valueOf(accent)
             val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            mediaRow.addView(appIcon(Widgets.MUSIC), LayoutParams(dp(32), dp(32)))
+            mediaRow.addView(appIcon(MusicAccess.MUSIC), LayoutParams(dp(32), dp(32)))
             mediaRow.addView(label("Яндекс Музыка", 15f, muted), LayoutParams(-2, -2).apply { marginStart = dp(8) })
             musicCard.addView(mediaRow)
             artwork.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -451,7 +435,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             "Экран CarLink · ${metrics.widthPixels} × ${metrics.heightPixels} пикс.",
             if(WifiLinkService.active) WifiLinkService.status else null
         ).joinToString("\n")
-        updateWidgets()
+        updatePanels()
         val hint = NowPlayingService.hint
         navigation.visibility = if (hint == null) View.GONE else View.VISIBLE
         navigationTitle.text = hint?.title.orEmpty()
@@ -459,10 +443,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val manager = context.getSystemService(MediaSessionManager::class.java)
         controller = runCatching {
             manager.getActiveSessions(ComponentName(context, NowPlayingService::class.java))
-                .firstOrNull { it.packageName == Widgets.MUSIC }
+                .firstOrNull { it.packageName == MusicAccess.MUSIC }
         }.getOrNull() ?: mediaConnection.controller
         val media = controller?.metadata
-        val allowed = Widgets.mediaAccess(context)
+        val allowed = MusicAccess.mediaAccess(context)
         mediaPermission.visibility = if (allowed || controller != null) View.GONE else View.VISIBLE
         musicTitle.text = media?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (allowed || controller != null) "Нет активного воспроизведения" else "Доступ к музыке не разрешён"
         artist.text = media?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
@@ -479,7 +463,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
         }
         if (art == null) {
-            artwork.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(Widgets.MUSIC) }.getOrNull())
+            artwork.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(MusicAccess.MUSIC) }.getOrNull())
             artwork.scaleType = ImageView.ScaleType.CENTER_INSIDE
         } else artwork.scaleType = ImageView.ScaleType.FIT_CENTER
         val state = controller?.playbackState
@@ -550,15 +534,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        WidgetRuntime.attach(this)
+        DisplayPanels.attach(this)
         mediaConnection.connect()
-        updateWidgets(true)
+        updatePanels()
         post(tick)
     }
 
     override fun onDetachedFromWindow() {
         removeCallbacks(tick)
-        WidgetRuntime.detach(this)
+        DisplayPanels.detach(this)
         hostCheck.close()
         mediaConnection.close()
         controller = null
@@ -568,21 +552,13 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
 }
 
-/** One listener per widget host ID. The car display has priority while attached. */
-private object WidgetRuntime {
-    private var appHost: AppWidgetHost? = null
+/** The independent display takes priority over a phone preview. */
+private object DisplayPanels {
     private val panels = linkedSetOf<CockpitPanel>()
     val owner: CockpitPanel?
         get() = panels.lastOrNull { it.display?.displayId != Display.DEFAULT_DISPLAY } ?: panels.lastOrNull()
-    fun host(context: Context): AppWidgetHost = appHost ?: AppWidgetHost(context.applicationContext, Widgets.HOST_ID).also { appHost = it }
-    fun attach(panel: CockpitPanel) {
-        if (panels.isEmpty()) runCatching { host(panel.context).startListening() }
-        panels.add(panel)
-    }
-    fun detach(panel: CockpitPanel) {
-        panels.remove(panel)
-        if (panels.isEmpty()) runCatching { appHost?.stopListening() }
-    }
+    fun attach(panel: CockpitPanel) { panels.add(panel) }
+    fun detach(panel: CockpitPanel) { panels.remove(panel) }
 }
 
 /* Lucide 0.468.0

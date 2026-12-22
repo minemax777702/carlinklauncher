@@ -24,7 +24,6 @@ class CarPreviewActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         setContentView(Dashboard.createPanel(this))
-        WidgetSetupActivity.offerInitialSetup(this)
     }
 }
 
@@ -89,7 +88,7 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
         val action = pill("") {}
         private var lastActive: Boolean? = null
         init {
-            val heading = label(title,20,ink).apply {
+            val heading = label(title,if(picker)20 else 16,ink).apply {
                 val icon = Lucide(glyph,dp(24)).apply { colorFilter = android.graphics.PorterDuffColorFilter(tint, android.graphics.PorterDuff.Mode.SRC_IN) }
                 setCompoundDrawablesWithIntrinsicBounds(icon,null,null,null)
                 compoundDrawablePadding = dp(10)
@@ -119,24 +118,23 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
         val header = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(ImageView(host).apply { setImageResource(R.mipmap.ic_launcher) },
             LinearLayout.LayoutParams(dp(46),dp(46)))
-        header.addView(label("CarLink",24,ink),LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(9) })
+        header.addView(label("Экран автомобиля",21,ink),LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(9) })
         state.gravity=Gravity.END or Gravity.CENTER_VERTICAL
-        header.addView(state,LinearLayout.LayoutParams(-2,-2))
+        if(picker)header.addView(state,LinearLayout.LayoutParams(-2,-2))
         root.addView(header,row())
-        layoutCards(resources.configuration.screenWidthDp >= 550)
-        root.addView(cards,row(14))
+        if(!picker){
+            state.gravity=Gravity.START or Gravity.CENTER_VERTICAL
+            root.addView(state,row(8))
+        }
+        layoutCards(picker && resources.configuration.screenWidthDp >= 550)
+        root.addView(cards,row(12))
         root.addView(devices,row())
         val footer = LinearLayout(host).apply { isBaselineAligned=false }
         if (picker) footer.addView(pill("Назад"){ host.finish() },LinearLayout.LayoutParams(-1,-2))
-        else {
-            footer.addView(pill("Экран автомобиля"){
-                host.startActivity(Intent(host,CarPreviewActivity::class.java))
-            },LinearLayout.LayoutParams(0,-2,1f))
-            footer.addView(pill("Виджеты и доступ"){
-                host.startActivity(Intent(host,WidgetSetupActivity::class.java))
-            },LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(12) })
-        }
-        root.addView(footer,row(14))
+        else footer.addView(pill("Открыть карту и музыку"){
+            host.startActivity(Intent(host,CarPreviewActivity::class.java))
+        },LinearLayout.LayoutParams(-1,-2))
+        if(picker)root.addView(footer,row(14)) else root.addView(footer,1,row(10))
         usb.action.setOnClickListener {
             if (UsbLinkService.active) host.stopService(Intent(host,UsbLinkService::class.java))
             else if (UsbLinkService.findAccessory(manager) == null) {
@@ -164,6 +162,23 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
     }
 
     private fun layoutCards(wide: Boolean) {
+        if(!picker){
+            listOf(usb,wifi).forEach { method ->
+                val panel=method.panel
+                val heading=panel.getChildAt(0)
+                panel.removeAllViews()
+                panel.setPadding(dp(12),dp(10),dp(12),dp(10))
+                val line=LinearLayout(host).apply { gravity=Gravity.CENTER_VERTICAL }
+                line.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+                method.action.textSize=13f
+                method.action.setPadding(dp(10),dp(6),dp(10),dp(6))
+                line.addView(method.action,LinearLayout.LayoutParams(-2,-2))
+                panel.addView(line,row())
+                method.description.minLines=1
+                method.description.textSize=13f
+                panel.addView(method.description,row(4))
+            }
+        }
         cards.orientation=if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         listOf(usb,wifi).forEachIndexed { index, method ->
             val lp=if(wide) LinearLayout.LayoutParams(0,-1,1f) else row()
@@ -217,12 +232,12 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
             wired -> UsbLinkService.status
             cable -> "CarbitLink обнаружен. Подтвердите доступ на телефоне."
             else -> "Подключите телефон к автомобилю кабелем USB."
-        },if(wired) "Отключить USB" else if(cable) "Подключить USB" else "Как подключить",wired)
+        },if(wired) "Отключить" else if(cable) "Подключить" else "Инструкция",wired)
         wifi.display(when {
             wireless -> WifiLinkService.status
             permissionDenied -> "Разрешите поиск устройств в настройках телефона."
             else -> "Откройте CarbitLink на ГУ и запустите поиск."
-        },if(wireless) "Отключить Wi-Fi Direct" else "Найти автомобиль",wireless)
+        },if(wireless) "Отключить" else "Найти ГУ",wireless)
 
         val peers=if(wireless && !streaming) listOrder(WifiLinkService.peers,null) else emptyList()
         val key=peers.joinToString { it.address + it.name }
