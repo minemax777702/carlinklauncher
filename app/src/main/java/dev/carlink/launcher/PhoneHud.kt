@@ -52,6 +52,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         gravity = Gravity.CENTER_VERTICAL
     }
     private val gps = indicator("locate-fixed", "GPS")
+    fun onGpsClick(action: () -> Unit) { gps.row.setOnClickListener { action() } }
     private val bluetooth = indicator("bluetooth", "BT")
     private val wifi = indicator("wifi", "Wi-Fi")
     private val cellular = indicator("signal", "")
@@ -113,6 +114,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         update(bluetooth, snapshot.bluetooth)
         update(wifi, snapshot.wifi)
         val level = snapshot.cellular
+        cellular.row.visibility = if (level == null) GONE else VISIBLE
         cellular.icon.setImageDrawable(Lucide(when (level) {
             0 -> "signal-zero"
             1 -> "signal-low"
@@ -124,7 +126,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         update(cellular, Status(
             if (level == null) State.UNKNOWN else if (level == 0) State.OFF else State.ACTIVE,
             if (level == null) "Мобильный сигнал: нет данных" else "Мобильный сигнал: $level из 4",
-            if (level == null) "?" else ""
+            ""
         ))
         batteryView.level = snapshot.battery
         batteryView.charging = snapshot.charging

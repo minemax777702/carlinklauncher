@@ -175,15 +175,52 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         pages.addView(musicCard,LayoutParams(0,-1,32f))
         pages.addView(mapCard,LayoutParams(0,-1,68f))
         pages.addView(settings,LayoutParams(0,-1,1f))
-        settings.addView(label("Настройки",26f))
-        settings.addView(linkState)
-        settings.addView(control("Переподключить 2ГИС") { home(); hostCheck.start() },LayoutParams(-1,dp(52)))
-        settings.addView(control("Доступ к уведомлениям"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))},LayoutParams(-1,dp(52)))
-        settings.addView(control("Wi-Fi Direct"){launch(Intent(context,WifiLinkActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(16)})
-        settings.addView(control("Разрешения смартфона"){
-            launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                android.net.Uri.parse("package:"+context.packageName)))
-        },LayoutParams(-1,dp(52)).apply{topMargin=dp(8)})
+        hud.onGpsClick { hostCheck.toggleLocationDetails() }
+        settings.gravity=Gravity.TOP
+        settings.setPadding(dp(14),dp(16),dp(14),dp(12))
+        settings.addView(label("Настройки",26f).apply{
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        })
+        val groups=LinearLayout(context).apply{isBaselineAligned=false}
+        settings.addView(groups,LayoutParams(-1,0,1f).apply{topMargin=dp(20)})
+        fun section(title:String):LinearLayout{
+            val column=vertical().apply{
+                gravity=Gravity.TOP
+                setPadding(dp(14),dp(15),dp(14),dp(14))
+                background=rounded(0xff171f26.toInt(),18)
+                addView(label(title,18f,0xffabe0ff.toInt()),LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
+            }
+            groups.addView(column,LayoutParams(0,-1,1f).apply{if(groups.childCount>0)marginStart=dp(14)})
+            return column
+        }
+        fun option(column:LinearLayout,title:String,glyph:String,action:()->Unit){
+            val row=control(title,action).apply{
+                gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(14),dp(10),dp(14),dp(10))
+                minimumHeight=dp(58)
+                maxLines=2
+                ellipsize=android.text.TextUtils.TruncateAt.END
+                val icon=Lucide(glyph,dp(22)).apply{
+                    colorFilter=PorterDuffColorFilter(0xffabe0ff.toInt(),PorterDuff.Mode.SRC_IN)
+                }
+                setCompoundDrawablesWithIntrinsicBounds(icon,null,null,null)
+                compoundDrawablePadding=dp(12)
+                background=android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x33abe0ff),rounded(0xff26333e.toInt(),12),null)
+            }
+            column.addView(row,LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        }
+        val connections=section("Подключение")
+        option(connections,"Переподключить 2ГИС","map"){home();hostCheck.start()}
+        option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
+        connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        val permissions=section("Разрешения")
+        fun appSettings(pkg:String){
+            launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
+        }
+        option(permissions,"CarLink","settings"){appSettings(context.packageName)}
+        option(permissions,"2ГИС","locate-fixed"){appSettings("ru.dublgis.dgismobile")}
+        option(permissions,"Доступ к уведомлениям","list"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}
 
         for(card in listOf(mapCard,musicCard)){
             card.clipToOutline=true
@@ -534,6 +571,55 @@ private class MapsCheck(private val ctx:Context){
     private var frameFingerprint=0L
     @Volatile private var lastGpsAt=0L
     private var currentLocation:android.location.Location?=null
+    private var providerLocation:android.location.Location?=null
+    private val locationDetails=TextView(ctx).apply{
+        visibility=View.GONE
+        setTextColor(Color.WHITE)
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(16).toFloat())
+        background=tile()
+        setPadding(mp(16),mp(12),mp(16),mp(12))
+        setOnClickListener{toggleLocationDetails()}
+    }
+    private val updateDetails=object:Runnable{
+        override fun run(){
+            if(locationDetails.visibility!=View.VISIBLE)return
+            fun permission(pkg:String):String{
+                fun has(name:String)=ctx.packageManager.checkPermission(name,pkg)==android.content.pm.PackageManager.PERMISSION_GRANTED
+                return when{
+                    has(android.Manifest.permission.ACCESS_FINE_LOCATION)->"точная"
+                    has(android.Manifest.permission.ACCESS_COARSE_LOCATION)->"приблизительная"
+                    else->"нет доступа"
+                }
+            }
+            fun describe(fix:android.location.Location?):String{
+                if(fix==null)return "нет данных"
+                val age=((android.os.SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos)/1000000000L).coerceAtLeast(0)
+                val accuracy=if(fix.hasAccuracy())"±${fix.accuracy.toInt()} м · " else ""
+                return "$accuracy$age с назад"
+            }
+            val pkg="ru.dublgis.dgismobile"
+            val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,pkg)==android.content.pm.PackageManager.PERMISSION_GRANTED
+            locationDetails.text=listOf(
+                "Геолокация CarLink · ${permission(ctx.packageName)}",
+                "Геолокация 2ГИС · ${permission(pkg)}",
+                "Фоновый доступ 2ГИС · "+if(background)"есть" else "нет",
+                "Последняя позиция · ${describe(currentLocation)}",
+                "От 2ГИС · ${describe(providerLocation)}"
+            ).joinToString("
+")
+            handler.postDelayed(this,1000L)
+        }
+    }
+    fun toggleLocationDetails(){
+        handler.removeCallbacks(updateDetails)
+        if(locationDetails.visibility==View.VISIBLE){
+            locationDetails.visibility=View.GONE
+            return
+        }
+        locationDetails.visibility=View.VISIBLE
+        locationDetails.bringToFront()
+        updateDetails.run()
+    }
     fun hasFreshLocation():Boolean {
         val location=currentLocation ?: return false
         val age=android.os.SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
@@ -542,6 +628,7 @@ private class MapsCheck(private val ctx:Context){
     private var localLocationListener:android.location.LocationListener?=null
     private fun useLocation(location:android.location.Location,fromProvider:Boolean){
         if(fromProvider){
+            providerLocation=android.location.Location(location)
             lastGpsAt=android.os.SystemClock.elapsedRealtime()
         }
         val present=currentLocation
@@ -963,6 +1050,7 @@ private class MapsCheck(private val ctx:Context){
         redrawChoices()
     }
     private var addressOnly=false
+    private var findButton:View?=null
     private var query=""
     private var activeSearch:androidx.car.app.model.SearchTemplate?=null
     private val searchDispatch=SearchDispatch()
@@ -1034,6 +1122,7 @@ private class MapsCheck(private val ctx:Context){
         if(panel.width<=0 || panel.height<=0)return
         val keyboardHeight=if(keyboardOpen)minOf(320,(panel.height*0.44f).toInt()) else 0
         if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
+        findButton?.visibility=if(keyboardOpen)View.GONE else View.VISIBLE
         keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
         val cardWidth=minOf((panel.width*0.52f).toInt(),520).coerceAtLeast(1)
         if(routeCard.layoutParams.width!=cardWidth)routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)}
@@ -1174,6 +1263,7 @@ private class MapsCheck(private val ctx:Context){
         routeCard.addView(routeEstimate,LinearLayout.LayoutParams(-1,-2))
         panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)})
         routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
+        panel.addView(locationDetails,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
     }
@@ -1333,6 +1423,7 @@ private class MapsCheck(private val ctx:Context){
         visibleLists.clear()
         controls.removeAllViews()
         menu.removeAllViews()
+        findButton=null
 
         val previousScroll=if(previousType==lastScreenType)scroll.scrollY else 0
         fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
@@ -1345,8 +1436,7 @@ private class MapsCheck(private val ctx:Context){
         var hasBack=false
         var hasPan=false
         val navigate=read(content,"getNavigateAction") as? Action
-        var hasPlus=false
-        var hasMinus=false
+        var nativeMapButtons=0
         fun action(a:Action,target:LinearLayout?=null){
             if(!seen.add(a))return
             val click=a.onClickDelegate
@@ -1383,8 +1473,7 @@ private class MapsCheck(private val ctx:Context){
                 isBack->"chevron-left"
                 else->MapActionGlyph.resolve(title,resourceName)
             }
-            if(glyph=="plus")hasPlus=true
-            if(glyph=="minus")hasMinus=true
+            if(mapButton || glyph=="plus" || glyph=="minus")nativeMapButtons++
             val view=key(parent,if(locate)"Моё местоположение" else name,a.icon,glyph){
                 when{
                     isBack->goBack()
@@ -1423,8 +1512,11 @@ private class MapsCheck(private val ctx:Context){
         }
         android.util.Log.i("CarLinkMaps","Действия шаблона: ${seen.size}; кнопок карты: ${controls.childCount}")
         if(mapScreen && content !is androidx.car.app.model.SearchTemplate && content !is androidx.car.app.model.GridTemplate){
-            if(!hasPlus)key(controls,"+"){scaleBy(1.5f)}
-            if(!hasMinus)key(controls,"−"){scaleBy(1f/1.5f)}
+            // 2GIS also sends unlabelled bitmap buttons. Keep its original zoom callbacks.
+            if(nativeMapButtons==0){
+                key(controls,"+"){scaleBy(1.5f)}
+                key(controls,"−"){scaleBy(1f/1.5f)}
+            }
         }
         val grid=content is androidx.car.app.model.GridTemplate
         gridMode=grid
@@ -1589,7 +1681,7 @@ private class MapsCheck(private val ctx:Context){
                 return
             }
             menu.addView(field,0,LinearLayout.LayoutParams(-1,mp(54)).apply{bottomMargin=mp(6)})
-            key(menu,"Найти"){submitSearch()}
+            findButton=key(menu,"Найти"){submitSearch()}
             android.util.Log.i("CarLinkMaps","Результаты поиска: ${search?.itemList?.items?.size ?: 0}; загрузка: ${search?.isLoading==true}")
             if(search?.isLoading==false && !search?.itemList?.items.isNullOrEmpty() &&
                 !searchDispatch.hasPendingChange()){
@@ -1721,6 +1813,9 @@ private class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(resultRefresh);handler.removeCallbacks(resultRefreshLate)
         handler.removeCallbacks(clearSearchWaiting)
         stopPhoneLocation()
+        handler.removeCallbacks(updateDetails)
+        locationDetails.visibility=View.GONE
+        providerLocation=null
         currentLocation=null;visibleMapArea=null;cancelAddressSearch();addressOnly=false;navigateTo=null;searchSubmitAfter=0L;waitingForSearchResult=false
         frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
         routeCard.visibility=View.GONE
