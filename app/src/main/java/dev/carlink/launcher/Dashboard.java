@@ -118,35 +118,139 @@ public final class Dashboard extends Activity {
         }
     }
 
-    public static LinearLayout createPanel(Context context) {
-        LinearLayout panel = new LinearLayout(context);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(Gravity.CENTER);
-        panel.setBackgroundColor(0xff101419);
-        TextClock clock = new TextClock(context);
-        clock.setFormat24Hour("HH:mm");
-        clock.setFormat12Hour("h:mm a");
-        clock.setTextSize(72);
-        clock.setTextColor(0xfff4f7fa);
-        panel.addView(clock);
-        LinearLayout controls = new LinearLayout(context);
-        addKey(controls, "Назад", KeyEvent.KEYCODE_MEDIA_PREVIOUS);
-        addKey(controls, "Пуск / пауза", KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
-        addKey(controls, "Далее", KeyEvent.KEYCODE_MEDIA_NEXT);
-        panel.addView(controls);
-        return panel;
+    private static View createPanel(Context context) {
+        return new Cockpit(context);
     }
 
-    private static void addKey(LinearLayout row, String title, int code) {
-        Button button = new Button(row.getContext());
-        button.setText(title);
-        button.setAllCaps(false);
-        button.setTextSize(18);
-        button.setOnClickListener(view -> {
-            AudioManager audio = view.getContext().getSystemService(AudioManager.class);
-            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
-        });
-        row.addView(button);
+    private static final class Cockpit extends View {
+        private final android.graphics.Paint p = new android.graphics.Paint(3);
+        private final AudioManager audio;
+        private int page, pressed = -1;
+        private final Runnable tick = new Runnable() {
+            public void run() { invalidate(); postDelayed(this,1000); }
+        };
+        Cockpit(Context context) {
+            super(context);
+            audio = context.getSystemService(AudioManager.class);
+            setClickable(true);
+        }
+        protected void onAttachedToWindow() { super.onAttachedToWindow(); post(tick); }
+        protected void onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow(); }
+        private void box(android.graphics.Canvas c,float x,float y,float w,float h,float r,int color) {
+            p.setColor(color);
+            c.drawRoundRect(x,y,x+w,y+h,r,r,p);
+        }
+        private void label(android.graphics.Canvas c,String s,float x,float y,float size,int color,boolean center) {
+            p.setColor(color);
+            p.setTextSize(size);
+            p.setTextAlign(center?android.graphics.Paint.Align.CENTER:android.graphics.Paint.Align.LEFT);
+            c.drawText(s,x,y,p);
+        }
+        private void button(android.graphics.Canvas c,int id,String s,float x,float y,float w,float h,boolean active) {
+            box(c,x,y,w,h,h/2,pressed==id?0xff80b5ec:active?0xffb5d7ff:0xff303947);
+            label(c,s,x+w/2,y+h/2+9,26,active?0xff10263e:0xfff1f5ff,true);
+        }
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            c.save();
+            c.scale(getWidth()/1280f,getHeight()/720f);
+            c.drawColor(0xff0c1016);
+            int white=0xfff4f7ff, muted=0xffb0bfd1, blue=0xffb5d7ff;
+            long now=System.currentTimeMillis();
+            label(c,"CarLink",32,46,30,white,false);
+            label(c,android.text.format.DateFormat.format("EEEE, d MMMM",now).toString(),182,45,24,muted,false);
+            android.os.BatteryManager battery=getContext().getSystemService(android.os.BatteryManager.class);
+            int percent=battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if(percent>=0 && percent<=100) label(c,percent+" %",1050,45,24,muted,false);
+            label(c,android.text.format.DateFormat.format("HH:mm",now).toString(),1190,47,34,white,true);
+            if(page==0 || page==1) {
+                int w=page==0?754:1232;
+                box(c,24,72,w,518,36,0xff192e31);
+                c.save();
+                c.clipRect(36,86,w+12,576);
+                p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                for(int i=0;i<9;i++){
+                    p.setStrokeWidth(12);
+                    p.setColor(0xff294347);
+                    c.drawLine(48,120+i*80,w,20+i*80,p);
+                    c.drawLine(70+i*160,96,260+i*160,566,p);
+                }
+                p.setStrokeWidth(25);
+                p.setColor(0xff385458);
+                c.drawLine(48,480,w,190,p);
+                c.restore();
+                box(c,52,102,332,58,29,0xff112426);
+                label(c,"Навигация  ·  макет",218,140,25,0xffa4ded2,true);
+                float mid=24+w/2f;
+                box(c,mid-48,212,96,96,48,blue);
+                label(c,"↑",mid,282,68,0xff10263e,true);
+                label(c,"Открыть карты",mid,375,42,white,true);
+                label(c,"В отдельном приложении на телефоне",mid,421,24,muted,true);
+                button(c,4,"Выбрать приложение",mid-177,468,354,84,true);
+            }
+            if(page==0 || page==2) {
+                int x=page==0?794:24, w=1256-x;
+                float mid=x+w/2f;
+                box(c,x,72,w,518,36,0xff222333);
+                label(c,"Медиаплеер",x+32,130,28,muted,false);
+                box(c,mid-74,166,148,148,42,0xff504870);
+                label(c,"♫",mid,268,86,0xffdfceff,true);
+                label(c,audio.isMusicActive()?"Воспроизведение":"Музыка",mid,375,36,white,true);
+                label(c,"Управление с телефона",mid,417,23,muted,true);
+                button(c,5,"|◀",mid-198,463,112,92,false);
+                button(c,6,audio.isMusicActive()?"Ⅱ":"▶",mid-64,463,128,92,true);
+                button(c,7,"▶|",mid+86,463,112,92,false);
+            }
+            if(page==3) {
+                box(c,24,72,1232,518,36,0xff19212d);
+                label(c,"Телефон",72,156,40,white,false);
+                label(c,"Набор номера откроется на смартфоне",72,226,28,muted,false);
+                button(c,8,"Открыть набор",72,286,320,92,true);
+            }
+            String[] tabs={"Главная","Карты","Музыка","Телефон"};
+            for(int i=0;i<4;i++) button(c,i,tabs[i],24+i*312,614,296,84,page==i);
+            c.restore();
+        }
+        private int hit(float x,float y) {
+            if(y>=614 && y<=698 && x>=24 && x<1256 && (x-24)%312<296) return (int)((x-24)/312);
+            if((page==0 || page==1) && y>=468 && y<=552 && Math.abs(x-(page==0?401:640))<=177) return 4;
+            if((page==0 || page==2) && y>=463 && y<=555){
+                float d=x-(page==0?1025:640);
+                if(Math.abs(d)<=64) return 6;
+                if(Math.abs(d)>=86 && Math.abs(d)<=198) return d<0?5:7;
+            }
+            if(page==3 && x>=72 && x<=392 && y>=286 && y<=378) return 8;
+            return -1;
+        }
+        public boolean onTouchEvent(MotionEvent e) {
+            int id=hit(e.getX()*1280/getWidth(),e.getY()*720/getHeight());
+            switch(e.getActionMasked()){
+                case MotionEvent.ACTION_DOWN: pressed=id; break;
+                case MotionEvent.ACTION_CANCEL: pressed=-1; break;
+                case MotionEvent.ACTION_UP:
+                    if(id>=0 && id==pressed) { performClick(); activate(id); }
+                    pressed=-1;
+                    break;
+            }
+            invalidate();
+            return true;
+        }
+        public boolean performClick(){ super.performClick(); return true; }
+        private void activate(int id) {
+            if(id<4){ page=id; return; }
+            if(id==4 || id==8){
+                android.content.Intent intent=id==4
+                    ?new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("geo:0,0?q="))
+                    :new android.content.Intent(android.content.Intent.ACTION_DIAL);
+                try { getContext().startActivity(intent); }
+                catch(android.content.ActivityNotFoundException ex){
+                    android.widget.Toast.makeText(getContext(),"Приложение не найдено",android.widget.Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
+            int key=id==5?KeyEvent.KEYCODE_MEDIA_PREVIOUS:id==6?KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:KeyEvent.KEYCODE_MEDIA_NEXT;
+            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,key));
+            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,key));
+        }
     }
 }
