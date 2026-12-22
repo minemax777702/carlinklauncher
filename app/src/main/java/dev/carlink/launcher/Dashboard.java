@@ -125,7 +125,7 @@ public final class Dashboard extends Activity {
         }
     }
 
-    private static View createPanel(Context context) {
+    static View createPanel(Context context) {
         return new Cockpit(context);
     }
 
