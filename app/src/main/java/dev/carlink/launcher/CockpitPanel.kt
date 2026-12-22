@@ -458,12 +458,39 @@ private class MapsCheck(private val ctx:Context){
             return true
         }
     })
-    val panel=FrameLayout(ctx).apply{
+    private var touching=false
+    private var pending:androidx.car.app.model.Template?=null
+    private val flush=Runnable{
+        if(!touching){
+            val next=pending
+            pending=null
+            if(next!=null && connection!=null)runCatching{render(next)}.onFailure{android.util.Log.e("CarLinkMaps","UI",it)}
+        }
+    }
+    val panel:FrameLayout=object:FrameLayout(ctx){
+        override fun dispatchTouchEvent(ev:MotionEvent):Boolean{
+            if(ev.actionMasked==MotionEvent.ACTION_DOWN){
+                touching=true
+                handler.removeCallbacks(flush)
+                android.util.Log.d("CarLinkMaps","Касание карты")
+            }
+            val handled=super.dispatchTouchEvent(ev)
+            if(ev.actionMasked==MotionEvent.ACTION_UP || ev.actionMasked==MotionEvent.ACTION_CANCEL){
+                touching=false
+                handler.postDelayed(flush,100)
+            }
+            return handled
+        }
+    }.apply{
         addView(picture,FrameLayout.LayoutParams(-1,-1))
         addView(status,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
         status.gravity=Gravity.CENTER
         status.setOnClickListener{start()}
-        picture.setOnTouchListener{_,event->zoom.onTouchEvent(event);gestures.onTouchEvent(event);true}
+        picture.setOnTouchListener{v,event->
+            v.parent.requestDisallowInterceptTouchEvent(true)
+            if(event.actionMasked==MotionEvent.ACTION_DOWN)android.util.Log.d("CarLinkMaps","Жест: surface="+(surfaceCallback!=null))
+            zoom.onTouchEvent(event);gestures.onTouchEvent(event);true
+        }
         addOnLayoutChangeListener{_,l,t,r,b,ol,ot,oright,ob->
             if(r>l && b>t && (r-l!=oright-ol || b-t!=ob-ot)) schedule()
         }
@@ -494,7 +521,8 @@ private class MapsCheck(private val ctx:Context){
     private fun key(parent:LinearLayout,title:String,image:Any?=null,action:()->Unit){
         val side=parent===controls
         val glyph=icon(image)
-        parent.addView(TextView(ctx).apply{
+        parent.addView(android.widget.Button(ctx).apply{
+            isAllCaps=false;isClickable=true;isFocusable=true;minWidth=0;stateListAnimator=null
             contentDescription=title
             text=if(side && glyph!=null)"" else title
             gravity=if(side)Gravity.CENTER else Gravity.CENTER_VERTICAL
@@ -507,7 +535,7 @@ private class MapsCheck(private val ctx:Context){
             if(side)setPadding(0,if(glyph!=null)15 else 0,0,0) else setPadding(18,12,16,12)
             minHeight=62
             background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55abe0ff),tile(),null)
-            setOnClickListener{runCatching{action()}.onFailure{android.util.Log.e("CarLinkMaps",title,it)}}
+            setOnClickListener{android.util.Log.i("CarLinkMaps","Нажатие: "+title.takeIf{side}.orEmpty());runCatching{action()}.onFailure{android.util.Log.e("CarLinkMaps",title,it)}}
         },LinearLayout.LayoutParams(-1,if(side)62 else -2).apply{bottomMargin=7})
     }
     private fun render(t:androidx.car.app.model.Template){
@@ -517,7 +545,7 @@ private class MapsCheck(private val ctx:Context){
         key(controls,"+"){surfaceCallback?.onScale(-1f,-1f,2f)}
         key(controls,"−"){surfaceCallback?.onScale(-1f,-1f,0.5f)}
         val done=object:androidx.car.app.OnDoneCallback{
-            override fun onSuccess(response:Bundleable?){}
+            override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Действие принято")}
             override fun onFailure(response:Bundleable){android.util.Log.e("CarLinkMaps","Действие: "+(response.get() as? FailureResponse)?.stackTrace)}
         }
         fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
@@ -579,6 +607,7 @@ private class MapsCheck(private val ctx:Context){
     private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
     fun close(){
         handler.removeCallbacks(restart)
+        handler.removeCallbacks(flush);pending=null;touching=false
         refresh={}
         manager=null
         surfaceCallback=null
@@ -741,7 +770,7 @@ private class MapsCheck(private val ctx:Context){
                                                 }) }.onFailure{android.util.Log.w("CarLinkMaps","GPS",it)}
                                                 refresh={
                                                     manager?.getTemplate(callback("Шаблон"){data->
-                                                        val wrapper=data?.get() as androidx.car.app.model.TemplateWrapper;render(wrapper.template)
+                                                        val wrapper=data?.get() as androidx.car.app.model.TemplateWrapper;pending=wrapper.template;if(!touching && !handler.hasCallbacks(flush))handler.post(flush)
                                                     })
                                                 }
                                                 refresh()
