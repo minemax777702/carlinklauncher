@@ -36,6 +36,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val accent = 0xffa5ddff.toInt()
     private val uiScale = minOf(resources.displayMetrics.widthPixels / 960f, resources.displayMetrics.heightPixels / 540f).coerceIn(0.7f, 3f)
     private val host get() = WidgetRuntime.host(context)
+    private var closeShade:()->Unit={}
     private val hud = PhoneHud(context,uiScale)
     private val pages = LinearLayout(context).apply { orientation=HORIZONTAL }
     private val linkState = label("", 13f, muted)
@@ -151,7 +152,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         setPadding(0,0,dp(5),dp(5))
         val dock=vertical().apply { gravity=Gravity.CENTER_HORIZONTAL }
         addView(dock,LayoutParams(dp(74),-1))
-        dock.setPadding(0,dp(43),0,0)
+        dock.setPadding(0,dp(4),0,0)
         fun item(icon:String,name:String,action:()->Unit) {
             val b=button(icon,name,action)
 
@@ -165,17 +166,21 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         item("house","Главная"){home()}
         item("map","Карты"){showPage(1)}
         item("music","Музыка"){showPage(2)}
-        item("settings","Настройки"){showPage(3)}
         item("phone","Телефон"){launch(Intent(Intent.ACTION_DIAL))}
-        addView(LinearLayout(context).apply {
-            orientation=VERTICAL
-            addView(hud,LayoutParams(-1,dp(43)))
-            addView(pages,LayoutParams(-1,0,1f))
-        }, LayoutParams(0,-1,1f))
+        addView(createShade(),LayoutParams(0,-1,1f))
         pages.addView(musicCard,LayoutParams(0,-1,32f))
         pages.addView(mapCard,LayoutParams(0,-1,68f))
         pages.addView(settings,LayoutParams(0,-1,1f))
-        hud.onGpsClick { hostCheck.toggleLocationDetails() }
+        hud.onGpsClick {
+            closeShade()
+            if(mapCard.visibility!=VISIBLE)showPage(1)
+            hostCheck.toggleLocationDetails()
+        }
+        hud.onCellClick {
+            if(context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                launch(Intent(context,Dashboard.SignalPermission::class.java))
+            }else hud.showNetworkDetails()
+        }
         settings.gravity=Gravity.TOP
         settings.setPadding(dp(14),dp(16),dp(14),dp(12))
         settings.addView(label("Настройки",26f).apply{
@@ -218,6 +223,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         fun appSettings(pkg:String){
             launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
         }
+        option(permissions,"Сотовая сеть","signal"){
+            if(context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                launch(Intent(context,Dashboard.SignalPermission::class.java))
+            else hud.showNetworkDetails()
+        }
         option(permissions,"CarLink","settings"){appSettings(context.packageName)}
         option(permissions,"2ГИС","locate-fixed"){appSettings("ru.dublgis.dgismobile")}
         option(permissions,"Доступ к уведомлениям","list"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}
@@ -240,8 +250,91 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         details.addView(musicTitle); details.addView(artist)
         showPage(0)
     }
+    private fun createShade():FrameLayout{
+        val travel=dp(64).toFloat()
+        val handleHeight=dp(22)
+        val shade=LinearLayout(context).apply{
+            orientation=VERTICAL
+            translationY=-travel
+            elevation=dp(5).toFloat()
+        }
+        val bar=LinearLayout(context).apply{
+            gravity=Gravity.CENTER_VERTICAL
+            background=rounded(0xff141e27.toInt(),dp(16))
+            setPadding(dp(6),0,dp(8),0)
+            isClickable=true
+        }
+        hud.setBackgroundColor(Color.TRANSPARENT)
+        bar.addView(hud,LayoutParams(0,-1,1f))
+        val gear=button("settings","Настройки"){showPage(3)}.apply{
+            background=rounded(0xff293b49.toInt(),dp(15))
+            setPadding(dp(11),dp(11),dp(11),dp(11))
+        }
+        bar.addView(gear,LayoutParams(dp(48),dp(48)))
+        shade.addView(bar,LayoutParams(-1,travel.toInt()))
+        val grip=FrameLayout(context).apply{
+            contentDescription="Открыть панель состояния"
+            background=rounded(0xe519242e.toInt(),dp(11))
+            addView(View(context).apply{background=rounded(0xffa4bac8.toInt(),dp(3))},
+                FrameLayout.LayoutParams(dp(44),dp(4),Gravity.CENTER))
+        }
+        shade.addView(grip,LayoutParams(dp(94),handleHeight).apply{gravity=Gravity.CENTER_HORIZONTAL})
+        var expanded=false
+        fun settle(open:Boolean){
+            expanded=open
+            grip.contentDescription=if(open)"Скрыть панель состояния" else "Открыть панель состояния"
+            shade.animate().cancel()
+            shade.animate().translationY(if(open)0f else -travel).setDuration(170).start()
+        }
+        closeShade={settle(false)}
+        grip.setOnClickListener{settle(!expanded)}
+        val slop=ViewConfiguration.get(context).scaledTouchSlop
+        return object:FrameLayout(context){
+            private var down=0f
+            private var origin=0f
+            private var tracking=false
+            private var dragging=false
+            override fun onInterceptTouchEvent(event:MotionEvent):Boolean{
+                when(event.actionMasked){
+                    MotionEvent.ACTION_DOWN->{
+                        down=event.y
+                        origin=shade.translationY
+                        dragging=false
+                        tracking=down<=if(expanded)travel+handleHeight else handleHeight.toFloat()
+                        if(expanded && !tracking){
+                            settle(false)
+                            return true
+                        }
+                    }
+                    MotionEvent.ACTION_MOVE->if(tracking && kotlin.math.abs(event.y-down)>slop){
+                        shade.animate().cancel()
+                        dragging=true
+                        return true
+                    }
+                }
+                return false
+            }
+            override fun dispatchTouchEvent(event:MotionEvent):Boolean{
+                if(event.actionMasked==MotionEvent.ACTION_MOVE && tracking && !dragging &&
+                    kotlin.math.abs(event.y-down)>slop)requestDisallowInterceptTouchEvent(false)
+                return super.dispatchTouchEvent(event)
+            }
+            override fun onTouchEvent(event:MotionEvent):Boolean{
+                if(dragging)when(event.actionMasked){
+                    MotionEvent.ACTION_MOVE->shade.translationY=(origin+event.y-down).coerceIn(-travel,0f)
+                    MotionEvent.ACTION_UP->settle(origin+event.y-down > -travel/2)
+                    MotionEvent.ACTION_CANCEL->settle(expanded)
+                }
+                return true
+            }
+        }.apply{
+            addView(pages,FrameLayout.LayoutParams(-1,-1))
+            addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()+handleHeight))
+        }
+    }
     fun home(){showPage(0);refresh()}
     private fun showPage(value:Int){
+        closeShade()
         
         val wide=value==2
         settings.visibility=if(value==3) VISIBLE else GONE
@@ -253,7 +346,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         cover.layoutParams=if(wide) LayoutParams(0,-1,0.44f) else LayoutParams(-1,0,1f)
         details.layoutParams=if(wide) LayoutParams(0,-1,0.56f).apply{marginStart=dp(18)} else LayoutParams(-1,-2).apply{topMargin=dp(8)}
         for(t in listOf(musicTitle,artist)) t.gravity=if(wide) Gravity.START else Gravity.CENTER
-        tabs.forEachIndexed{i,b->b.background=if(i==value) rounded(0xff273542.toInt(),31) else null}
+        tabs.forEachIndexed{i,b->b.background=if(i==value && i<3) rounded(0xff273542.toInt(),31) else null}
     }
 
     private fun dp(value: Int) = (value * uiScale + 0.5f).toInt()

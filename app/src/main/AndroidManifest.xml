@@ -4,6 +4,7 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
  <uses-feature android:name="android.hardware.wifi.direct" android:required="false"/>
@@ -28,6 +29,7 @@
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
   </activity>
+  <activity android:name=".Dashboard$SignalPermission" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name=".WifiLinkActivity" android:exported="false"/>
   <activity android:name=".WidgetSetupActivity" android:exported="false"/>
   <service android:name=".EmulatorLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>

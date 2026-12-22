@@ -18,6 +18,28 @@ public final class Dashboard extends Activity {
     private static final int REQUEST_EMULATOR_LOCATION = 71;
     private static final int REQUEST_BLUETOOTH_STATUS = 72;
     private Button bluetoothStatus;
+    private Button signalPermission;
+
+    public static final class SignalPermission extends Activity {
+        @Override protected void onCreate(Bundle state) {
+            super.onCreate(state);
+            if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+                finish();
+            } else if (state == null) {
+                requestPermissions(new String[]{Manifest.permission.READ_PHONE_STATE}, 73);
+            }
+        }
+
+        @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+            super.onRequestPermissionsResult(code, permissions, grants);
+            if (code == 73) {
+                if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                    android.widget.Toast.makeText(this, "Доступ к SIM-картам отключён. Изменить можно в разрешениях CarLink.", android.widget.Toast.LENGTH_LONG).show();
+                }
+                finish();
+            }
+        }
+    }
     private static final String MAP_PACKAGE = "ru.dublgis.dgismobile";
     private static java.lang.ref.WeakReference<View> pendingMapPanel = new java.lang.ref.WeakReference<>(null);
 
@@ -156,6 +178,8 @@ public final class Dashboard extends Activity {
         actions.setPadding(dp(16), dp(16), dp(16), dp(16));
         layout.addView(actions, new LinearLayout.LayoutParams(0, -2, 1f));
         actions.addView(caption("Управление", 18, 0xffabe0ff, true));
+        signalPermission = action(actions, "Разрешить доступ к SIM-картам", false,
+                view -> startActivity(new Intent(this, SignalPermission.class)));
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
         action(actions, "Разрешения 2ГИС", false, view -> permissions("ru.dublgis.dgismobile"));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -171,6 +195,10 @@ public final class Dashboard extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (signalPermission != null) {
+            signalPermission.setVisibility(checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
+                    == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);
+        }
         if (bluetoothStatus != null && Build.VERSION.SDK_INT >= 31) {
             bluetoothStatus.setVisibility(checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                     == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);

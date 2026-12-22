@@ -15,6 +15,8 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.telephony.TelephonyManager
+import android.telephony.SubscriptionManager
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -37,7 +39,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
     private data class Status(val state: State, val description: String, val label: String)
     private data class Snapshot(
         val battery: Int?, val charging: Boolean, val gps: Status,
-        val bluetooth: Status, val wifi: Status, val cellular: Int?
+        val bluetooth: Status, val wifi: Status, val cellular: Network
     )
 
     private class Indicator(val row: LinearLayout, val icon: ImageView, val label: TextView)
@@ -113,17 +115,21 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         update(gps, snapshot.gps)
         update(bluetooth, snapshot.bluetooth)
         update(wifi, snapshot.wifi)
-        val level = snapshot.cellular
+        val network = snapshot.cellular
+        val level = network.level
         cellular.icon.setImageDrawable(Lucide(when(level){
+            0 -> "signal-zero"
             1 -> "signal-low"
             2 -> "signal-medium"
             3 -> "signal-high"
             else -> "signal"
         },px(22)))
         update(cellular, Status(
-            if(level == null) State.READY else if(level == 0) State.OFF else State.ACTIVE,
-            level?.let { "Мобильный сигнал: $it из 4" } ?: "Уровень мобильного сигнала неизвестен",
-            when(level){ null -> "Сеть —"; 0 -> "Нет сети"; else -> "" }
+            when {
+                level == null -> State.READY
+                level == 0 -> State.OFF
+                else -> State.ACTIVE
+            }, network.description, network.label
         ))
         batteryView.level = snapshot.battery
         batteryView.charging = snapshot.charging
@@ -148,10 +154,21 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         indicator.row.contentDescription = status.description
     }
 
+    fun onCellClick(action: () -> Unit) { cellular.row.setOnClickListener { action() } }
+
+    fun showNetworkDetails() {
+        android.widget.Toast.makeText(context, signalLevel().description, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private data class Network(val level: Int?, val label: String, val description: String)
     private var subscribedId: Int? = null
+    private var phoneAccess = false
     private var radio: TelephonyManager? = null
     private var latestLevel: Int? = null
     private var unregisterSignal: (() -> Unit)? = null
+    private var retryAt = 0L
+    private var lastProbe = -10000L
+    private var cellLevel: Int? = null
 
     override fun onDetachedFromWindow() {
         clearSignal()
@@ -164,36 +181,112 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         subscribedId = null
         radio = null
         latestLevel = null
+        lastProbe = -10000L
+        cellLevel = null
     }
 
     @Suppress("DEPRECATION")
-    private fun signalLevel(): Int? {
-        val base = context.getSystemService(TelephonyManager::class.java) ?: return null
-        val id = runCatching { android.telephony.SubscriptionManager.getDefaultDataSubscriptionId() }.getOrDefault(-1)
-        if (isAttachedToWindow && subscribedId != id) {
+    private fun observe(manager: TelephonyManager) {
+        radio = manager
+        val receive: (android.telephony.SignalStrength) -> Unit = { signal ->
+            if (radio === manager) latestLevel = signal.level.takeIf { it in 0..4 }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31) {
+                unregisterSignal = listenModern(manager, receive)
+            } else {
+                val listener = object : android.telephony.PhoneStateListener() {
+                    override fun onSignalStrengthsChanged(signalStrength: android.telephony.SignalStrength) {
+                        receive(signalStrength)
+                    }
+                }
+                manager.listen(listener, android.telephony.PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
+                unregisterSignal = { manager.listen(listener, android.telephony.PhoneStateListener.LISTEN_NONE) }
+            }
+        }.onFailure {
+            retryAt = SystemClock.elapsedRealtime() + 30000L
+            android.util.Log.w("CarLinkHud","Не удалось подписаться на уровень сети",it)
+        }
+    }
+
+    private fun signalLevel(): Network {
+        val phone = context.applicationContext
+        val base = phone.getSystemService(TelephonyManager::class.java)
+            ?: return Network(null,"Нет модема","Телефония недоступна")
+        val permitted = phone.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val now = SystemClock.elapsedRealtime()
+        val preferred = runCatching {
+            val active = if (Build.VERSION.SDK_INT >= 30) SubscriptionManager.getActiveDataSubscriptionId() else -1
+            if (active >= 0) active else SubscriptionManager.getDefaultDataSubscriptionId()
+        }.getOrDefault(-1)
+        val ids = if (permitted) runCatching {
+            phone.getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList
+                ?.map { it.subscriptionId }.orEmpty()
+        }.getOrNull() else null
+        val id = if (!ids.isNullOrEmpty() && preferred !in ids) ids.first() else preferred
+        if (isAttachedToWindow && (subscribedId != id || phoneAccess != permitted ||
+                    (unregisterSignal == null && now >= retryAt))) {
             clearSignal()
             subscribedId = id
-            val manager = if (id >= 0) base.createForSubscriptionId(id) else base
-            radio = manager
-            val receive: (android.telephony.SignalStrength) -> Unit = { signal ->
-                if (radio === manager) latestLevel = signal.level.takeIf { it in 0..4 }
-            }
-            runCatching {
-                if (Build.VERSION.SDK_INT >= 31) {
-                    unregisterSignal = listenModern(manager, receive)
-                } else {
-                    val listener = object : android.telephony.PhoneStateListener() {
-                        override fun onSignalStrengthsChanged(signalStrength: android.telephony.SignalStrength) {
-                            receive(signalStrength)
-                        }
-                    }
-                    manager.listen(listener, android.telephony.PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
-                    unregisterSignal = { manager.listen(listener, android.telephony.PhoneStateListener.LISTEN_NONE) }
-                }
-            }.onFailure { android.util.Log.w("CarLinkHud","Не удалось подписаться на уровень сети",it) }
+            phoneAccess = permitted
+            observe(if (id >= 0) base.createForSubscriptionId(id) else base)
         }
-        return latestLevel ?: runCatching { (radio ?: base).signalStrength?.level ?: base.signalStrength?.level }
-            .getOrNull()?.takeIf { it in 0..4 }
+        if (android.provider.Settings.Global.getInt(phone.contentResolver,
+                android.provider.Settings.Global.AIRPLANE_MODE_ON,0) != 0) {
+            latestLevel = null
+            cellLevel = null
+            return Network(null,"Авиарежим","Мобильная связь отключена")
+        }
+        if (ids != null && ids.isEmpty() && runCatching { base.simState == TelephonyManager.SIM_STATE_ABSENT }.getOrDefault(false))
+            return Network(null,"Нет SIM","Нет активной SIM-карты")
+
+        var manager = radio ?: base
+        fun readLevel(source: TelephonyManager) = runCatching { source.signalStrength?.level }.getOrNull()?.takeIf { it in 0..4 }
+        var level = latestLevel ?: readLevel(manager)
+        if (level == null) {
+            for (other in ids.orEmpty()) {
+                if (other == id) continue
+                val alternate = base.createForSubscriptionId(other)
+                val available = readLevel(alternate) ?: continue
+                manager = alternate
+                level = available
+                break
+            }
+        }
+        if (level == null) {
+            level = readLevel(base)
+            if (level != null) manager = base
+        }
+        var fromCell = false
+        if (level == null && phone.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            if (now - lastProbe >= 5000L) {
+                lastProbe = now
+                cellLevel = runCatching {
+                    base.allCellInfo.orEmpty().filter { it.isRegistered &&
+                        now - it.timeStamp / 1000000L in 0L..30000L }
+                        .map { it.cellSignalStrength.level }.firstOrNull { it in 0..4 }
+                }.getOrNull()
+            }
+            level = cellLevel
+            fromCell = level != null
+        }
+        val type = if (permitted && !fromCell) runCatching { manager.dataNetworkType }.getOrNull() else null
+        val operator = if (fromCell) "" else runCatching { manager.networkOperatorName }.getOrNull().orEmpty()
+        val label = when(type) {
+            TelephonyManager.NETWORK_TYPE_NR -> "5G"
+            TelephonyManager.NETWORK_TYPE_LTE -> "4G"
+            3,5,6,8,9,10,12,14,15,17 -> "3G"
+            1,2,4,7,11,16 -> "2G"
+            else -> when {
+                operator.isNotBlank() -> operator.take(10)
+                level != null -> "SIM"
+                !permitted -> "Доступ к SIM"
+                else -> "Нет данных"
+            }
+        }
+        val strength = level?.let { "Сигнал $it из 4" } ?: "Модем не передал уровень сигнала"
+        val detail = listOf(operator, label, strength).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+        return Network(level,label,detail)
     }
 
     @android.annotation.TargetApi(31)
