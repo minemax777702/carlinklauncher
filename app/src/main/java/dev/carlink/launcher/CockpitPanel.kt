@@ -281,7 +281,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         hud.setBackgroundColor(Color.TRANSPARENT)
         val back=button("chevron-left","Назад к подключению и разрешениям"){
             closeShade()
-            if(context is CarPreviewActivity)context.finish()
+            val preview=context as? CarPreviewActivity
+            if(preview!=null)preview.finish()
             else launch(Intent(context,Dashboard::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }.apply{
