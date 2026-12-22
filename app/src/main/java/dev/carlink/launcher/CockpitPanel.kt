@@ -104,7 +104,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         item("house","Главная"){home()}
         item("map","Карты"){showPage(1)}
-        item("play","Музыка"){showPage(2)}
+        item("music","Музыка"){showPage(2)}
         item("settings","Настройки"){showPage(3)}
         item("phone","Телефон"){launch(Intent(Intent.ACTION_DIAL))}
         addView(musicCard,LayoutParams(0,-1,32f))
