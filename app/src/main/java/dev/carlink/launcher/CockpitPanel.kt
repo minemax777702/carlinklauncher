@@ -803,6 +803,45 @@ private class MapsCheck(private val ctx:Context){
         val y=area?.exactCenterY() ?: (reader?.height?:picture.height)/2f
         gesture("Zoom"){it.onScale(x,y,factor)}
     }
+    private val mapBadges=mutableListOf<Pair<Row,View>>()
+    private val tapSlop=ViewConfiguration.get(ctx).scaledTouchSlop.coerceAtLeast(mp(6))
+    private fun openTappedPlace(point:FloatArray):Boolean{
+        if(mapBadges.isEmpty() || awaitingRouteFrame || pending!=null)return false
+        val frame=(picture.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return false
+        val x=point[0].toInt()
+        val y=point[1].toInt()
+        if(x !in 0 until frame.width || y !in 0 until frame.height)return false
+        val radius=mp(72).coerceIn(80,144)
+        val left=maxOf(0,x-radius)
+        val top=maxOf(0,y-radius)
+        val w=minOf(frame.width,x+radius)-left
+        val h=minOf(frame.height,y+radius)-top
+        val pixels=IntArray(w*h)
+        frame.getPixels(pixels,0,w,left,top,w,h)
+        val pin=MapPin.at(pixels,w,h,x-left,y-top) ?: return false
+        val bitmap=Bitmap.createBitmap(48,48,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(bitmap)
+        val sample=IntArray(48*48)
+        var best=0.0
+        var second=0.0
+        var target:View?=null
+        for((row,view) in mapBadges){
+            val badge=icon(row.image) ?: continue
+            bitmap.eraseColor(Color.TRANSPARENT)
+            badge.setBounds(0,0,48,48)
+            badge.draw(canvas)
+            bitmap.getPixels(sample,0,48,0,0,48,48)
+            val score=MapPin.score(pin,MapPin.badge(sample,48))
+            if(score>best){
+                second=best
+                best=score
+                target=view
+            }else second=maxOf(second,score)
+        }
+        val selected=target ?: return false
+        if(best<0.69 || best-second<0.09 || !selected.isEnabled || !selected.isAttachedToWindow)return false
+        return selected.performClick()
+    }
     private var picturePressed=false
     private var previousAngle:Double?=null
     private var lastX=0f
@@ -871,7 +910,7 @@ private class MapsCheck(private val ctx:Context){
                 MotionEvent.ACTION_MOVE->if(!multi && event.pointerCount==1){
                     val dx=lastX-event.x
                     val dy=lastY-event.y
-                    if(drag || dx*dx+dy*dy>=9f){
+                    if(drag || dx*dx+dy*dy>=tapSlop*tapSlop){
                         if(!drag)android.util.Log.i("CarLinkMaps","Pan")
                         drag=true
                         val delta=mapDelta(dx,dy)
@@ -881,7 +920,10 @@ private class MapsCheck(private val ctx:Context){
                 }
                 MotionEvent.ACTION_UP->if(!drag && !multi){
                     val point=mapPoint(event.x,event.y)
-                    gesture("Tap"){it.onClick(point[0],point[1])}
+                    val opened=runCatching{openTappedPlace(point)}.onFailure{
+                        android.util.Log.w("CarLinkMaps","Выбор метки",it)
+                    }.getOrDefault(false)
+                    if(!opened)gesture("Tap"){it.onClick(point[0],point[1])}
                 }
             }
             zoom.onTouchEvent(event)
@@ -1419,6 +1461,7 @@ private class MapsCheck(private val ctx:Context){
             loader.visibility=View.GONE
         }
         if(previousType!=lastScreenType)reportedRanges.clear()
+        mapBadges.clear()
         visibleLists.clear()
         controls.removeAllViews()
         menu.removeAllViews()
@@ -1730,7 +1773,14 @@ private class MapsCheck(private val ctx:Context){
                 if(row is Row){
                     val before=menu.childCount
                     renderRow(row,list,i,"list:$ordinal")
-                    if(menu.childCount>before)rowViews.add(i to menu.getChildAt(before))
+                    if(menu.childCount>before){
+                        val itemView=menu.getChildAt(before)
+                        rowViews.add(i to itemView)
+                        if(mapScreen && row.image!=null && row.onClickDelegate!=null && row.toggle==null &&
+                            list.onSelectedDelegate==null && itemView.isClickable){
+                            mapBadges.add(row to itemView)
+                        }
+                    }
                 }
             }
             if(list.items.isEmpty()){
@@ -1818,6 +1868,7 @@ private class MapsCheck(private val ctx:Context){
         currentLocation=null;visibleMapArea=null;cancelAddressSearch();addressOnly=false;navigateTo=null;searchSubmitAfter=0L;waitingForSearchResult=false
         frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
         routeCard.visibility=View.GONE
+        mapBadges.clear()
         visibleLists.clear();reportedRanges.clear()
         handler.removeCallbacks(sendSearchChange)
         activeSearch=null;searchField=null;query="";keyboardOpen=false;searchDispatch.clear();providerChoices.clear();renderedTemplate=null
