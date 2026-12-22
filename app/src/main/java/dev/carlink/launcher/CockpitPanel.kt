@@ -75,8 +75,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(0xff0a111b.toInt())
-        setPadding(dp(18), dp(12), dp(18), dp(14))
+        setBackgroundColor(0xff090d12.toInt())
+        setPadding(dp(6), 0, dp(6), 0)
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         val brand = label("CarLink", 23f).apply { typeface = Typeface.DEFAULT_BOLD }
         top.addView(brand)
@@ -85,12 +85,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         clock.format24Hour = "HH:mm"; clock.format12Hour = "HH:mm"
         clock.setTextColor(ink); clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 26f * uiScale)
         top.addView(clock, LayoutParams(-2, -2).apply { marginStart = dp(14) })
-        addView(top, LayoutParams(-1, dp(46)))
+        addView(top, LayoutParams(-1, dp(38)))
 
         val cards = LinearLayout(context).apply { orientation = HORIZONTAL }
         cards.addView(mapCard, LayoutParams(0, -1, 1.6f).apply { marginEnd = dp(10) })
         cards.addView(musicCard, LayoutParams(0, -1, 1f))
-        addView(cards, LayoutParams(-1, 0, 1f).apply { topMargin = dp(10); bottomMargin = dp(10) })
+        addView(cards, LayoutParams(-1, 0, 1f).apply { topMargin = dp(2); bottomMargin = dp(2) })
 
         val nav = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         listOf(
@@ -111,11 +111,13 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     fun home() { showPage(0); refresh() }
 
     private fun showPage(page: Int) {
+        (mapCard.layoutParams as LayoutParams).marginEnd = if (page == 0) dp(10) else 0
         mapCard.visibility = if (page == 2) View.GONE else View.VISIBLE
         musicCard.visibility = if (page == 1) View.GONE else View.VISIBLE
         tabs.forEachIndexed { index, tab ->
-            tab.background = rounded(if (index == page) 0xff38566e.toInt() else 0xff2a3a4b.toInt(), 12)
-            tab.setTextColor(if (index == page) accent else ink)
+            tab.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x334baeff), null, rounded(Color.WHITE, 20))
+            tab.typeface = if (index == page) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            tab.setTextColor(if (index == page) accent else muted)
         }
     }
 
@@ -130,8 +132,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private fun vertical() = LinearLayout(context).apply {
-        orientation = VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = rounded(0xff182330.toInt(), 18)
+        orientation = VERTICAL
         gravity = Gravity.CENTER_VERTICAL
     }
 
@@ -158,7 +159,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val info = AppWidgetManager.getInstance(context).getAppWidgetInfo(id) ?: return false
         if (info.provider.packageName != pkg) return false
         return runCatching {
-            val widget = host.createView(context, id, info)
+            val widget = host.createView(context, id, info).apply { setPadding(0, 0, 0, 0) }
             card.addView(widget, LayoutParams(-1, 0, 1f))
             widget.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
                 if (r > l && b > t && (r-l != oldR-oldL || b-t != oldB-oldT)) {
@@ -196,13 +197,18 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         if (!playerBuilt) {
             playerBuilt = true
+            play.background = rounded(accent, 24)
+            play.setTextColor(0xff09121c.toInt())
+            previous.background = null
+            next.background = null
+            progress.progressTintList = android.content.res.ColorStateList.valueOf(accent)
             val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             mediaRow.addView(appIcon(Widgets.MUSIC), LayoutParams(dp(32), dp(32)))
             mediaRow.addView(label("Яндекс Музыка", 15f, muted), LayoutParams(-2, -2).apply { marginStart = dp(8) })
             musicCard.addView(mediaRow)
             artwork.scaleType = ImageView.ScaleType.FIT_CENTER
             artwork.clipToOutline = true
-            artwork.background = rounded(0xff263746.toInt(), 16)
+            artwork.background = null
             musicCard.addView(artwork, LayoutParams(-1, 0, 1f).apply { topMargin = dp(10); bottomMargin = dp(10) })
             musicCard.addView(musicTitle)
             musicCard.addView(artist)
