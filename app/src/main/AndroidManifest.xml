@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-feature android:name="android.hardware.usb.accessory" android:required="false"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+ <uses-permission android:name="android.permission.WAKE_LOCK"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <application android:label="CarLink" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
   <activity android:name=".Dashboard" android:exported="true" android:screenOrientation="landscape">
    <intent-filter>
@@ -7,6 +11,7 @@
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
   </activity>
+  <service android:name=".UsbLinkService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
   <activity android:name=".UsbProbe" android:exported="true" android:screenOrientation="landscape">
    <intent-filter><action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/></intent-filter>
    <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/accessory_filter"/>

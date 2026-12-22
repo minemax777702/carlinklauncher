@@ -129,6 +129,10 @@ public final class Dashboard extends Activity {
         return new Cockpit(context);
     }
 
+    static void resetPanel(View panel) {
+        if (panel instanceof Cockpit cockpit) { cockpit.page = 0; cockpit.pressed = -1; cockpit.invalidate(); }
+    }
+
     private static final class Cockpit extends View {
         private final android.graphics.Paint p = new android.graphics.Paint(3);
         private final AudioManager audio;
@@ -219,6 +223,7 @@ public final class Dashboard extends Activity {
             c.restore();
         }
         private int hit(float x,float y) {
+            if(y>=0 && y<=60 && x>=0 && x<=160) return 9;
             if(y>=614 && y<=698 && x>=24 && x<1256 && (x-24)%312<296) return (int)((x-24)/312);
             if((page==0 || page==1) && y>=468 && y<=552 && Math.abs(x-(page==0?401:640))<=177) return 4;
             if((page==0 || page==2) && y>=463 && y<=555){
@@ -245,11 +250,23 @@ public final class Dashboard extends Activity {
         public boolean performClick(){ super.performClick(); return true; }
         private void activate(int id) {
             if(id<4){ page=id; return; }
+            if(id==9){
+                android.content.Intent intent = new android.content.Intent(getContext(), UsbProbe.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
+                options.setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY);
+                try { getContext().startActivity(intent, options.toBundle()); }
+                catch (RuntimeException error) { android.util.Log.w("CarLink", "USB screen unavailable", error); }
+                return;
+            }
             if(id==4 || id==8){
                 android.content.Intent intent=id==4
                     ?new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("geo:0,0?q="))
                     :new android.content.Intent(android.content.Intent.ACTION_DIAL);
-                try { getContext().startActivity(intent); }
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
+                options.setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY);
+                try { getContext().startActivity(intent, options.toBundle()); }
                 catch(android.content.ActivityNotFoundException ex){
                     android.widget.Toast.makeText(getContext(),"Приложение не найдено",android.widget.Toast.LENGTH_SHORT).show();
                 }

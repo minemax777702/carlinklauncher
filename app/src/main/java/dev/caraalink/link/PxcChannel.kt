@@ -22,8 +22,8 @@ class PxcChannel(
     private val replyBody: (cmd: Int) -> ByteArray? = { null },
 ) : AdbTransport.StreamHandler {
 
-    private val buffers = HashMap<Int, ByteArray>()
-    private val channelOf = HashMap<Int, Int>()
+    private val buffers = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
+    private val channelOf = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
     override fun onOpen(stream: MirrorStream) {
         buffers[stream.localId] = ByteArray(0)
@@ -34,24 +34,12 @@ class PxcChannel(
         val channel = channelOf.remove(stream.localId)
         if (channel == P2C_CHANNEL && p2cStream === stream) {
             p2cStream = null
-            stopHeartbeat(stream)
-        } else if (channel == 0x10000) {
+            stopHeartbeat()
         }
     }
 
-    private var heartbeat: Thread? = null
+    @Volatile private var heartbeat: Thread? = null
     @Volatile private var p2cStream: MirrorStream? = null
-
-    /** Raw PCM is never dumped to diagnostic logs. Limit outstanding audio
-     * using the transport's existing queue-age measurement. */
-    private fun sendCarbitAudio(cmd: Int, body: ByteArray): Boolean {
-        val stream = p2cStream?.takeIf { !it.closed } ?: return false
-        if ((cmd and 0xFF000000.toInt()) == 0x60000000 && stream.backlogAgeMs() > 150) return false
-        return runCatching {
-            stream.write(head(cmd, body, 0))
-            !stream.closed
-        }.onFailure { logger.log("Carbit audio write failed: $it") }.getOrDefault(false)
-    }
 
     /** Sends a phone-to-car request on the P2C channel; false if it isn't open. */
     fun sendP2C(cmd: Int, body: ByteArray): Boolean {
@@ -71,7 +59,7 @@ class PxcChannel(
         heartbeat = Thread({
             try {
                 while (!stream.closed) {
-                    stream.write(head(HEARTBEAT, ByteArray(0), 0))
+                    if (stream.backlogAgeMs() < 1000) stream.write(head(HEARTBEAT, ByteArray(0), 0))
                     Thread.sleep(1000)
                 }
             } catch (_: InterruptedException) {
@@ -79,7 +67,7 @@ class PxcChannel(
         }, "PxcHeartbeat").also { it.isDaemon = true; it.start() }
     }
 
-    private fun stopHeartbeat(stream: MirrorStream) {
+    private fun stopHeartbeat() {
         heartbeat?.interrupt()
         heartbeat = null
     }
@@ -90,7 +78,7 @@ class PxcChannel(
             val bb = ByteBuffer.wrap(buf, 0, 16).order(ByteOrder.LITTLE_ENDIAN)
             val cmd = bb.getInt(0)
             val total = bb.getInt(4)
-            if (cmd xor total != bb.getInt(8) || total < 16) {
+            if (cmd xor total != bb.getInt(8) || total !in 16..1048576) {
                 logger.log("PXC bad head on ${stream.localId}, dropping ${buf.size} bytes")
                 buf = ByteArray(0)
                 break
@@ -138,7 +126,7 @@ class PxcChannel(
     /** Key names from CarbitLink's CLIENT_INFO reply builder; RSA fields omitted. */
     private fun clientInfoReply(): ByteArray = JSONObject()
         .put("pxcVersion", "1.0.2")
-        .put("phoneUUID", "caraalink-" + Build.MODEL.replace(' ', '_'))
+        .put("phoneUUID", "carlink-" + Build.MODEL.replace(' ', '_'))
         .put("phoneBrand", Build.BRAND)
         .put("phoneModel", Build.MODEL)
         .put("phoneOsVersion", Build.VERSION.SDK_INT.toString())

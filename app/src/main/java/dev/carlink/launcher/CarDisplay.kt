@@ -1,0 +1,69 @@
+package dev.carlink.launcher
+
+import android.app.Presentation
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.View
+import dev.caraalink.video.TouchContacts
+
+/** Main-thread-owned private display; no screen recording or permission to inject system input. */
+internal class CarDisplay(context: Context, surface: Surface, width: Int, height: Int) : AutoCloseable {
+    private val contacts = TouchContacts()
+    private val display = context.getSystemService(DisplayManager::class.java).createVirtualDisplay(
+        "CarLink", width, height, 160, surface,
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+    ) ?: error("VirtualDisplay unavailable")
+    private val window = Presentation(context, display.display, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    private val panel: View
+    private var downTime = 0L
+    private var closed = false
+
+    init {
+        try {
+            panel = Dashboard.createPanel(window.context)
+            window.setContentView(panel)
+            window.show()
+        } catch (e: Exception) {
+            runCatching { window.dismiss() }
+            display.release()
+            throw e
+        }
+    }
+
+    fun touch(action: Int, x: Int, y: Int, slot: Int, width: Int, height: Int) {
+        if (closed || !panel.isLaidOut || width <= 0 || height <= 0) return
+        val frame = contacts.update(action, slot,
+            x.coerceIn(0, width - 1) * panel.width.toFloat() / width,
+            y.coerceIn(0, height - 1) * panel.height.toFloat() / height) ?: return
+        dispatch(frame)
+    }
+
+    private fun dispatch(frame: dev.caraalink.video.TouchFrame) {
+        val now = SystemClock.uptimeMillis()
+        if (frame.action == MotionEvent.ACTION_DOWN) downTime = now
+        val properties = frame.contacts.map { contact ->
+            MotionEvent.PointerProperties().apply { id = contact.id; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        }.toTypedArray()
+        val coords = frame.contacts.map { contact ->
+            MotionEvent.PointerCoords().apply { x = contact.x; y = contact.y; pressure = 1f; size = 1f }
+        }.toTypedArray()
+        val event = MotionEvent.obtain(downTime, now, frame.androidAction, properties.size,
+            properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        try { panel.dispatchTouchEvent(event) } finally { event.recycle() }
+    }
+
+    fun cancelTouch() { if (!closed) contacts.cancel()?.let(::dispatch) }
+    fun home() { cancelTouch(); Dashboard.resetPanel(panel) }
+    fun redraw() { if (!closed) panel.invalidate() }
+
+    override fun close() {
+        if (closed) return
+        cancelTouch()
+        closed = true
+        try { window.dismiss() } finally { display.release() }
+    }
+}
