@@ -30,6 +30,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val play = control("▶") { mediaAction(1) }
     private val previous = control("⏮") { mediaAction(0) }
     private val next = control("⏭") { mediaAction(2) }
+    private val playbackControls = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        addView(previous, LayoutParams(0, dp(48), 1f))
+        addView(play, LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6); marginEnd = dp(6) })
+        addView(next, LayoutParams(0, dp(48), 1f))
+    }
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
     private val navigationTitle = label("", 20f)
     private val navigationDetail = label("", 16f, muted)
@@ -201,11 +207,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 musicCard.addView(artist)
                 musicCard.addView(progress, LayoutParams(-1, dp(6)).apply { topMargin = dp(8) })
                 musicCard.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-                val controls = LinearLayout(context).apply { gravity = Gravity.CENTER }
-                controls.addView(previous, LayoutParams(0, dp(48), 1f))
-                controls.addView(play, LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6); marginEnd = dp(6) })
-                controls.addView(next, LayoutParams(0, dp(48), 1f))
-                musicCard.addView(controls, LayoutParams(-1, -2).apply { topMargin = dp(10) })
+                musicCard.addView(playbackControls, LayoutParams(-1, -2).apply { topMargin = dp(10) })
             }
         }
     }
