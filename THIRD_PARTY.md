@@ -25,3 +25,17 @@ phone's normal Bluetooth audio routing, not USB PCM. Maps and dialer open on the
 phone; the launcher does not stream other apps or the whole phone screen.
 
 Diagnostics: `adb logcat -s CarLinkUSB AdbTransport CarLink`.
+
+## Wi-Fi Direct
+WirelessLink, NearbyDevices, CarHello and SocketTransport are adapted from the
+same AA-Bridge revision. Select the car in CarLink's Wi-Fi screen. The selected
+peer is remembered and reconnected by address. TCP listeners bind to the local
+P2P address and accept connections only from the selected car's resolved IP.
+The hello uses TCP 10930, mirror/control use 10920–10922. Bluetooth remains
+the phone's normal media/call transport. No Android Auto or QDriveLink.
+
+The dashboard can host real installed Yandex Android AppWidgets after Android
+grants binding, and reads Yandex Music's media session after notification access
+is granted. If no map widget exists, the Maps button opens the installed app on
+the phone. Interactive embedded map rendering would require a MapKit API key
+and appropriate SDK integration. No synthetic map or music metadata is shown.

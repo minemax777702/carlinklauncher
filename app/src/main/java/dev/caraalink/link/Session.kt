@@ -42,7 +42,7 @@ internal class Session(
             main.postDelayed(this, 2000)
         }
     }
-    @Volatile private var transport: AdbTransport? = null
+    @Volatile private var transport: CarTransport? = null
     @Volatile private var encoder: CarVideoEncoder? = null
     @Volatile private var config: CaptureConfig? = null
     // Access only on the main thread.
@@ -55,19 +55,27 @@ internal class Session(
     fun start(device: UsbAccessory): Boolean = synchronized(lifecycle) {
         if (closed.get()) return false
         val connection = UsbAccessoryConnection.open(context, device) ?: return false
+        transport = AdbTransport(connection, logger, channels(), ::finish).also { it.start() }
+        true
+    }
+
+    fun startWireless(local: java.net.InetAddress, car: java.net.InetAddress): SocketTransport? = synchronized(lifecycle) {
+        if (closed.get()) return null
+        val socket = SocketTransport(logger, channels(), ::finish, local, car)
+        transport = socket
+        if (socket.start()) socket else null
+    }
+
+    private fun channels(): (String) -> AdbTransport.StreamHandler? {
         val pxc = PxcChannel(logger, { status("CarbitLink: ГУ подключено") }, ::featureReply)
         val control = MirrorControlChannel(logger, this)
         val data = MirrorDataChannel(logger, this)
-        transport = AdbTransport(connection, logger, { service ->
-            when (service) {
-                "tcp:10922" -> pxc
-                "tcp:10921" -> control
-                "tcp:10920" -> data
-                else -> null
-            }
-        }, ::finish)
-        transport!!.start()
-        true
+        return { service -> when (service) {
+            "tcp:10922" -> pxc
+            "tcp:10921" -> control
+            "tcp:10920" -> data
+            else -> null
+        } }
     }
 
     fun close(reason: String = "Отключено") {
