@@ -118,6 +118,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         val network = snapshot.cellular
         val level = network.level
         cellular.icon.setImageDrawable(Lucide(when(level){
+            null -> "signal"
             0 -> "signal-zero"
             1 -> "signal-low"
             2 -> "signal-medium"
@@ -131,6 +132,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
                 else -> State.ACTIVE
             }, network.description, network.label
         ))
+        cellular.icon.visibility = if (level == null) GONE else VISIBLE
         batteryView.level = snapshot.battery
         batteryView.charging = snapshot.charging
         batteryView.invalidate()
@@ -209,6 +211,22 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         }
     }
 
+    private fun registeredLevel(cell: android.telephony.CellInfo): Int? {
+        if (!cell.isRegistered) return null
+        val age = SystemClock.elapsedRealtimeNanos() - cell.timeStamp
+        if (age !in 0L..30000000000L) return null
+        val strength = if (Build.VERSION.SDK_INT >= 30) cell.cellSignalStrength else when (cell) {
+            is android.telephony.CellInfoLte -> cell.cellSignalStrength
+            is android.telephony.CellInfoGsm -> cell.cellSignalStrength
+            is android.telephony.CellInfoWcdma -> cell.cellSignalStrength
+            is android.telephony.CellInfoTdscdma -> cell.cellSignalStrength
+            is android.telephony.CellInfoCdma -> cell.cellSignalStrength
+            is android.telephony.CellInfoNr -> cell.cellSignalStrength
+            else -> return null
+        }
+        return strength.level.takeIf { it in 0..4 }
+    }
+
     private fun signalLevel(): Network {
         val phone = context.applicationContext
         val base = phone.getSystemService(TelephonyManager::class.java)
@@ -262,9 +280,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
             if (now - lastProbe >= 5000L) {
                 lastProbe = now
                 cellLevel = runCatching {
-                    base.allCellInfo.orEmpty().filter { it.isRegistered &&
-                        now - it.timeStamp / 1000000L in 0L..30000L }
-                        .map { it.cellSignalStrength.level }.firstOrNull { it in 0..4 }
+                    base.allCellInfo.orEmpty().firstNotNullOfOrNull(::registeredLevel)
                 }.getOrNull()
             }
             level = cellLevel
@@ -275,8 +291,14 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         val label = when(type) {
             TelephonyManager.NETWORK_TYPE_NR -> "5G"
             TelephonyManager.NETWORK_TYPE_LTE -> "4G"
-            3,5,6,8,9,10,12,14,15,17 -> "3G"
-            1,2,4,7,11,16 -> "2G"
+            TelephonyManager.NETWORK_TYPE_UMTS, TelephonyManager.NETWORK_TYPE_EVDO_0,
+            TelephonyManager.NETWORK_TYPE_EVDO_A, TelephonyManager.NETWORK_TYPE_EVDO_B,
+            TelephonyManager.NETWORK_TYPE_HSDPA, TelephonyManager.NETWORK_TYPE_HSUPA,
+            TelephonyManager.NETWORK_TYPE_HSPA, TelephonyManager.NETWORK_TYPE_HSPAP,
+            TelephonyManager.NETWORK_TYPE_EHRPD, TelephonyManager.NETWORK_TYPE_TD_SCDMA -> "3G"
+            TelephonyManager.NETWORK_TYPE_GPRS, TelephonyManager.NETWORK_TYPE_EDGE,
+            TelephonyManager.NETWORK_TYPE_CDMA, TelephonyManager.NETWORK_TYPE_1xRTT,
+            TelephonyManager.NETWORK_TYPE_IDEN, TelephonyManager.NETWORK_TYPE_GSM -> "2G"
             else -> when {
                 operator.isNotBlank() -> operator.take(10)
                 level != null -> "SIM"
