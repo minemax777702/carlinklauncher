@@ -18,7 +18,7 @@ import android.widget.*
 
 /** Native, scalable dashboard shared by the local screen, emulator, and CarbitLink display. */
 class CockpitPanel(context: Context) : LinearLayout(context) {
-    private val foreground = 0xfff0f3f8.toInt()
+    private val ink = 0xfff0f3f8.toInt()
     private val muted = 0xffa4afbf.toInt()
     private val accent = 0xffa5ddff.toInt()
     private val host get() = WidgetRuntime.host(context)
@@ -55,7 +55,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         top.addView(linkState, LayoutParams(0, -2, 1f).apply { marginStart = dp(18) })
         top.addView(battery, LayoutParams(dp(85), dp(34)))
         clock.format24Hour = "HH:mm"; clock.format12Hour = "HH:mm"
-        clock.setTextColor(foreground); clock.textSize = 26f
+        clock.setTextColor(ink); clock.textSize = 26f
         top.addView(clock, LayoutParams(-2, -2).apply { marginStart = dp(14) })
         addView(top, LayoutParams(-1, dp(46)))
 
@@ -80,7 +80,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     fun home() { updateWidgets(true); refresh() }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
-    private fun label(value: String, size: Float, color: Int = foreground) = TextView(context).apply {
+    private fun label(value: String, size: Float, color: Int = ink) = TextView(context).apply {
         text = value; textSize = size; setTextColor(color); maxLines = 2
         ellipsize = android.text.TextUtils.TruncateAt.END
     }
@@ -97,7 +97,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun control(text: String, action: () -> Unit) = TextView(context).apply {
         this.text = text; textSize = 17f; gravity = Gravity.CENTER
-        setTextColor(foreground); background = rounded(0xff2a3a4b.toInt(), 12)
+        setTextColor(ink); background = rounded(0xff2a3a4b.toInt(), 12)
         isClickable = true; isFocusable = true; setOnClickListener { action() }
     }
 
