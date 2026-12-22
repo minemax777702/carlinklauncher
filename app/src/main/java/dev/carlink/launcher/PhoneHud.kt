@@ -25,7 +25,7 @@ import android.widget.TextView
 
 /** The HUD reflects the phone, not an emulated head-unit status. */
 internal class PhoneHud(context: Context, private val scale: Float) : LinearLayout(context) {
-    private val foreground = 0xffeaf0f4.toInt()
+    private val hudInk = 0xffeaf0f4.toInt()
     private val active = 0xff9ee4c5.toInt()
     private val idle = 0xffa4afbf.toInt()
     private val disabled = 0xff56616d.toInt()
@@ -45,7 +45,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
     private val clock = TextClock(context).apply {
         format12Hour = "HH:mm"
         format24Hour = "HH:mm"
-        setTextColor(foreground)
+        setTextColor(hudInk)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, 25f * scale)
         typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
         includeFontPadding = false
@@ -79,7 +79,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
     private fun text(value: String) = TextView(context).apply {
         text = value
         setTextSize(TypedValue.COMPLEX_UNIT_PX, 15f * scale)
-        setTextColor(foreground)
+        setTextColor(hudInk)
         typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
         includeFontPadding = false
         maxLines = 1
@@ -130,7 +130,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         batteryView.charging = snapshot.charging
         batteryView.invalidate()
         batteryText.text = snapshot.battery?.let { "$it%" } ?: "—"
-        batteryText.setTextColor(if ((snapshot.battery ?: 100) <= 15 && !snapshot.charging) warning else foreground)
+        batteryText.setTextColor(if ((snapshot.battery ?: 100) <= 15 && !snapshot.charging) warning else hudInk)
         batteryText.contentDescription = "Заряд смартфона: ${batteryText.text}" +
             if (snapshot.charging) ", заряжается" else ""
     }
