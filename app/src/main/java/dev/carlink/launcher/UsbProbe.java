@@ -9,7 +9,7 @@ import android.widget.TextView;
 import java.io.FileInputStream;
 
 public final class UsbProbe extends Activity {
-    private volatile ParcelFileDescriptor port;
+    private final dev.caraalink.link.Session session = new dev.caraalink.link.Session();
     private TextView status;
 
     @Override protected void onCreate(Bundle state) {
@@ -28,20 +28,8 @@ public final class UsbProbe extends Activity {
         }
         if (!manager.hasPermission(device)) { show("Разрешите USB-доступ при подключении ГУ"); return; }
         try {
-            port = manager.openAccessory(device);
-            if (port == null) { show("Не удалось открыть "+id); return; }
-            show(id+" — ожидание первого пакета");
-            ParcelFileDescriptor descriptor = port;
-            new Thread(() -> {
-                try (FileInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
-                    byte[] data = new byte[16384];
-                    int n = input.read(data);
-                    if (n <= 0) { show("USB отключён"); return; }
-                    StringBuilder header = new StringBuilder();
-                    for (int i=0;i<Math.min(n,16);i++) header.append(String.format("%02X ",data[i]&255));
-                    show(id+" — "+n+" байт\n"+header);
-                } catch (Exception e) { show("USB: "+e); }
-            },"CarLinkProbe").start();
+            show(id+" — подключение CarbitLink");
+            session.start(this,device,this::show);
         } catch (Exception e) { show("USB: "+e); }
     }
 
@@ -51,7 +39,7 @@ public final class UsbProbe extends Activity {
     }
 
     @Override protected void onDestroy() {
-        try { if (port != null) port.close(); } catch (Exception ignored) {}
+        session.close();
         super.onDestroy();
     }
 }
