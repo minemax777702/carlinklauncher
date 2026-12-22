@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use eframe::egui;
-use std::{io::{Read,Write},net::TcpStream,process::{Command,Stdio},sync::{Arc,Mutex},thread};
+use std::{io::{Read,Write},net::TcpStream,sync::{Arc,Mutex},thread};
 
 type Frame = Arc<Mutex<Option<Vec<u8>>>>;
 struct Screen {
@@ -41,22 +41,36 @@ impl eframe::App for Screen {
 fn connect() -> std::io::Result<Screen> {
     let socket = TcpStream::connect("127.0.0.1:38765")?;
     let mut source = socket.try_clone()?;
-    let mut command = Command::new("ffmpeg");
-    #[cfg(windows)] std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
-    let mut decoder = command.args(["-loglevel","error","-probesize","2048","-analyzeduration","0","-flags","low_delay","-f","h264","-i","pipe:0","-vf","scale=1280:720","-pix_fmt","rgb24","-f","rawvideo","pipe:1"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() .map_err(|e| std::io::Error::new(e.kind(),format!("FFmpeg: {e}")))?;
-    let mut input = decoder.stdin.take().unwrap();
-    thread::spawn(move || { let _ = std::io::copy(&mut source,&mut input); });
+    use openh264::{decoder::Decoder, formats::YUVSource};
+    let mut decoder = Decoder::new().map_err(|e| std::io::Error::other(e.to_string()))?;
     let frame: Frame = Default::default();
     let output = frame.clone();
     thread::spawn(move || {
-        let mut reader = decoder.stdout.take().unwrap();
-        loop {
-            let mut rgb = vec![0;1280*720*3];
-            if reader.read_exact(&mut rgb).is_err() { break }
-            *output.lock().unwrap() = Some(rgb);
+        let mut pending = Vec::<u8>::new();
+        let mut buf = [0u8; 65536];
+        let mut zeros = 0usize;
+        while let Ok(n) = source.read(&mut buf) {
+            if n == 0 { break; }
+            for &byte in &buf[..n] {
+                if byte == 1 && zeros >= 2 {
+                    pending.truncate(pending.len() - zeros);
+                    if pending.len() > 4 {
+                        if let Ok(Some(image)) = decoder.decode(&pending) {
+                            if image.dimensions() == (1280,720) {
+                                let mut rgb = vec![0;1280*720*3];
+                                image.write_rgb8(&mut rgb);
+                                *output.lock().unwrap() = Some(rgb);
+                            }
+                        }
+                    }
+                    pending.clear();
+                    pending.extend_from_slice(&[0,0,0]);
+                }
+                pending.push(byte);
+                zeros = if byte == 0 { zeros + 1 } else { 0 };
+                if pending.len() > 8388608 { return; }
+            }
         }
-        let _ = decoder.wait();
     });
     Ok(Screen{frame,texture:None,socket,pressed:false})
 }
