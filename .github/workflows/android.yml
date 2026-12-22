@@ -14,6 +14,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Restore pinned preview signing key
+        env:
+          KEY: ${{ secrets.CARLINK_KEYSTORE }}
+        run: |
+          set -eu
+          test -n "$KEY" || { echo "::error::Set CARLINK_KEYSTORE in Actions secrets"; exit 1; }
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$KEY" | base64 -d > "$HOME/.android/debug.keystore"
+          echo "de87c18ab4e2420b54128b212b7bbd591389021ac786c438c7daa0c7407b3831  $HOME/.android/debug.keystore" | sha256sum -c -
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
