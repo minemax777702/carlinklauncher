@@ -473,16 +473,42 @@ private class MapsCheck(private val ctx:Context){
         })
     }
     private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
-    private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xe6202328.toInt())}
+    private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     private val scroll=android.widget.ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
-    init{
-        panel.addView(scroll,FrameLayout.LayoutParams(-1,-1).apply{rightMargin=100})
-        panel.addView(controls,FrameLayout.LayoutParams(-2,-2,Gravity.END or Gravity.CENTER_VERTICAL))
+    private val loader=android.widget.ProgressBar(ctx).apply{indeterminateTintList=android.content.res.ColorStateList.valueOf(0xffabe0ff.toInt())}
+    private var query=""
+    private fun tile()=android.graphics.drawable.GradientDrawable().apply{
+        cornerRadius=20f;setColor(0xf21d242b.toInt());setStroke(1,0x33ffffff)
     }
-    private fun key(parent:LinearLayout,title:String,action:()->Unit){
-        parent.addView(android.widget.Button(ctx).apply{text=title;isAllCaps=false;setOnClickListener{
-            runCatching{action()}.onFailure{android.util.Log.e("CarLinkMaps",title,it)}
-        }})
+    init{
+        panel.setBackgroundColor(0xff14191e.toInt())
+        panel.addView(loader,FrameLayout.LayoutParams(54,54,Gravity.CENTER))
+        panel.addView(scroll,FrameLayout.LayoutParams(300,-2).apply{setMargins(14,14,0,14)})
+        panel.addView(android.widget.ScrollView(ctx).apply{addView(controls)},FrameLayout.LayoutParams(68,-2,Gravity.END or Gravity.CENTER_VERTICAL).apply{setMargins(0,10,12,10)})
+    }
+    private fun icon(value:Any?)=runCatching{
+        (value as? androidx.car.app.model.CarIcon)?.icon?.loadDrawable(ctx)?.mutate()?.apply{
+            setBounds(0,0,31,31);setTint(Color.WHITE)
+        }
+    }.getOrNull()
+    private fun key(parent:LinearLayout,title:String,image:Any?=null,action:()->Unit){
+        val side=parent===controls
+        val glyph=icon(image)
+        parent.addView(TextView(ctx).apply{
+            contentDescription=title
+            text=if(side && glyph!=null)"" else title
+            gravity=if(side)Gravity.CENTER else Gravity.CENTER_VERTICAL
+            setTextColor(if(title=="Найти" || title=="Поиск")0xffabe0ff.toInt() else Color.WHITE)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,if(side)32f else 21f)
+            if(glyph!=null){
+                if(side)setCompoundDrawables(null,glyph,null,null) else setCompoundDrawables(glyph,null,null,null)
+                compoundDrawablePadding=12
+            }
+            if(side)setPadding(0,if(glyph!=null)15 else 0,0,0) else setPadding(18,12,16,12)
+            minHeight=62
+            background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55abe0ff),tile(),null)
+            setOnClickListener{runCatching{action()}.onFailure{android.util.Log.e("CarLinkMaps",title,it)}}
+        },LinearLayout.LayoutParams(-1,if(side)62 else -2).apply{bottomMargin=7})
     }
     private fun render(t:androidx.car.app.model.Template){
         android.util.Log.i("CarLinkMaps","Экран: "+t.javaClass.name)
@@ -498,7 +524,8 @@ private class MapsCheck(private val ctx:Context){
         fun actions(obj:Any?){
             (obj as? List<*>)?.filterIsInstance<androidx.car.app.model.Action>()?.forEach{a->
                 val click=a.onClickDelegate?:return@forEach
-                key(controls,a.title?.toString()?.takeIf{it.isNotBlank()}?:"Действие "+(controls.childCount-1)){click.sendClick(done)}
+                val title=a.title?.toString().orEmpty()
+                key(if(title.isBlank())controls else menu,title.ifBlank{"⋯"},a.icon){click.sendClick(done)}
             }
         }
         val content=read(t,"getContentTemplate")?:t
@@ -507,20 +534,43 @@ private class MapsCheck(private val ctx:Context){
             actions(read(read(item,"getMapActionStrip"),"getActions"))
             actions(read(item,"getActions"))
         }
+        val grid=content is androidx.car.app.model.GridTemplate
+        scroll.layoutParams=FrameLayout.LayoutParams((if(grid)panel.width-114 else minOf(320,panel.width-114)).coerceAtLeast(100),-2).apply{setMargins(14,14,0,14)}
+        val pane=read(content,"getPane")
+        actions(read(pane,"getActions"))
+        fun note(value:Any?){
+            if(value==null)return
+            menu.addView(TextView(ctx).apply{
+                text=value.toString();setTextColor(Color.WHITE);background=tile()
+                setPadding(20,16,20,16);setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,21f)
+            })
+        }
+        note(read(content,"getMessage"))
+        if(content is androidx.car.app.model.MessageTemplate || grid){
+            handler.removeCallbacks(timeout);loader.visibility=View.GONE
+        }
+        (read(pane,"getRows") as? List<*>)?.forEach{note(read(it,"getTitle"))}
         val search=content as? androidx.car.app.model.SearchTemplate
         if(search!=null){
-            val field=android.widget.EditText(ctx).apply{hint="Куда?";setSingleLine()}
+            val field=android.widget.EditText(ctx).apply{hint="Куда?";setSingleLine();background=tile();setPadding(18,16,18,16);setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY);setText(query);setSelection(query.length)}
             menu.addView(field)
-            key(menu,"Найти"){search.searchCallbackDelegate.sendSearchSubmitted(field.text.toString(),done)}
+            key(menu,"Найти"){query=field.text.toString();search.searchCallbackDelegate.sendSearchSubmitted(field.text.toString(),done)}
         }
         val list=read(content,"getSingleList")?:read(content,"getItemList")?:read(content,"getRouteList")?:read(content,"getPlaceList")
+        var line=LinearLayout(ctx)
         (list as? androidx.car.app.model.ItemList)?.items?.forEachIndexed{i,row->
-            if(row is androidx.car.app.model.Row)key(menu,row.title.toString()){
+            if(row is androidx.car.app.model.GridItem){
+                if(i%2==0){line=LinearLayout(ctx);menu.addView(line)}
+                val cell=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+                line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=6})
+                key(cell,row.title?.toString()?:"⋯",row.image){row.onClickDelegate?.sendClick(done)}
+            }
+            if(row is androidx.car.app.model.Row)key(menu,(listOf(row.title)+row.texts).joinToString("\n"),row.image){
                 row.onClickDelegate?.sendClick(done)?:list.onSelectedDelegate?.sendSelected(i,done)
             }
         }
         scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
-        key(controls,"Назад"){manager?.onBackPressed(object:IOnDoneCallback.Stub(){
+        key(controls,"‹"){manager?.onBackPressed(object:IOnDoneCallback.Stub(){
             override fun onSuccess(response:Bundleable?){}
             override fun onFailure(error:Bundleable){android.util.Log.e("CarLinkMaps","Назад: "+error.get())}
         })}
@@ -541,14 +591,14 @@ private class MapsCheck(private val ctx:Context){
     }
     private fun finish(message:String){
         android.util.Log.i("CarLinkMaps",message)
-        status.visibility=View.VISIBLE;status.text=message
+        loader.visibility=View.GONE;status.visibility=View.VISIBLE;status.text=message
         close()
     }
     fun start(){
         close()
         val provider="2ГИС"
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
-        status.visibility=View.VISIBLE;status.text="Подключение: $provider…"
+        status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews()
         val intent=Intent("androidx.car.app.CarAppService").setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService")
         val client=object:ServiceConnection{
             override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился")}
@@ -633,7 +683,7 @@ private class MapsCheck(private val ctx:Context){
                                                     setTargetDensity(target.density)
                                                 })
                                                 picture.scaleType=ImageView.ScaleType.MATRIX
-                                                status.visibility=View.GONE
+                                                status.visibility=View.GONE;loader.visibility=View.GONE
                                                 handler.removeCallbacks(timeout)
                                                 android.util.Log.i("CarLinkMaps","Первый кадр 2ГИС")
                                             }
