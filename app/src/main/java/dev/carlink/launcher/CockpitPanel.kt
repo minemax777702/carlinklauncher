@@ -77,6 +77,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
+    private val hostCheck = MapsCheck(context)
     private val settings = vertical()
     private val body = LinearLayout(context)
     private val details = vertical()
@@ -112,6 +113,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         addView(settings,LayoutParams(0,-1,1f))
         settings.addView(label("Настройки",26f))
         settings.addView(linkState)
+        settings.addView(control("Проверить автомобильный режим Яндекс Карт") {
+            hostCheck.start()
+        },LayoutParams(-1,dp(56)))
+        settings.addView(hostCheck.status)
         settings.addView(control("Wi-Fi Direct"){launch(Intent(context,WifiLinkActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(16)})
         settings.addView(control("Виджеты и доступ к уведомлениям"){launch(Intent(context,WidgetSetupActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(8)})
         for(card in listOf(mapCard,musicCard)){
@@ -337,6 +342,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(tick)
         WidgetRuntime.detach(this)
+        hostCheck.close()
         mediaConnection.close()
         controller = null
         super.onDetachedFromWindow()
@@ -432,5 +438,65 @@ private class Lucide(name:String,private val size:Int):android.graphics.drawable
             "play" to "M6 3 20 12 6 21 6 3Z",
             "pause" to "M7 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z M15 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z"
         )
+    }
+}
+
+private class MapsCheck(private val ctx:Context){
+    val status=TextView(ctx).apply { setTextColor(Color.WHITE); maxLines=3 }
+    private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+    private var connection:ServiceConnection?=null
+    private val timeout=Runnable { finish("Нет ответа от Яндекс Карт за 12 секунд") }
+    fun close(){
+        handler.removeCallbacks(timeout)
+        connection?.let { runCatching { ctx.unbindService(it) } }
+        connection=null
+    }
+    private fun finish(message:String){
+        android.util.Log.i("CarLinkMaps",message)
+        status.text=message
+        close()
+    }
+    fun start(){
+        close()
+        status.text="Подключение к Яндекс Картам…"
+        val intent=Intent("androidx.car.app.CarAppService").setClassName(Widgets.MAPS,
+            "ru.yandex.yandexnavi.projected.platformkit.presentation.service.NavigationCarAppService")
+        val client=object:ServiceConnection{
+            override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился")}
+            override fun onNullBinding(name:ComponentName){if(connection===this) finish("Сервис не предоставил Binder")}
+            override fun onServiceConnected(name:ComponentName,binder:android.os.IBinder){
+                val owner=this
+                if(connection!==owner)return
+                val app=androidx.car.app.ICarApp.Stub.asInterface(binder)
+                fun step(block:()->Unit){
+                    handler.post {
+                        if(connection===owner)try{block()}catch(e:Exception){finish("Ошибка: "+e.message)}
+                    }
+                }
+                fun callback(stage:String,success:(androidx.car.app.serialization.Bundleable?)->Unit)=
+                    object:androidx.car.app.IOnDoneCallback.Stub(){
+                        override fun onSuccess(response:androidx.car.app.serialization.Bundleable?){step{success(response)}}
+                        override fun onFailure(error:androidx.car.app.serialization.Bundleable){
+                            step{finish(stage+": "+error.get().toString())}
+                        }
+                    }
+                step{
+                    app.getAppInfo(callback("Сведения о сервисе"){ result ->
+                        val info=result?.get() as androidx.car.app.AppInfo
+                        val level=minOf(info.latestCarAppApiLevel,androidx.car.app.versioning.CarAppApiLevels.getLatest())
+                        require(level>=info.minCarAppApiLevel){"Несовместимые версии API"}
+                        val data=androidx.car.app.HandshakeInfo(ctx.packageName,level)
+                        app.onHandshakeCompleted(androidx.car.app.serialization.Bundleable.create(data),
+                            callback("Рукопожатие"){finish("Яндекс Карты приняли CarLink · API "+level)})
+                    })
+                }
+            }
+        }
+        try{
+            if(ctx.bindService(intent,client,Context.BIND_AUTO_CREATE)){
+                connection=client
+                handler.postDelayed(timeout,12000)
+            }else finish("Android не подключил сервис Яндекс Карт")
+        }catch(e:Exception){finish("Подключение: "+e.message)}
     }
 }
