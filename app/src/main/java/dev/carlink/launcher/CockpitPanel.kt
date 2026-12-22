@@ -477,7 +477,19 @@ private class MapsCheck(private val ctx:Context){
                     object:androidx.car.app.IOnDoneCallback.Stub(){
                         override fun onSuccess(response:androidx.car.app.serialization.Bundleable?){step{success(response)}}
                         override fun onFailure(error:androidx.car.app.serialization.Bundleable){
-                            step{finish(stage+": "+error.get().toString())}
+                            step {
+                                val failure = error.get() as? androidx.car.app.FailureResponse
+                                if (failure == null) {
+                                    finish("$stage: неизвестный формат отказа")
+                                } else {
+                                    val code = failure.errorType
+                                    val trace = failure.stackTrace
+                                    android.util.Log.e("CarLinkMaps", "$stage [$code]\n$trace")
+                                    val reason = trace.lineSequence().firstOrNull { it.isNotBlank() }
+                                        ?: "Нет описания ошибки"
+                                    finish("$stage [$code]: $reason")
+                                }
+                            }
                         }
                     }
                 step{
