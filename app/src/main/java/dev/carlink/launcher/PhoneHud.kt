@@ -114,19 +114,16 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         update(bluetooth, snapshot.bluetooth)
         update(wifi, snapshot.wifi)
         val level = snapshot.cellular
-        cellular.row.visibility = if (level == null) GONE else VISIBLE
-        cellular.icon.setImageDrawable(Lucide(when (level) {
-            0 -> "signal-zero"
+        cellular.icon.setImageDrawable(Lucide(when(level){
             1 -> "signal-low"
             2 -> "signal-medium"
             3 -> "signal-high"
-            4 -> "signal"
-            else -> "signal-zero"
-        }, px(22)))
+            else -> "signal"
+        },px(22)))
         update(cellular, Status(
-            if (level == null) State.UNKNOWN else if (level == 0) State.OFF else State.ACTIVE,
-            if (level == null) "Мобильный сигнал: нет данных" else "Мобильный сигнал: $level из 4",
-            ""
+            if(level == null) State.READY else if(level == 0) State.OFF else State.ACTIVE,
+            level?.let { "Мобильный сигнал: $it из 4" } ?: "Уровень мобильного сигнала неизвестен",
+            when(level){ null -> "Сеть —"; 0 -> "Нет сети"; else -> "" }
         ))
         batteryView.level = snapshot.battery
         batteryView.charging = snapshot.charging
@@ -151,6 +148,65 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         indicator.row.contentDescription = status.description
     }
 
+    private var subscribedId: Int? = null
+    private var radio: TelephonyManager? = null
+    private var latestLevel: Int? = null
+    private var unregisterSignal: (() -> Unit)? = null
+
+    override fun onDetachedFromWindow() {
+        clearSignal()
+        super.onDetachedFromWindow()
+    }
+
+    private fun clearSignal() {
+        runCatching { unregisterSignal?.invoke() }
+        unregisterSignal = null
+        subscribedId = null
+        radio = null
+        latestLevel = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signalLevel(): Int? {
+        val base = context.getSystemService(TelephonyManager::class.java) ?: return null
+        val id = runCatching { android.telephony.SubscriptionManager.getDefaultDataSubscriptionId() }.getOrDefault(-1)
+        if (isAttachedToWindow && subscribedId != id) {
+            clearSignal()
+            subscribedId = id
+            val manager = if (id >= 0) base.createForSubscriptionId(id) else base
+            radio = manager
+            val receive: (android.telephony.SignalStrength) -> Unit = { signal ->
+                if (radio === manager) latestLevel = signal.level.takeIf { it in 0..4 }
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    unregisterSignal = listenModern(manager, receive)
+                } else {
+                    val listener = object : android.telephony.PhoneStateListener() {
+                        override fun onSignalStrengthsChanged(signalStrength: android.telephony.SignalStrength) {
+                            receive(signalStrength)
+                        }
+                    }
+                    manager.listen(listener, android.telephony.PhoneStateListener.LISTEN_SIGNAL_STRENGTHS)
+                    unregisterSignal = { manager.listen(listener, android.telephony.PhoneStateListener.LISTEN_NONE) }
+                }
+            }.onFailure { android.util.Log.w("CarLinkHud","Не удалось подписаться на уровень сети",it) }
+        }
+        return latestLevel ?: runCatching { (radio ?: base).signalStrength?.level ?: base.signalStrength?.level }
+            .getOrNull()?.takeIf { it in 0..4 }
+    }
+
+    @android.annotation.TargetApi(31)
+    private fun listenModern(manager: TelephonyManager, receive: (android.telephony.SignalStrength) -> Unit): () -> Unit {
+        val listener = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.SignalStrengthsListener {
+            override fun onSignalStrengthsChanged(signalStrength: android.telephony.SignalStrength) {
+                receive(signalStrength)
+            }
+        }
+        manager.registerTelephonyCallback(context.mainExecutor,listener)
+        return { manager.unregisterTelephonyCallback(listener) }
+    }
+
     private fun readState(hasGpsFix: Boolean): Snapshot {
         val batteryManager = context.getSystemService(BatteryManager::class.java)
         val battery = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
@@ -166,9 +222,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         }
         val bluetooth = readBluetooth()
         val wifi = readWifi()
-        val cellular = runCatching {
-            context.getSystemService(TelephonyManager::class.java)?.signalStrength?.level?.takeIf { it in 0..4 }
-        }.getOrNull()
+        val cellular = signalLevel()
         return Snapshot(battery, charging, gps, bluetooth, wifi, cellular)
     }
 
