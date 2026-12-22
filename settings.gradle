@@ -1,3 +1,10 @@
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
 rootProject.name = 'CarLinkLauncher'
 include ':app'
+
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
