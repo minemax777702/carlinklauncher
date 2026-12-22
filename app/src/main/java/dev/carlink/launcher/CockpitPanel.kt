@@ -25,7 +25,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val clock = TextClock(context)
     private val linkState = label("", 13f, muted)
     private val musicTitle = label("Яндекс Музыка", 22f)
-    private val artist = label("", 15f, muted)
+    private val artist = label("", 16f, muted)
+    private val elapsed = label("", 13f, muted)
+    private val durationLabel = label("", 13f, muted)
+    private val timing = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(elapsed, LayoutParams(0, -2, 1f))
+        addView(durationLabel.apply { gravity = Gravity.END }, LayoutParams(-2, -2))
+    }
     private val artwork = ImageView(context)
     private val play = control("▶") { mediaAction(1) }
     private val previous = control("⏮") { mediaAction(0) }
@@ -51,12 +58,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
     private val tabs = mutableListOf<TextView>()
     private val musicCard = vertical()
+    private val mediaConnection = YandexMediaConnection(context.applicationContext)
     private val mapCard = vertical()
-    private var currentMusic = -2
     private var currentMaps = -2
     private var lastWidgetOwner = false
     private var controller: MediaController? = null
-    private var musicNative = false
+    private var playerBuilt = false
     private var shownArt: Bitmap? = null
     private val tick = object : Runnable {
         override fun run() {
@@ -81,7 +88,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         addView(top, LayoutParams(-1, dp(46)))
 
         val cards = LinearLayout(context).apply { orientation = HORIZONTAL }
-        cards.addView(mapCard, LayoutParams(0, -1, 1.15f).apply { marginEnd = dp(10) })
+        cards.addView(mapCard, LayoutParams(0, -1, 1.6f).apply { marginEnd = dp(10) })
         cards.addView(musicCard, LayoutParams(0, -1, 1f))
         addView(cards, LayoutParams(-1, 0, 1f).apply { topMargin = dp(10); bottomMargin = dp(10) })
 
@@ -136,7 +143,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun launch(intent: Intent) {
         try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val options = ActivityOptions.makeBasic().apply { launchDisplayId = Display.DEFAULT_DISPLAY }
             context.startActivity(intent, options.toBundle())
         } catch (_: Exception) { Toast.makeText(context, "Не удалось открыть приложение", Toast.LENGTH_SHORT).show() }
@@ -174,7 +181,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val changed = owner != lastWidgetOwner
         lastWidgetOwner = owner
         val map = if (owner) Widgets.id(context, Widgets.MAPS) else -1
-        val music = if (owner) Widgets.id(context, Widgets.MUSIC) else -1
         if (force || changed || map != currentMaps) {
             currentMaps = map
             mapCard.removeAllViews()
@@ -188,27 +194,22 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
             mapCard.addView(navigation, LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        if (force || changed || music != currentMusic) {
-            currentMusic = music
-            musicCard.removeAllViews()
-            musicNative = nativeWidget(musicCard, Widgets.MUSIC, music)
-            if (!musicNative) {
-                val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-                val icon = appIcon(Widgets.MUSIC)
-                mediaRow.addView(icon, LayoutParams(dp(42), dp(42)))
-                mediaRow.addView(label("Яндекс Музыка", 17f), LayoutParams(-2, -2).apply { marginStart = dp(10) })
-                musicCard.addView(mediaRow)
-                if (owner && Widgets.providers(context, Widgets.MUSIC).isNotEmpty()) {
-                    musicCard.addView(control("Добавить виджет") { setupWidget(Widgets.MUSIC) }, LayoutParams(-1, dp(36)).apply { topMargin = dp(5) })
-                }
-                artwork.scaleType = ImageView.ScaleType.FIT_CENTER
-                musicCard.addView(artwork, LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
-                musicCard.addView(musicTitle)
-                musicCard.addView(artist)
-                musicCard.addView(progress, LayoutParams(-1, dp(6)).apply { topMargin = dp(8) })
-                musicCard.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-                musicCard.addView(playbackControls, LayoutParams(-1, -2).apply { topMargin = dp(10) })
-            }
+        if (!playerBuilt) {
+            playerBuilt = true
+            val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            mediaRow.addView(appIcon(Widgets.MUSIC), LayoutParams(dp(32), dp(32)))
+            mediaRow.addView(label("Яндекс Музыка", 15f, muted), LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            musicCard.addView(mediaRow)
+            artwork.scaleType = ImageView.ScaleType.FIT_CENTER
+            artwork.clipToOutline = true
+            artwork.background = rounded(0xff263746.toInt(), 16)
+            musicCard.addView(artwork, LayoutParams(-1, 0, 1f).apply { topMargin = dp(10); bottomMargin = dp(10) })
+            musicCard.addView(musicTitle)
+            musicCard.addView(artist)
+            musicCard.addView(progress, LayoutParams(-1, dp(6)).apply { topMargin = dp(10) })
+            musicCard.addView(timing, LayoutParams(-1, -2))
+            musicCard.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+            musicCard.addView(playbackControls, LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
     }
 
@@ -220,20 +221,22 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         navigation.visibility = if (hint == null) View.GONE else View.VISIBLE
         navigationTitle.text = hint?.title.orEmpty()
         navigationDetail.text = hint?.detail.orEmpty()
-        if (musicNative) return
         val manager = context.getSystemService(MediaSessionManager::class.java)
         controller = runCatching {
             manager.getActiveSessions(ComponentName(context, NowPlayingService::class.java))
                 .firstOrNull { it.packageName == Widgets.MUSIC }
-        }.getOrNull()
+        }.getOrNull() ?: mediaConnection.controller
         val media = controller?.metadata
         val allowed = Widgets.mediaAccess(context)
-        mediaPermission.visibility = if (allowed) View.GONE else View.VISIBLE
-        musicTitle.text = media?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (allowed) "Нет активного воспроизведения" else "Доступ к музыке не разрешён"
+        mediaPermission.visibility = if (allowed || controller != null) View.GONE else View.VISIBLE
+        musicTitle.text = media?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (allowed || controller != null) "Нет активного воспроизведения" else "Доступ к музыке не разрешён"
         artist.text = media?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
         val art = media?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: media?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         if (art !== shownArt) { shownArt = art; artwork.setImageBitmap(art) }
-        if (art == null) artwork.visibility = View.GONE else artwork.visibility = View.VISIBLE
+        if (art == null) {
+            artwork.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(Widgets.MUSIC) }.getOrNull())
+            artwork.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        } else artwork.scaleType = ImageView.ScaleType.FIT_CENTER
         val state = controller?.playbackState
         val playing = state?.state == PlaybackState.STATE_PLAYING
         play.text = if (playing) "Ⅱ" else "▶"
@@ -246,7 +249,18 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val position = (state?.position ?: 0L) + if (playing && state != null)
             ((android.os.SystemClock.elapsedRealtime() - state.lastPositionUpdateTime).coerceAtLeast(0) * state.playbackSpeed).toLong() else 0L
         progress.visibility = if (duration > 0) View.VISIBLE else View.GONE
-        if (duration > 0) progress.progress = ((position.coerceIn(0, duration).toDouble() / duration) * 1000).toInt()
+        timing.visibility = progress.visibility
+        if (duration > 0) {
+            val current = position.coerceIn(0, duration)
+            progress.progress = (current.toDouble() / duration * 1000).toInt()
+            elapsed.text = formatTime(current)
+            durationLabel.text = formatTime(duration)
+        }
+    }
+
+    private fun formatTime(millis: Long): String {
+        val seconds = millis / 1000
+        return "%d:%02d".format(seconds / 60, seconds % 60)
     }
 
     private fun setControlEnabled(view: View, enabled: Boolean) {
@@ -268,6 +282,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         WidgetRuntime.attach(this)
+        mediaConnection.connect()
         updateWidgets(true)
         post(tick)
     }
@@ -275,6 +290,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(tick)
         WidgetRuntime.detach(this)
+        mediaConnection.close()
+        controller = null
         super.onDetachedFromWindow()
     }
 

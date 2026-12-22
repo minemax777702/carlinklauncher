@@ -1,0 +1,67 @@
+package dev.carlink.launcher
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.media.browse.MediaBrowser
+import android.media.session.MediaController
+import android.service.media.MediaBrowserService
+
+/** Optional media-browser connection when the installed app authorizes this launcher. */
+internal class YandexMediaConnection(private val context: Context) {
+    private var browser: MediaBrowser? = null
+    var controller: MediaController? = null
+        private set
+    private var generation = 0
+
+    fun connect() {
+        if (browser != null) return
+        val services = context.packageManager.queryIntentServices(
+            Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(Widgets.MUSIC), 0
+        ).mapNotNull { result ->
+            result.serviceInfo?.takeIf { it.exported && it.enabled }?.let { ComponentName(it.packageName, it.name) }
+        }.distinct()
+        val token = ++generation
+        connectNext(services.iterator(), token)
+    }
+
+    private fun connectNext(remaining: Iterator<ComponentName>, token: Int) {
+        if (generation != token || !remaining.hasNext()) return
+        val component = remaining.next()
+        lateinit var candidate: MediaBrowser
+        val callback = object : MediaBrowser.ConnectionCallback() {
+            override fun onConnected() {
+                if (generation != token) return
+                controller = runCatching { MediaController(context, candidate.sessionToken) }.getOrNull()
+            }
+
+            override fun onConnectionFailed() {
+                if (generation != token) return
+                browser = null
+                controller = null
+                runCatching { candidate.disconnect() }
+                connectNext(remaining, token)
+            }
+
+            override fun onConnectionSuspended() {
+                if (generation != token) return
+                controller = null
+            }
+        }
+        try {
+            candidate = MediaBrowser(context, component, callback, null)
+            browser = candidate
+            candidate.connect()
+        } catch (_: Exception) {
+            browser = null
+            connectNext(remaining, token)
+        }
+    }
+
+    fun close() {
+        generation++
+        controller = null
+        runCatching { browser?.disconnect() }
+        browser = null
+    }
+}

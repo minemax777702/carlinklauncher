@@ -52,28 +52,26 @@ class WidgetSetupActivity : Activity() {
     private lateinit var content: LinearLayout
     private var pendingId = -1
     private var pendingPackage: String? = null
-    private var automatic = false
-    private val attempted = linkedSetOf<String>()
     private var feedback = ""
+    private var directConfiguration = false
+    private var retryProvider: ComponentName? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         host = AppWidgetHost(this, Widgets.HOST_ID)
         pendingId = state?.getInt("pendingId", -1) ?: -1
         pendingPackage = state?.getString("pendingPackage")
-        automatic = state?.getBoolean("automatic") ?: false
-        state?.getStringArrayList("attempted")?.let { attempted.addAll(it) }
+        directConfiguration = state?.getBoolean("directConfiguration") ?: false
+        retryProvider = state?.getString("retryProvider")?.let(ComponentName::unflattenFromString)
+        feedback = state?.getString("feedback").orEmpty()
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 24, 32, 24) }
         setContentView(ScrollView(this).apply { addView(content) })
         render()
         if (state == null) {
             val requested = intent.getStringExtra("widget")
-            if (requested != null && requested in Widgets.packages && Widgets.id(this, requested) < 0) {
-                val provider = Widgets.providers(this, requested).firstOrNull()
-                if (provider != null) content.post { bind(provider) }
-            } else if (intent.getBooleanExtra("automatic", false)) {
-                automatic = true
-                content.post { next() }
+            if (requested == Widgets.MAPS) {
+                feedback = "Выбери виджет пробок Яндекс Карт и заверши его настройку на смартфоне."
+                render()
             }
         }
     }
@@ -83,14 +81,7 @@ class WidgetSetupActivity : Activity() {
     private fun render() {
         content.removeAllViews()
         if (feedback.isNotBlank()) content.addView(TextView(this).apply { text = feedback; textSize = 16f })
-        if (Widgets.packages.any { Widgets.id(this, it) < 0 && Widgets.providers(this, it).isNotEmpty() }) {
-            content.addView(Button(this).apply {
-                text = "Добавить оба виджета"
-                isEnabled = pendingId < 0
-                setOnClickListener { attempted.clear(); automatic = true; next() }
-            })
-        }
-        for ((pkg, title) in listOf(Widgets.MAPS to "Яндекс Карты", Widgets.MUSIC to "Яндекс Музыка")) {
+        for ((pkg, title) in listOf(Widgets.MAPS to "Яндекс Карты")) {
             val id = Widgets.id(this, pkg)
             val manager = AppWidgetManager.getInstance(this)
             val current = if (id >= 0) manager.getAppWidgetInfo(id) else null
@@ -103,8 +94,13 @@ class WidgetSetupActivity : Activity() {
                 content.addView(Button(this).apply {
                     val selected = current?.provider == info.provider
                     text = "${if (selected) "✓ " else "Добавить · "}${info.loadLabel(packageManager)} · ${info.minWidth}×${info.minHeight}"
+                    if (info.previewImage != 0) runCatching {
+                        val preview = info.loadPreviewImage(this@WidgetSetupActivity, resources.displayMetrics.densityDpi)
+                        preview?.setBounds(0, 0, 96, 96)
+                        if (preview != null) setCompoundDrawables(preview, null, null, null)
+                    }
                     isEnabled = !selected && pendingId < 0
-                    setOnClickListener { automatic = false; bind(info) }
+                    setOnClickListener { directConfiguration = false; retryProvider = null; bind(info) }
                 })
             }
             if (current != null) content.addView(Button(this).apply {
@@ -117,6 +113,19 @@ class WidgetSetupActivity : Activity() {
                 }
             })
         }
+        retryProvider?.let { provider ->
+            Widgets.providers(this, Widgets.MAPS).firstOrNull { it.provider == provider }?.let { info ->
+                content.addView(Button(this).apply {
+                    text = "Повторить настройку напрямую"
+                    isEnabled = pendingId < 0
+                    setOnClickListener { directConfiguration = true; retryProvider = null; bind(info) }
+                })
+            }
+        }
+        content.addView(TextView(this).apply {
+            text = "Музыка отображается встроенной карточкой CarLink через MediaSession."
+            textSize = 16f
+        })
         if (!Widgets.mediaAccess(this)) content.addView(Button(this).apply {
             text = "Разрешить данные музыки и навигации"
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
@@ -124,32 +133,22 @@ class WidgetSetupActivity : Activity() {
         content.addView(Button(this).apply { text = "Готово"; isEnabled = pendingId < 0; setOnClickListener { finish() } })
     }
 
-    private fun next() {
-        if (!automatic || pendingId >= 0) return
-        for (pkg in Widgets.packages) {
-            if (pkg in attempted || Widgets.id(this, pkg) >= 0) continue
-            attempted.add(pkg)
-            val provider = Widgets.providers(this, pkg).firstOrNull() ?: continue
-            bind(provider)
-            return
-        }
-        automatic = false
-        render()
-    }
-
     private fun bind(info: AppWidgetProviderInfo) {
         if (pendingId >= 0) return
         pendingId = host.allocateAppWidgetId()
         pendingPackage = info.provider.packageName
         feedback = ""
+        retryProvider = null
         val options = Widgets.options(info)
+        android.util.Log.i("CarLinkWidget", "Bind id=$pendingId provider=${info.provider.flattenToShortString()} configure=${info.configure}")
         try {
             if (AppWidgetManager.getInstance(this).bindAppWidgetIdIfAllowed(pendingId, info.provider, options)) configure()
             else startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingId)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options), 50)
-        } catch (_: Exception) { cancel("Не удалось запросить разрешение на виджет") }
+        } catch (e: Exception) { android.util.Log.w("CarLinkWidget", "Bind launch failed", e); cancel("Не удалось запросить разрешение на виджет") }
     }
 
     private fun configure() {
@@ -158,9 +157,16 @@ class WidgetSetupActivity : Activity() {
         val optional = Build.VERSION.SDK_INT >= 31 &&
             info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
         if (info.configure != null && !optional) {
+            android.util.Log.i("CarLinkWidget", "Configure id=$pendingId direct=$directConfiguration")
             try {
-                host.startAppWidgetConfigureActivityForResult(this, pendingId, 0, 51, null)
-            } catch (_: Exception) { cancel("Не удалось открыть настройки виджета") }
+                if (directConfiguration && info.profile == Process.myUserHandle()) {
+                    startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                        .setComponent(info.configure).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingId), 51)
+                } else host.startAppWidgetConfigureActivityForResult(this, pendingId, 0, 51, null)
+            } catch (e: Exception) {
+                android.util.Log.w("CarLinkWidget", "Configuration launch failed", e)
+                cancel("Не удалось открыть настройки виджета Яндекс Карт")
+            }
         } else save()
     }
 
@@ -172,15 +178,14 @@ class WidgetSetupActivity : Activity() {
         if (old >= 0 && old != pendingId) host.deleteAppWidgetId(old)
         Widgets.prefs(this).edit().putInt(pkg, pendingId).apply()
         pendingId = -1; pendingPackage = null
+        android.util.Log.i("CarLinkWidget", "Saved provider=$pkg")
         feedback = "Виджет добавлен на панель CarLink"
         render()
-        if (automatic) content.post { next() }
     }
 
     private fun cancel(message: String) {
         if (pendingId >= 0) host.deleteAppWidgetId(pendingId)
         pendingId = -1; pendingPackage = null
-        automatic = false
         feedback = message
         render()
     }
@@ -188,25 +193,35 @@ class WidgetSetupActivity : Activity() {
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
         if (request == 50 || request == 51) {
-            if (result != RESULT_OK) cancel("Добавление виджета отменено")
-            else if (request == 50) configure() else save()
+            val info = if (pendingId >= 0) AppWidgetManager.getInstance(this).getAppWidgetInfo(pendingId) else null
+            android.util.Log.i("CarLinkWidget", "Result stage=$request code=$result id=$pendingId returnedId=${data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)} bound=${info != null}")
+            if (result != RESULT_OK) {
+                if (request == 50) cancel("Android не разрешил привязку виджета. Подтверди системный диалог.")
+                else {
+                    val retry = info?.configure != null && info.profile == Process.myUserHandle() && !directConfiguration
+                    retryProvider = if (retry) info?.provider else null
+                    cancel("Яндекс Карты завершили настройку без подтверждения. Виджет не добавлен.")
+                }
+            } else if (request == 50) configure() else save()
         }
     }
 
     override fun onSaveInstanceState(out: Bundle) {
         out.putInt("pendingId", pendingId); out.putString("pendingPackage", pendingPackage)
-        out.putBoolean("automatic", automatic); out.putStringArrayList("attempted", ArrayList(attempted))
+        out.putBoolean("directConfiguration", directConfiguration)
+        out.putString("feedback", feedback)
+        out.putString("retryProvider", retryProvider?.flattenToString())
         super.onSaveInstanceState(out)
     }
 
     companion object {
         @JvmStatic fun offerInitialSetup(activity: Activity) {
             val prefs = Widgets.prefs(activity)
-            if (prefs.getBoolean("initial_widget_offer_v2", false)) return
-            val needsWidget = Widgets.packages.any { Widgets.id(activity, it) < 0 && Widgets.providers(activity, it).isNotEmpty() }
+            if (prefs.getBoolean("initial_widget_offer_v3", false)) return
+            val needsWidget = (Widgets.id(activity, Widgets.MAPS) < 0 && Widgets.providers(activity, Widgets.MAPS).isNotEmpty()) || !Widgets.mediaAccess(activity)
             if (!needsWidget) return
-            prefs.edit().putBoolean("initial_widget_offer_v2", true).apply()
-            activity.startActivity(Intent(activity, WidgetSetupActivity::class.java).putExtra("automatic", true))
+            prefs.edit().putBoolean("initial_widget_offer_v3", true).apply()
+            activity.startActivity(Intent(activity, WidgetSetupActivity::class.java))
         }
     }
 

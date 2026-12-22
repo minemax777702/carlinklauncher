@@ -50,3 +50,14 @@ the provider's own actions. Interactive turn-by-turn map drawing is not
 implemented without MapKit. A separate navigation summary uses only notifications
 with the Android navigation category from Yandex Maps or Navigator, after
 notification access is granted; no notification history is stored.
+
+## Media and widget configuration
+The media card is now rendered by CarLink using the actual Yandex MediaSession.
+An optional Android MediaBrowser connection uses the application's exported
+service without impersonating a trusted Android Auto host. If that service
+rejects the caller, the user-granted notification listener can still supply an
+active session. Home-screen music widgets are no longer used for the cockpit.
+The map widget picker exposes available providers, separates bind denial from
+configuration cancellation, and offers an explicit alternative configuration
+launch for the same Android user. The host never silently accepts a canceled
+configuration. Diagnostic tag: CarLinkWidget.
