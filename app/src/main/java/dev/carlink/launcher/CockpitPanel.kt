@@ -34,13 +34,13 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         addView(durationLabel.apply { gravity = Gravity.END }, LayoutParams(-2, -2))
     }
     private val artwork = ImageView(context)
-    private fun button(icon:Int, title:String, action:()->Unit) = ImageButton(context).apply {
-        setImageResource(icon); contentDescription=title; background=null
+    private fun button(icon:String, title:String, action:()->Unit) = ImageButton(context).apply {
+        setImageDrawable(Lucide(icon,dp(30))); contentDescription=title; background=null
         setColorFilter(Color.WHITE); setOnClickListener { action() }
     }
-    private val play = button(android.R.drawable.ic_media_play,"Играть") { mediaAction(1) }
-    private val previous = button(android.R.drawable.ic_media_previous,"Назад") { mediaAction(0) }
-    private val next = button(android.R.drawable.ic_media_next,"Далее") { mediaAction(2) }
+    private val play = button("play","Играть") { mediaAction(1) }
+    private val previous = button("skip-back","Назад") { mediaAction(0) }
+    private val next = button("skip-forward","Далее") { mediaAction(2) }
     private val playbackControls = LinearLayout(context).apply {
         gravity=Gravity.CENTER
         addView(previous,LayoutParams(0,-1,1f))
@@ -92,12 +92,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         clock.setTextColor(ink); clock.setTextSize(0,19f*uiScale)
         dock.addView(clock)
         dock.addView(battery,LayoutParams(dp(62),dp(26)))
-        fun item(icon:Int,name:String,pkg:String?=null,action:()->Unit) {
+        fun item(icon:String,name:String,action:()->Unit) {
             val b=button(icon,name,action)
-            if(pkg!=null) runCatching {
-                b.setImageDrawable(context.packageManager.getApplicationIcon(pkg))
-                b.clearColorFilter()
-            }
+
             b.scaleType=ImageView.ScaleType.FIT_CENTER
             b.setPadding(dp(13),dp(13),dp(13),dp(13))
             tabs.add(b)
@@ -105,11 +102,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 addView(b,FrameLayout.LayoutParams(dp(62),dp(62),Gravity.CENTER))
             },LayoutParams(-1,0,1f))
         }
-        item(android.R.drawable.ic_menu_view,"Главная"){home()}
-        item(android.R.drawable.ic_menu_mapmode,"Карты",Widgets.MAPS){showPage(1)}
-        item(android.R.drawable.ic_media_play,"Музыка",Widgets.MUSIC){showPage(2)}
-        item(android.R.drawable.ic_menu_preferences,"Настройки"){showPage(3)}
-        item(android.R.drawable.ic_menu_call,"Телефон"){launch(Intent(Intent.ACTION_DIAL))}
+        item("house","Главная"){home()}
+        item("map","Карты"){showPage(1)}
+        item("play","Музыка"){showPage(2)}
+        item("settings","Настройки"){showPage(3)}
+        item("phone","Телефон"){launch(Intent(Intent.ACTION_DIAL))}
         addView(musicCard,LayoutParams(0,-1,32f))
         addView(mapCard,LayoutParams(0,-1,68f))
         addView(settings,LayoutParams(0,-1,1f))
@@ -141,8 +138,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val wide=value==2
         settings.visibility=if(value==3) VISIBLE else GONE
         musicCard.visibility=if(value==0 || wide) VISIBLE else GONE
-        mapCard.visibility=if(value==3) GONE else VISIBLE
-        musicCard.layoutParams=LayoutParams(0,-1,if(wide)68f else 32f).apply{marginEnd=dp(5)}
+        mapCard.visibility=if(value==3 || wide) GONE else VISIBLE
+        musicCard.layoutParams=LayoutParams(0,-1,if(wide)68f else 32f).apply{marginEnd=if(wide) 0 else dp(5)}
         mapCard.layoutParams=LayoutParams(0,-1,if(wide)32f else 68f)
         body.orientation=if(wide) HORIZONTAL else VERTICAL
         cover.layoutParams=if(wide) LayoutParams(0,-1,0.44f) else LayoutParams(-1,0,1f)
@@ -286,7 +283,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         } else artwork.scaleType = ImageView.ScaleType.FIT_CENTER
         val state = controller?.playbackState
         val playing = state?.state == PlaybackState.STATE_PLAYING
-        play.setImageResource(if(playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+        val glyph=if(playing) "pause" else "play"
+        if(play.tag!=glyph){play.tag=glyph;play.setImageDrawable(Lucide(glyph,dp(30)))} 
+        play.contentDescription=if(playing) "Пауза" else "Играть"
         play.contentDescription=if(playing) "Пауза" else "Играть"
         val actions = state?.actions ?: 0L
         setControlEnabled(previous, actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L)
@@ -383,5 +382,55 @@ private object WidgetRuntime {
     fun detach(panel: CockpitPanel) {
         panels.remove(panel)
         if (panels.isEmpty()) runCatching { appHost?.stopListening() }
+    }
+}
+
+/* Lucide 0.468.0
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+*/
+private class Lucide(name:String,private val size:Int):android.graphics.drawable.Drawable(){
+    private val path=androidx.core.graphics.PathParser.createPathFromPathData(paths.getValue(name))!!
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+        color=Color.WHITE; style=Paint.Style.STROKE; strokeWidth=2f
+        strokeCap=Paint.Cap.ROUND; strokeJoin=Paint.Join.ROUND
+    }
+    override fun draw(canvas:Canvas){
+        canvas.save()
+        canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
+        canvas.scale(bounds.width()/24f,bounds.height()/24f)
+        canvas.drawPath(path,paint)
+        canvas.restore()
+    }
+    override fun getIntrinsicWidth()=size
+    override fun getIntrinsicHeight()=size
+    override fun setAlpha(alpha:Int){paint.alpha=alpha;invalidateSelf()}
+    override fun setColorFilter(filter:ColorFilter?){paint.colorFilter=filter;invalidateSelf()}
+    override fun getOpacity()=PixelFormat.TRANSLUCENT
+    companion object{
+        private val paths=mapOf(
+            "house" to "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8 M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+            "map" to "M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z M15 5.764v15 M9 3.236v15",
+            "music" to "M9 18V5l12-2v13 M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+            "settings" to "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+            "phone" to "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
+            "skip-back" to "M19 20 9 12 19 4 19 20Z M5 19L5 5",
+            "skip-forward" to "M5 4 15 12 5 20 5 4Z M19 5L19 19",
+            "play" to "M6 3 20 12 6 21 6 3Z",
+            "pause" to "M7 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z M15 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z"
+        )
     }
 }
