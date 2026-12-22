@@ -453,6 +453,8 @@ private class MapsCheck(private val ctx:Context){
         android.util.Log.i("CarLinkMaps","Zoom $factor")
         gesture("Zoom"){it.onScale((reader?.width?:picture.width)/2f,(reader?.height?:picture.height)/2f,factor)}
     }
+    private var picturePressed=false
+    private var previousAngle:Double?=null
     private var lastX=0f
     private var lastY=0f
     private var drag=false
@@ -479,9 +481,25 @@ private class MapsCheck(private val ctx:Context){
                 handler.removeCallbacks(flush)
                 android.util.Log.d("CarLinkMaps","Касание карты")
             }
+            if(ev.actionMasked==MotionEvent.ACTION_POINTER_DOWN && ev.pointerCount==2 && picturePressed){
+                previousAngle=kotlin.math.atan2((ev.getY(1)-ev.getY(0)).toDouble(),(ev.getX(1)-ev.getX(0)).toDouble())
+            }
+            if(ev.actionMasked==MotionEvent.ACTION_MOVE && ev.pointerCount==2 && picturePressed){
+                val angle=kotlin.math.atan2((ev.getY(1)-ev.getY(0)).toDouble(),(ev.getX(1)-ev.getX(0)).toDouble())
+                val delta=angle-(previousAngle?:angle)
+                previousAngle=angle
+                val rotationDegrees=(picture.rotation+Math.toDegrees(kotlin.math.atan2(kotlin.math.sin(delta),kotlin.math.cos(delta))).toFloat())%360f
+                val radians=Math.toRadians(rotationDegrees.toDouble())
+                val ratio=picture.width.toDouble()/picture.height.coerceAtLeast(1)
+                val fit=(kotlin.math.abs(kotlin.math.cos(radians))+kotlin.math.abs(kotlin.math.sin(radians))*maxOf(ratio,1.0/ratio)).toFloat()
+                picture.rotation=rotationDegrees
+                picture.scaleX=fit
+                picture.scaleY=fit
+            }
+            if(ev.actionMasked==MotionEvent.ACTION_POINTER_UP || ev.pointerCount!=2)previousAngle=null
             val handled=super.dispatchTouchEvent(ev)
             if(ev.actionMasked==MotionEvent.ACTION_UP || ev.actionMasked==MotionEvent.ACTION_CANCEL){
-                touching=false
+                touching=false;picturePressed=false;previousAngle=null
                 handler.postDelayed(flush,100)
             }
             return handled
@@ -494,7 +512,7 @@ private class MapsCheck(private val ctx:Context){
         picture.setOnTouchListener{v,event->
             v.parent.requestDisallowInterceptTouchEvent(true)
             when(event.actionMasked){
-                MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;drag=false;multi=false}
+                MotionEvent.ACTION_DOWN->{picturePressed=true;lastX=event.x;lastY=event.y;drag=false;multi=false}
                 MotionEvent.ACTION_POINTER_DOWN->multi=true
                 MotionEvent.ACTION_MOVE->if(!multi && event.pointerCount==1){
                     val dx=lastX-event.x
@@ -588,11 +606,6 @@ private class MapsCheck(private val ctx:Context){
         if(controls.childCount<2 && content !is androidx.car.app.model.GridTemplate && content !is androidx.car.app.model.SearchTemplate){
             key(controls,"+"){scaleBy(2f)}
             key(controls,"−"){scaleBy(0.5f)}
-        }
-        key(controls,"↻"){
-            val angle=(picture.rotation+90f)%360f
-            val ratio=if(angle%180f==0f)1f else maxOf(picture.width.toFloat()/picture.height,picture.height.toFloat()/picture.width)
-            picture.rotation=angle;picture.scaleX=ratio;picture.scaleY=ratio
         }
         val grid=content is androidx.car.app.model.GridTemplate
         scroll.layoutParams=FrameLayout.LayoutParams((if(grid)panel.width-114 else minOf(520,(panel.width*0.55f).toInt())).coerceAtLeast(100),-2).apply{setMargins(14,14,0,14)}
