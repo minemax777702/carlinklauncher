@@ -472,6 +472,59 @@ private class MapsCheck(private val ctx:Context){
             override fun onViewDetachedFromWindow(v:View){close()}
         })
     }
+    private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+    private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xe6202328.toInt())}
+    private val scroll=ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
+    init{
+        panel.addView(scroll,FrameLayout.LayoutParams(-1,-1).apply{rightMargin=100})
+        panel.addView(controls,FrameLayout.LayoutParams(-2,-2,Gravity.END or Gravity.CENTER_VERTICAL))
+    }
+    private fun key(parent:LinearLayout,title:String,action:()->Unit){
+        parent.addView(Button(ctx).apply{text=title;isAllCaps=false;setOnClickListener{
+            runCatching{action()}.onFailure{android.util.Log.e("CarLinkMaps",title,it)}
+        }})
+    }
+    private fun render(t:androidx.car.app.model.Template){
+        android.util.Log.i("CarLinkMaps","Экран: "+t.javaClass.name)
+        controls.removeAllViews()
+        menu.removeAllViews()
+        key(controls,"+"){surfaceCallback?.onScale(-1f,-1f,2f)}
+        key(controls,"−"){surfaceCallback?.onScale(-1f,-1f,0.5f)}
+        val done=object:OnDoneCallback{
+            override fun onSuccess(result:Any?){}
+            override fun onFailure(failure:Throwable){android.util.Log.e("CarLinkMaps","Действие",failure)}
+        }
+        fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
+        fun actions(obj:Any?){
+            (obj as? List<*>)?.filterIsInstance<androidx.car.app.model.Action>()?.forEach{a->
+                val click=a.onClickDelegate?:return@forEach
+                key(controls,a.title?.toString()?.takeIf{it.isNotBlank()}?:"Действие "+(controls.childCount-1)){click.sendClick(done)}
+            }
+        }
+        val content=read(t,"getContentTemplate")?:t
+        for(item in listOf(t,content,read(t,"getMapController")).distinct()){
+            actions(read(read(item,"getActionStrip"),"getActions"))
+            actions(read(read(item,"getMapActionStrip"),"getActions"))
+            actions(read(item,"getActions"))
+        }
+        val search=content as? androidx.car.app.model.SearchTemplate
+        if(search!=null){
+            val field=EditText(ctx).apply{hint="Куда?";setSingleLine()}
+            menu.addView(field)
+            key(menu,"Найти"){search.searchCallbackDelegate.sendSearchSubmitted(field.text.toString(),done)}
+        }
+        val list=read(content,"getSingleList")?:read(content,"getItemList")?:read(content,"getRouteList")?:read(content,"getPlaceList")
+        (list as? androidx.car.app.model.ItemList)?.items?.forEachIndexed{i,row->
+            if(row is androidx.car.app.model.Row)key(menu,row.title.toString()){
+                row.onClickDelegate?.sendClick(done)?:list.onSelectedDelegate?.sendSelected(i,done)
+            }
+        }
+        scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
+        key(controls,"Назад"){manager?.onBackPressed(object:IOnDoneCallback.Stub(){
+            override fun onSuccess(response:Bundleable?){}
+            override fun onFailure(error:Bundleable){android.util.Log.e("CarLinkMaps","Назад: "+error.get())}
+        })}
+    }
     private val restart=Runnable{if(panel.isAttachedToWindow && panel.width>0)start()}
     private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
     fun close(){
@@ -632,9 +685,10 @@ private class MapsCheck(private val ctx:Context){
                                         app.onAppResume(callback("Активация"){
                                             app.getManager("app",callback("Менеджер"){value->
                                                 manager=value?.get() as IAppManager
+                                                manager?.startLocationUpdates(callback("Геолокация"){android.util.Log.i("CarLinkMaps","Обновления местоположения запрошены")})
                                                 refresh={
                                                     manager?.getTemplate(callback("Шаблон"){data->
-                                                        android.util.Log.i("CarLinkMaps","Шаблон: "+data?.get()?.javaClass?.name)
+                                                        val wrapper=data?.get() as androidx.car.app.model.TemplateWrapper;render(wrapper.template)
                                                     })
                                                 }
                                                 refresh()
