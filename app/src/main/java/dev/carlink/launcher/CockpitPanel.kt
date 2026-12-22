@@ -962,6 +962,7 @@ private class MapsCheck(private val ctx:Context){
         destination=point
         redrawChoices()
     }
+    private var addressOnly=false
     private var query=""
     private var activeSearch:androidx.car.app.model.SearchTemplate?=null
     private val searchDispatch=SearchDispatch()
@@ -1039,7 +1040,7 @@ private class MapsCheck(private val ctx:Context){
         updateRouteCard()
         fitMapControls()
         requestMapAreas()
-        val width=(if(gridMode)panel.width-mp(75) else minOf(mp(400),(panel.width*(if(activeSearch!=null)0.73f else 0.52f)).toInt())).coerceAtLeast(1)
+        val width=(if(gridMode)panel.width-mp(75) else minOf(mp(400),(panel.width*(if(activeSearch!=null || addressOnly)0.73f else 0.52f)).toInt())).coerceAtLeast(1)
         val current=scroll.layoutParams as FrameLayout.LayoutParams
         if(current.width!=width || current.bottomMargin!=keyboardHeight+mp(10)){
             scroll.layoutParams=FrameLayout.LayoutParams(width,-2,Gravity.TOP or Gravity.START).apply{
@@ -1053,6 +1054,15 @@ private class MapsCheck(private val ctx:Context){
         if(show)keyboard.bringToFront()
     }
     private fun submitSearch(){
+        if(addressOnly){
+            showKeyboard(false)
+            if(!searchingAddresses && addresses.isEmpty()){
+                cancelAddressSearch()
+                scheduleAddresses()
+            }
+            redrawChoices()
+            return
+        }
         if(activeSearch==null)return
         handler.removeCallbacks(sendSearchChange)
         showKeyboard(false)
@@ -1444,7 +1454,16 @@ private class MapsCheck(private val ctx:Context){
         }
         val providerMessage=read(content,"getMessage")
         if(providerMessage!=null)android.util.Log.i("CarLinkMaps","Сообщение от 2ГИС: ${content.javaClass.simpleName}; длина=${providerMessage.toString().length}")
-        if(content !is androidx.car.app.model.SearchTemplate)note(providerMessage)
+        val emptyMessage=providerMessage?.toString()?.contains("ничего не найдено",true)==true
+        val routePreview=content.javaClass.simpleName=="RoutePreviewNavigationTemplate"
+        val emptyRoute=routePreview && navigate==null && read(content,"isLoading")!=true
+        val emptyPlaces=mapScreen && (read(content,"getItemList") as? ItemList)?.let{it.items.isEmpty() && it.noItemsMessage!=null}==true
+        if(!emptyMessage && !emptyRoute && !emptyPlaces)addressOnly=false
+        if(emptyMessage && activeSearch!=null && query.isNotBlank())addressOnly=true
+        if(content !is androidx.car.app.model.SearchTemplate && !addressOnly)note(providerMessage)
+        if((emptyMessage || emptyRoute) && !addressOnly && content !is androidx.car.app.model.SearchTemplate){
+            key(menu,"Указать адрес"){addressOnly=true;showKeyboard(true);redrawChoices()}
+        }
         if(navigate!=null && read(content,"isLoading")==true)note("Построение маршрута…")
         if(content is androidx.car.app.model.MessageTemplate || grid){
             handler.removeCallbacks(timeout);loader.visibility=View.GONE
@@ -1499,10 +1518,10 @@ private class MapsCheck(private val ctx:Context){
             if(row is Row)renderRow(row,index=index)else note(read(row,"getTitle"))
         }
         val search=content as? androidx.car.app.model.SearchTemplate
-        if(search!=null){
-            val entering=activeSearch==null
+        if(search!=null || addressOnly){
+            val entering=activeSearch==null && !addressOnly
             activeSearch=search
-            if(entering){
+            if(entering && search!=null){
                 query=search.initialSearchText.orEmpty()
                 keyboardOpen=search.isShowKeyboardByDefault
                 searchSubmitAfter=0L
@@ -1517,7 +1536,7 @@ private class MapsCheck(private val ctx:Context){
             val cursor=searchField?.selectionStart?.coerceIn(0,query.length) ?: query.length
             val field=EditText(ctx).apply{
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(20).toFloat())
-                hint=search.searchHint ?: "Куда?"
+                hint=search?.searchHint ?: "Куда?"
                 setSingleLine()
                 showSoftInputOnFocus=false
                 imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
@@ -1540,6 +1559,11 @@ private class MapsCheck(private val ctx:Context){
                     query=s.toString()
                     cancelAddressSearch()
                     scroll.scrollTo(0,0)
+                    if(addressOnly){
+                        scheduleAddresses()
+                        redrawChoices()
+                        return
+                    }
                     awaitSearchResult()
                     searchDispatch.edit(query)
                     handler.removeCallbacks(sendSearchChange)
@@ -1566,13 +1590,13 @@ private class MapsCheck(private val ctx:Context){
             }
             menu.addView(field,0,LinearLayout.LayoutParams(-1,mp(54)).apply{bottomMargin=mp(6)})
             key(menu,"Найти"){submitSearch()}
-            android.util.Log.i("CarLinkMaps","Результаты поиска: ${search.itemList?.items?.size ?: 0}; загрузка: ${search.isLoading}")
-            if(!search.isLoading && !search.itemList?.items.isNullOrEmpty() &&
+            android.util.Log.i("CarLinkMaps","Результаты поиска: ${search?.itemList?.items?.size ?: 0}; загрузка: ${search?.isLoading==true}")
+            if(search?.isLoading==false && !search?.itemList?.items.isNullOrEmpty() &&
                 !searchDispatch.hasPendingChange()){
                 waitingForSearchResult=false
                 handler.removeCallbacks(clearSearchWaiting)
             }
-            if(search.itemList?.items.isNullOrEmpty() || searchDispatch.hasPendingChange()){
+            if(search?.itemList?.items.isNullOrEmpty() || searchDispatch.hasPendingChange()){
                 if(query.isBlank())note("Введите улицу и номер дома")
                 else if(addresses.isNotEmpty()){
                     note("Адреса · Android")
@@ -1581,7 +1605,7 @@ private class MapsCheck(private val ctx:Context){
                         showKeyboard(false)
                         showDestination(address)
                     }
-                }else if(waitingForSearchResult || searchingAddresses || search.isLoading)note("Поиск…")
+                }else if(waitingForSearchResult || searchingAddresses || search?.isLoading==true)note("Поиск…")
                 else if(query.trim().length<3)note("Введите минимум три символа")
                 else note(if(addressError)"Сервис адресов недоступен" else "Уточните город, улицу и номер дома")
             }
@@ -1620,7 +1644,12 @@ private class MapsCheck(private val ctx:Context){
             }
             if(list.items.isEmpty()){
                 android.util.Log.i("CarLinkMaps","Пустой список: ${content.javaClass.simpleName}; показано сообщение: ${list.noItemsMessage!=null}")
-                if(search==null && navigate==null)note(list.noItemsMessage)
+                if(search==null && navigate==null && !addressOnly){
+                    note(list.noItemsMessage)
+                    if(!emptyMessage && !emptyRoute && mapScreen && list.noItemsMessage!=null){
+                        key(menu,"Указать адрес"){addressOnly=true;showKeyboard(true);redrawChoices()}
+                    }
+                }
             }
             val delegate=list.onItemVisibilityChangedDelegate
             if(delegate!=null && rowViews.isNotEmpty()){
@@ -1692,7 +1721,7 @@ private class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(resultRefresh);handler.removeCallbacks(resultRefreshLate)
         handler.removeCallbacks(clearSearchWaiting)
         stopPhoneLocation()
-        currentLocation=null;visibleMapArea=null;cancelAddressSearch();navigateTo=null;searchSubmitAfter=0L;waitingForSearchResult=false
+        currentLocation=null;visibleMapArea=null;cancelAddressSearch();addressOnly=false;navigateTo=null;searchSubmitAfter=0L;waitingForSearchResult=false
         frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
         routeCard.visibility=View.GONE
         visibleLists.clear();reportedRanges.clear()
