@@ -2,17 +2,12 @@ name: Emulator
 on: [push, workflow_dispatch]
 jobs:
   build:
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release --manifest-path emulator/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
-          name: CarLinkEmulator-${{ matrix.os }}
-          path: |
-            emulator/target/release/CarLinkEmulator
-            emulator/target/release/CarLinkEmulator.exe
+          name: CarLinkEmulator-Windows
+          path: emulator/target/release/CarLinkEmulator.exe
           if-no-files-found: error
