@@ -22,7 +22,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextClock
 import android.widget.TextView
 
 /** The HUD reflects the phone, not an emulated head-unit status. */
@@ -44,15 +43,6 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
 
     private class Indicator(val row: LinearLayout, val icon: ImageView, val label: TextView)
     private var previous: Snapshot? = null
-    private val clock = TextClock(context).apply {
-        format12Hour = "HH:mm"
-        format24Hour = "HH:mm"
-        setTextColor(hudInk)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 25f * scale)
-        typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
-        includeFontPadding = false
-        gravity = Gravity.CENTER_VERTICAL
-    }
     private val gps = indicator("locate-fixed", "GPS")
     fun onGpsClick(action: () -> Unit) { gps.row.setOnClickListener { action() } }
     private val bluetooth = indicator("bluetooth", "BT")
@@ -66,7 +56,7 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         gravity = Gravity.CENTER_VERTICAL
         setPadding(px(12), 0, px(10), 0)
         setBackgroundColor(0xff080b0f.toInt())
-        addView(clock, LayoutParams(-2, -1))
+        addView(text("Статус телефона"), LayoutParams(-2, -1))
         addView(View(context), LayoutParams(0, 1, 1f))
         listOf(gps, bluetooth, wifi, cellular).forEach {
             addView(it.row, LayoutParams(-2, -1).apply { marginStart = px(15) })
@@ -237,11 +227,32 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
             val active = if (Build.VERSION.SDK_INT >= 30) SubscriptionManager.getActiveDataSubscriptionId() else -1
             if (active >= 0) active else SubscriptionManager.getDefaultDataSubscriptionId()
         }.getOrDefault(-1)
-        val ids = if (permitted) runCatching {
-            phone.getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList
-                ?.map { it.subscriptionId }.orEmpty()
+        val subscriptions = phone.getSystemService(SubscriptionManager::class.java)
+        val activeIds = if (permitted) runCatching {
+            subscriptions?.activeSubscriptionInfoList?.map { it.subscriptionId }
         }.getOrNull() else null
-        val id = if (!ids.isNullOrEmpty() && preferred !in ids) ids.first() else preferred
+        val slots = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) base.activeModemCount else base.phoneCount
+        }.getOrDefault(0)
+        val states = (0 until slots).map { slot ->
+            runCatching { base.getSimState(slot) }.getOrDefault(TelephonyManager.SIM_STATE_UNKNOWN)
+        }
+        val ids = linkedSetOf<Int>()
+        fun remember(candidate: Int?) {
+            if (candidate != null && candidate >= 0 && candidate != Int.MAX_VALUE) ids.add(candidate)
+        }
+        remember(preferred)
+        activeIds?.forEach(::remember)
+        for (slot in states.indices) {
+            remember(runCatching {
+                if (Build.VERSION.SDK_INT >= 34) SubscriptionManager.getSubscriptionId(slot)
+                else if (permitted) subscriptions?.getActiveSubscriptionInfoForSimSlotIndex(slot)?.subscriptionId
+                else null
+            }.getOrNull())
+        }
+        remember(runCatching { SubscriptionManager.getDefaultVoiceSubscriptionId() }.getOrNull())
+        remember(runCatching { SubscriptionManager.getDefaultSubscriptionId() }.getOrNull())
+        val id = activeIds?.firstOrNull { it == preferred } ?: activeIds?.firstOrNull() ?: ids.firstOrNull() ?: -1
         if (isAttachedToWindow && (subscribedId != id || phoneAccess != permitted ||
                     (unregisterSignal == null && now >= retryAt))) {
             clearSignal()
@@ -255,14 +266,11 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
             cellLevel = null
             return Network(null,"Авиарежим","Мобильная связь отключена")
         }
-        if (ids != null && ids.isEmpty() && runCatching { base.simState == TelephonyManager.SIM_STATE_ABSENT }.getOrDefault(false))
-            return Network(null,"Нет SIM","Нет активной SIM-карты")
-
         var manager = radio ?: base
         fun readLevel(source: TelephonyManager) = runCatching { source.signalStrength?.level }.getOrNull()?.takeIf { it in 0..4 }
         var level = latestLevel ?: readLevel(manager)
         if (level == null) {
-            for (other in ids.orEmpty()) {
+            for (other in ids) {
                 if (other == id) continue
                 val alternate = base.createForSubscriptionId(other)
                 val available = readLevel(alternate) ?: continue
@@ -288,6 +296,12 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
         }
         val type = if (permitted && !fromCell) runCatching { manager.dataNetworkType }.getOrNull() else null
         val operator = if (fromCell) "" else runCatching { manager.networkOperatorName }.getOrNull().orEmpty()
+        val cellularConnected = if (level == null && operator.isBlank()) runCatching {
+            val cm = phone.getSystemService(ConnectivityManager::class.java)
+            cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true }
+        }.getOrDefault(false) else false
+        val absent = states.isNotEmpty() && states.all { it == TelephonyManager.SIM_STATE_ABSENT } &&
+            ids.isEmpty() && activeIds?.isEmpty() == true && !cellularConnected && operator.isBlank() && level == null
         val label = when(type) {
             TelephonyManager.NETWORK_TYPE_NR -> "5G"
             TelephonyManager.NETWORK_TYPE_LTE -> "4G"
@@ -302,12 +316,24 @@ internal class PhoneHud(context: Context, private val scale: Float) : LinearLayo
             else -> when {
                 operator.isNotBlank() -> operator.take(10)
                 level != null -> "SIM"
+                cellularConnected -> "Сотовая сеть"
+                absent -> "Нет SIM"
                 !permitted -> "Доступ к SIM"
                 else -> "Нет данных"
             }
         }
         val strength = level?.let { "Сигнал $it из 4" } ?: "Модем не передал уровень сигнала"
-        val detail = listOf(operator, label, strength).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+        val slotStatus = states.mapIndexed { index, state ->
+            val value = when (state) {
+                TelephonyManager.SIM_STATE_READY -> "готова"
+                TelephonyManager.SIM_STATE_ABSENT -> "пусто"
+                TelephonyManager.SIM_STATE_PIN_REQUIRED, TelephonyManager.SIM_STATE_PUK_REQUIRED -> "заблокирована"
+                else -> "нет данных"
+            }
+            "SIM ${index+1} · $value"
+        }.joinToString("   ")
+        val detail = listOf(operator, label, strength).filter { it.isNotBlank() }.distinct().joinToString(" · ") +
+            "\n$slotStatus"
         return Network(level,label,detail)
     }
 

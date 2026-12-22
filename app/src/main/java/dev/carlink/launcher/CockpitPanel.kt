@@ -37,6 +37,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val uiScale = minOf(resources.displayMetrics.widthPixels / 960f, resources.displayMetrics.heightPixels / 540f).coerceIn(0.7f, 3f)
     private val host get() = WidgetRuntime.host(context)
     private var closeShade:()->Unit={}
+    private var toggleShade:()->Unit={}
     private val hud = PhoneHud(context,uiScale)
     private val pages = LinearLayout(context).apply { orientation=HORIZONTAL }
     private val linkState = label("", 13f, muted)
@@ -153,6 +154,22 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val dock=vertical().apply { gravity=Gravity.CENTER_HORIZONTAL }
         addView(dock,LayoutParams(dp(74),-1))
         dock.setPadding(0,dp(4),0,0)
+        fun dockClock(pattern:String,size:Float,color:Int)=TextClock(context).apply{
+            format12Hour=pattern
+            format24Hour=pattern
+            gravity=Gravity.CENTER
+            setTextColor(color)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,size*uiScale)
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            includeFontPadding=false
+            setSingleLine()
+        }
+        dock.addView(vertical().apply{
+            gravity=Gravity.CENTER
+            addView(dockClock("HH:mm",21f,ink),LayoutParams(-1,-2))
+            addView(dockClock("dd.MM",14f,muted),LayoutParams(-1,-2).apply{topMargin=dp(2)})
+            setOnClickListener{toggleShade()}
+        },LayoutParams(-1,dp(60)))
         fun item(icon:String,name:String,action:()->Unit) {
             val b=button(icon,name,action)
 
@@ -166,6 +183,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         item("house","Главная"){home()}
         item("map","Карты"){showPage(1)}
         item("music","Музыка"){showPage(2)}
+        item("settings","Настройки"){showPage(3)}
         item("phone","Телефон"){launch(Intent(Intent.ACTION_DIAL))}
         addView(createShade(),LayoutParams(0,-1,1f))
         pages.addView(musicCard,LayoutParams(0,-1,32f))
@@ -252,11 +270,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
     private fun createShade():FrameLayout{
         val travel=dp(64).toFloat()
-        val handleHeight=dp(22)
+        val edgeHeight=dp(22)
         val shade=LinearLayout(context).apply{
             orientation=VERTICAL
             translationY=-travel
-            elevation=dp(5).toFloat()
+            elevation=0f
         }
         val bar=LinearLayout(context).apply{
             gravity=Gravity.CENTER_VERTICAL
@@ -266,28 +284,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         hud.setBackgroundColor(Color.TRANSPARENT)
         bar.addView(hud,LayoutParams(0,-1,1f))
-        val gear=button("settings","Настройки"){showPage(3)}.apply{
-            background=rounded(0xff293b49.toInt(),dp(15))
-            setPadding(dp(11),dp(11),dp(11),dp(11))
-        }
-        bar.addView(gear,LayoutParams(dp(48),dp(48)))
         shade.addView(bar,LayoutParams(-1,travel.toInt()))
-        val grip=FrameLayout(context).apply{
-            contentDescription="Открыть панель состояния"
-            background=rounded(0xe519242e.toInt(),dp(11))
-            addView(View(context).apply{background=rounded(0xffa4bac8.toInt(),dp(3))},
-                FrameLayout.LayoutParams(dp(44),dp(4),Gravity.CENTER))
-        }
-        shade.addView(grip,LayoutParams(dp(94),handleHeight).apply{gravity=Gravity.CENTER_HORIZONTAL})
         var expanded=false
         fun settle(open:Boolean){
             expanded=open
-            grip.contentDescription=if(open)"Скрыть панель состояния" else "Открыть панель состояния"
             shade.animate().cancel()
             shade.animate().translationY(if(open)0f else -travel).setDuration(170).start()
         }
         closeShade={settle(false)}
-        grip.setOnClickListener{settle(!expanded)}
+        toggleShade={settle(!expanded)}
         val slop=ViewConfiguration.get(context).scaledTouchSlop
         return object:FrameLayout(context){
             private var down=0f
@@ -300,7 +305,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                         down=event.y
                         origin=shade.translationY
                         dragging=false
-                        tracking=down<=if(expanded)travel+handleHeight else handleHeight.toFloat()
+                        tracking=down<=if(expanded)travel else edgeHeight.toFloat()
                         if(expanded && !tracking){
                             settle(false)
                             return true
@@ -329,7 +334,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
         }.apply{
             addView(pages,FrameLayout.LayoutParams(-1,-1))
-            addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()+handleHeight))
+            addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()))
         }
     }
     fun home(){showPage(0);refresh()}
@@ -346,7 +351,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         cover.layoutParams=if(wide) LayoutParams(0,-1,0.44f) else LayoutParams(-1,0,1f)
         details.layoutParams=if(wide) LayoutParams(0,-1,0.56f).apply{marginStart=dp(18)} else LayoutParams(-1,-2).apply{topMargin=dp(8)}
         for(t in listOf(musicTitle,artist)) t.gravity=if(wide) Gravity.START else Gravity.CENTER
-        tabs.forEachIndexed{i,b->b.background=if(i==value && i<3) rounded(0xff273542.toInt(),31) else null}
+        tabs.forEachIndexed{i,b->b.background=if(i==value && i<4) rounded(0xff273542.toInt(),31) else null}
     }
 
     private fun dp(value: Int) = (value * uiScale + 0.5f).toInt()
@@ -441,7 +446,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun refresh() {
         hud.refresh(hostCheck.hasFreshLocation())
-        linkState.text = if (WifiLinkService.active) WifiLinkService.status else ""
+        val metrics=resources.displayMetrics
+        linkState.text=listOfNotNull(
+            "Экран CarLink · ${metrics.widthPixels} × ${metrics.heightPixels} пикс.",
+            if(WifiLinkService.active) WifiLinkService.status else null
+        ).joinToString("\n")
         updateWidgets()
         val hint = NowPlayingService.hint
         navigation.visibility = if (hint == null) View.GONE else View.VISIBLE
