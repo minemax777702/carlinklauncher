@@ -34,14 +34,18 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         addView(durationLabel.apply { gravity = Gravity.END }, LayoutParams(-2, -2))
     }
     private val artwork = ImageView(context)
-    private val play = control("▶") { mediaAction(1) }
-    private val previous = control("⏮") { mediaAction(0) }
-    private val next = control("⏭") { mediaAction(2) }
+    private fun button(icon:Int, title:String, action:()->Unit) = ImageButton(context).apply {
+        setImageResource(icon); contentDescription=title; background=null
+        setColorFilter(Color.WHITE); setOnClickListener { action() }
+    }
+    private val play = button(android.R.drawable.ic_media_play,"Играть") { mediaAction(1) }
+    private val previous = button(android.R.drawable.ic_media_previous,"Назад") { mediaAction(0) }
+    private val next = button(android.R.drawable.ic_media_next,"Далее") { mediaAction(2) }
     private val playbackControls = LinearLayout(context).apply {
-        gravity = Gravity.CENTER
-        addView(previous, LayoutParams(0, dp(48), 1f))
-        addView(play, LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6); marginEnd = dp(6) })
-        addView(next, LayoutParams(0, dp(48), 1f))
+        gravity=Gravity.CENTER
+        addView(previous,LayoutParams(0,-1,1f))
+        addView(play,LayoutParams(dp(58),dp(58)))
+        addView(next,LayoutParams(0,-1,1f))
     }
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
     private val navigationTitle = label("", 20f)
@@ -56,7 +60,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val mediaPermission = control("Разрешить доступ к музыке и навигации") {
         launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
-    private val tabs = mutableListOf<TextView>()
+    private val tabs = mutableListOf<ImageButton>()
     private val musicCard = vertical()
     private val mediaConnection = YandexMediaConnection(context.applicationContext)
     private val mapCard = vertical()
@@ -73,52 +77,78 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
+    private val settings = vertical()
+    private val body = LinearLayout(context)
+    private val details = vertical()
+    private val cover = FrameLayout(context)
+    
     init {
-        orientation = VERTICAL
-        setBackgroundColor(0xff090d12.toInt())
-        setPadding(dp(6), 0, dp(6), 0)
-        val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        val brand = label("CarLink", 23f).apply { typeface = Typeface.DEFAULT_BOLD }
-        top.addView(brand)
-        top.addView(linkState, LayoutParams(0, -2, 1f).apply { marginStart = dp(18) })
-        top.addView(battery, LayoutParams(dp(85), dp(34)))
-        clock.format24Hour = "HH:mm"; clock.format12Hour = "HH:mm"
-        clock.setTextColor(ink); clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 26f * uiScale)
-        top.addView(clock, LayoutParams(-2, -2).apply { marginStart = dp(14) })
-        addView(top, LayoutParams(-1, dp(38)))
-
-        val cards = LinearLayout(context).apply { orientation = HORIZONTAL }
-        cards.addView(mapCard, LayoutParams(0, -1, 1.6f).apply { marginEnd = dp(10) })
-        cards.addView(musicCard, LayoutParams(0, -1, 1f))
-        addView(cards, LayoutParams(-1, 0, 1f).apply { topMargin = dp(2); bottomMargin = dp(2) })
-
-        val nav = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        listOf(
-            "Главная" to { home() },
-            "Карты" to { showPage(1) },
-            "Музыка" to { showPage(2) },
-            "Wi-Fi" to { launch(Intent(context, WifiLinkActivity::class.java)) },
-            "Виджеты" to { launch(Intent(context, WidgetSetupActivity::class.java)) }
-        ).forEach { (name, action) ->
-            val tab = control(name, action)
-            tabs.add(tab)
-            nav.addView(tab, LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) })
+        orientation=HORIZONTAL
+        setBackgroundColor(Color.BLACK)
+        setPadding(0,dp(4),dp(4),dp(4))
+        val dock=vertical().apply { gravity=Gravity.CENTER_HORIZONTAL }
+        addView(dock,LayoutParams(dp(74),-1))
+        clock.format24Hour="HH:mm"; clock.format12Hour="HH:mm"
+        clock.setTextColor(ink); clock.setTextSize(0,19f*uiScale)
+        dock.addView(clock)
+        dock.addView(battery,LayoutParams(dp(62),dp(26)))
+        fun item(icon:Int,name:String,pkg:String?=null,action:()->Unit) {
+            val b=button(icon,name,action)
+            if(pkg!=null) runCatching {
+                b.setImageDrawable(context.packageManager.getApplicationIcon(pkg))
+                b.clearColorFilter()
+            }
+            b.scaleType=ImageView.ScaleType.FIT_CENTER
+            b.setPadding(dp(13),dp(13),dp(13),dp(13))
+            tabs.add(b)
+            dock.addView(FrameLayout(context).apply {
+                addView(b,FrameLayout.LayoutParams(dp(62),dp(62),Gravity.CENTER))
+            },LayoutParams(-1,0,1f))
         }
-        addView(nav, LayoutParams(-1, -2))
+        item(android.R.drawable.ic_menu_view,"Главная"){home()}
+        item(android.R.drawable.ic_menu_mapmode,"Карты",Widgets.MAPS){showPage(1)}
+        item(android.R.drawable.ic_media_play,"Музыка",Widgets.MUSIC){showPage(2)}
+        item(android.R.drawable.ic_menu_preferences,"Настройки"){showPage(3)}
+        item(android.R.drawable.ic_menu_call,"Телефон"){launch(Intent(Intent.ACTION_DIAL))}
+        addView(musicCard,LayoutParams(0,-1,32f))
+        addView(mapCard,LayoutParams(0,-1,68f))
+        addView(settings,LayoutParams(0,-1,1f))
+        settings.addView(label("Настройки",26f))
+        settings.addView(linkState)
+        settings.addView(control("Wi-Fi Direct"){launch(Intent(context,WifiLinkActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(16)})
+        settings.addView(control("Виджеты и доступ к уведомлениям"){launch(Intent(context,WidgetSetupActivity::class.java))},LayoutParams(-1,dp(60)).apply{topMargin=dp(8)})
+        for(card in listOf(mapCard,musicCard)){
+            card.clipToOutline=true
+            card.outlineProvider=object:ViewOutlineProvider(){
+                override fun getOutline(v:View,o:Outline){o.setRoundRect(0,0,v.width,v.height,dp(17).toFloat())}
+            }
+        }
+        musicCard.setPadding(dp(15),dp(12),dp(15),dp(12))
+        body.gravity=Gravity.CENTER
+        body.addView(cover)
+        body.addView(details)
+        cover.addView(artwork,FrameLayout.LayoutParams(1,1,Gravity.CENTER))
+        cover.addOnLayoutChangeListener { v,_,_,_,_,_,_,_,_ ->
+            val size=minOf(v.width,v.height)
+            if(size>0 && artwork.layoutParams.width!=size) artwork.layoutParams=FrameLayout.LayoutParams(size,size,Gravity.CENTER)
+        }
+        details.addView(musicTitle); details.addView(artist)
         showPage(0)
     }
-
-    fun home() { showPage(0); refresh() }
-
-    private fun showPage(page: Int) {
-        (mapCard.layoutParams as LayoutParams).marginEnd = if (page == 0) dp(10) else 0
-        mapCard.visibility = if (page == 2) View.GONE else View.VISIBLE
-        musicCard.visibility = if (page == 1) View.GONE else View.VISIBLE
-        tabs.forEachIndexed { index, tab ->
-            tab.background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x334baeff), null, rounded(Color.WHITE, 20))
-            tab.typeface = if (index == page) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            tab.setTextColor(if (index == page) accent else muted)
-        }
+    fun home(){showPage(0);refresh()}
+    private fun showPage(value:Int){
+        
+        val wide=value==2
+        settings.visibility=if(value==3) VISIBLE else GONE
+        musicCard.visibility=if(value==0 || wide) VISIBLE else GONE
+        mapCard.visibility=if(value==3) GONE else VISIBLE
+        musicCard.layoutParams=LayoutParams(0,-1,if(wide)68f else 32f).apply{marginEnd=dp(5)}
+        mapCard.layoutParams=LayoutParams(0,-1,if(wide)32f else 68f)
+        body.orientation=if(wide) HORIZONTAL else VERTICAL
+        cover.layoutParams=if(wide) LayoutParams(0,-1,0.44f) else LayoutParams(-1,0,1f)
+        details.layoutParams=if(wide) LayoutParams(0,-1,0.56f).apply{marginStart=dp(18)} else LayoutParams(-1,-2).apply{topMargin=dp(8)}
+        for(t in listOf(musicTitle,artist)) t.gravity=if(wide) Gravity.START else Gravity.CENTER
+        tabs.forEachIndexed{i,b->b.background=if(i==value) rounded(0xff273542.toInt(),31) else null}
     }
 
     private fun dp(value: Int) = (value * uiScale + 0.5f).toInt()
@@ -197,8 +227,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         if (!playerBuilt) {
             playerBuilt = true
-            play.background = rounded(accent, 24)
-            play.setTextColor(0xff09121c.toInt())
+            play.background = rounded(accent, 29)
+            play.setColorFilter(0xff09121c.toInt())
             previous.background = null
             next.background = null
             progress.progressTintList = android.content.res.ColorStateList.valueOf(accent)
@@ -208,14 +238,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             musicCard.addView(mediaRow)
             artwork.scaleType = ImageView.ScaleType.FIT_CENTER
             artwork.clipToOutline = true
-            artwork.background = null
-            musicCard.addView(artwork, LayoutParams(-1, 0, 1f).apply { topMargin = dp(10); bottomMargin = dp(10) })
-            musicCard.addView(musicTitle)
-            musicCard.addView(artist)
+            artwork.background = rounded(Color.TRANSPARENT,14)
+            artwork.outlineProvider=object:ViewOutlineProvider(){
+                override fun getOutline(v:View,o:Outline){o.setRoundRect(0,0,v.width,v.height,dp(14).toFloat())}
+            }
+            musicCard.addView(body,LayoutParams(-1,0,1f).apply{topMargin=dp(8)})
             musicCard.addView(progress, LayoutParams(-1, dp(6)).apply { topMargin = dp(10) })
             musicCard.addView(timing, LayoutParams(-1, -2))
             musicCard.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-            musicCard.addView(playbackControls, LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            musicCard.addView(playbackControls, LayoutParams(-1, dp(58)).apply { topMargin = dp(12) })
         }
     }
 
@@ -238,14 +269,25 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         musicTitle.text = media?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (allowed || controller != null) "Нет активного воспроизведения" else "Доступ к музыке не разрешён"
         artist.text = media?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
         val art = media?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: media?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        if (art !== shownArt) { shownArt = art; artwork.setImageBitmap(art) }
+        if (art !== shownArt) {
+            shownArt=art
+            artwork.setImageBitmap(art)
+            musicCard.background=art?.let {
+                val small=Bitmap.createScaledBitmap(it,8,8,true)
+                android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
+                    android.graphics.drawable.BitmapDrawable(resources,small).apply{setFilterBitmap(true)},
+                    GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0x72070a12,0xda080a14.toInt()))
+                ))
+            }
+        }
         if (art == null) {
             artwork.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(Widgets.MUSIC) }.getOrNull())
             artwork.scaleType = ImageView.ScaleType.CENTER_INSIDE
         } else artwork.scaleType = ImageView.ScaleType.FIT_CENTER
         val state = controller?.playbackState
         val playing = state?.state == PlaybackState.STATE_PLAYING
-        play.text = if (playing) "Ⅱ" else "▶"
+        play.setImageResource(if(playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+        play.contentDescription=if(playing) "Пауза" else "Играть"
         val actions = state?.actions ?: 0L
         setControlEnabled(previous, actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L)
         setControlEnabled(next, actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L)
