@@ -5,3 +5,5 @@ edition = "2021"
 
 [dependencies]
 eframe = "0.31"
+
+openh264 = "0.6"
