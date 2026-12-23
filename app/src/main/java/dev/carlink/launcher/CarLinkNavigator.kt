@@ -1,7 +1,6 @@
 package dev.carlink.launcher
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
@@ -71,7 +70,8 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private var speaker: TextToSpeech? = null
     private var voiceReady = false
     private var spoken = ""
-    private var searchDialog: AlertDialog? = null
+    private var searchOverlay: LinearLayout? = null
+    private var closeSearch: (() -> Unit)? = null
     private val status = TextView(context).apply {
         setTextColor(Color.WHITE)
         textSize = 15f
@@ -291,23 +291,38 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private var searchWorker = Executors.newSingleThreadExecutor()
 
     private fun showSearch() {
-        searchDialog?.dismiss()
-        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 4, 12, 4) }
+        closeSearch?.invoke()
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(8, 4, 8, 4); setBackgroundColor(0xff192733.toInt()); isClickable = true }
         val field = EditText(context).apply { hint = "Улица, дом или место"; isSingleLine = true; showSoftInputOnFocus = false }
         val message = TextView(context).apply { text = "Введите адрес" }
         val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val scroll = android.widget.ScrollView(context).apply { addView(rows) }
-        content.addView(field)
+        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(field, LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(button("×") { closeSearch?.invoke() })
+        content.addView(header)
+        message.setTextColor(Color.WHITE)
         content.addView(message)
         content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val keyboard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         content.addView(keyboard)
-        val dialog = AlertDialog.Builder(context).setTitle("Поиск адреса").setView(content).setNegativeButton("Закрыть", null).create()
-        searchDialog = dialog
+        searchOverlay = content
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         var revision = 0
         var pending: java.util.concurrent.Future<*>? = null
         var alphabet = 0
+        val density = resources.displayMetrics.density
+        val keyHeight = (height * 0.105f).toInt().coerceIn((24*density).toInt(), (48*density).toInt())
+        closeSearch = {
+            revision++
+            handler.removeCallbacksAndMessages(null)
+            pending?.cancel(true)
+            removeView(content)
+            searchOverlay = null
+            closeSearch = null
+            panel.visibility = VISIBLE
+            status.visibility = VISIBLE
+        }
         fun insert(value: String) {
             val from = field.selectionStart.coerceAtLeast(0)
             val to = field.selectionEnd.coerceAtLeast(0)
@@ -323,7 +338,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             fun row(labels: List<String>, action: (String) -> Unit) {
                 val line = LinearLayout(context)
                 labels.forEach { label ->
-                    line.addView(button(label) { action(label) }.apply { minWidth=0; minimumWidth=0; setPadding(0,0,0,0) }, LinearLayout.LayoutParams(0,-2,1f))
+                    line.addView(button(label) { action(label) }.apply { minWidth=0; minimumWidth=0; setPadding(0,0,0,0); minHeight=0; minimumHeight=0; textSize=12f }, LinearLayout.LayoutParams(0,keyHeight,1f))
                 }
                 keyboard.addView(line)
             }
@@ -380,10 +395,10 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                     val results = (localResults + remote?.getOrDefault(emptyList()).orEmpty()).distinctBy { it.label.lowercase(Locale.ROOT) }.let { items -> fix?.let { location -> items.sortedBy { distance(LatLng(location.latitude,location.longitude),it.point) } } ?: items }.take(30)
 
                         post {
-                            if(!dialog.isShowing || ticket!=revision) return@post
+                            if(searchOverlay !== content || ticket!=revision) return@post
                             message.text=if(results.isNotEmpty()) "Найдено: ${results.size}" else if(remote?.isFailure==true) "Ошибка онлайн-поиска" else "Ничего не найдено"
                             results.forEach { address ->
-                                rows.addView(button(address.label) { destination=address; cancel.isEnabled=true; dialog.dismiss(); calculate() })
+                                rows.addView(button(address.label) { destination=address; cancel.isEnabled=true; closeSearch?.invoke(); calculate() })
                             }
                         }
                     }
@@ -391,9 +406,11 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             }
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
-        dialog.setOnDismissListener { revision++; handler.removeCallbacksAndMessages(null); pending?.cancel(true) }
-        dialog.show()
-        dialog.window?.setLayout((width*0.95).toInt().coerceAtLeast(320), (height*0.95).toInt().coerceAtLeast(240))
+        panel.visibility = GONE
+        status.visibility = GONE
+        val overlayWidth = if (width >= 640*density) (width*0.58).toInt() else width
+        addView(content, LayoutParams(overlayWidth,-1,Gravity.START or Gravity.TOP))
+        field.requestFocus()
     }
 
     private fun decodeShape(shape: String): List<LatLng> {
@@ -555,7 +572,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     override fun onDetachedFromWindow() {
         removeCallbacks(checkPackage)
         generation++; computing=false
-        searchDialog?.dismiss(); searchDialog=null
+        closeSearch?.invoke()
         worker.shutdownNow()
         searchWorker.shutdownNow()
         locationManager.removeUpdates(this)
