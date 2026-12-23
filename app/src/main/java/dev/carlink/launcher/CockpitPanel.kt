@@ -1031,6 +1031,33 @@ private class MapsCheck(private val ctx:Context){
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24f)
         maxLines=3
     }
+    private fun rowText(value: androidx.car.app.model.CarText?): String {
+        val raw = value?.toCharSequence() ?: return ""
+        if (raw !is android.text.Spanned) return raw.toString().trim()
+        val result = StringBuilder(raw.toString())
+        var boundary = raw.length
+        val spans = raw.getSpans(0, raw.length, Any::class.java)
+        for (span in spans.sortedByDescending { raw.getSpanStart(it) }) {
+            val start = raw.getSpanStart(span)
+            val end = raw.getSpanEnd(span)
+            if (start < 0 || end < start || end > boundary) continue
+            val label = when (span) {
+                is androidx.car.app.model.DistanceSpan -> formatDistance(span.distance) ?: continue
+                is androidx.car.app.model.DurationSpan -> {
+                    val minutes = (span.durationSeconds + 59L) / 60L
+                    when {
+                        minutes < 60 -> "$minutes мин"
+                        minutes % 60L == 0L -> "${minutes / 60} ч"
+                        else -> "${minutes / 60} ч ${minutes % 60} мин"
+                    }
+                }
+                else -> continue
+            }
+            result.replace(start, end, " $label ")
+            boundary = start
+        }
+        return result.toString().replace(Regex(" +"), " ").trim()
+    }
     private fun formatDistance(distance:Distance?):String?{
         if(distance==null)return null
         val number=java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("ru-RU")).apply{
@@ -1682,7 +1709,11 @@ private class MapsCheck(private val ctx:Context){
             redrawChoices()
         }
         fun renderRow(row:Row,list:ItemList?=null,index:Int=-1,group:String="pane"){
-            val title=(listOf(row.title)+row.texts).joinToString("\n")
+            val title = (listOf(row.title) + row.texts)
+                .map { rowText(it) }
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+                .ifBlank { if (routePreview) "Маршрут ${index + 1}" else "Вариант ${index + 1}" }
             val toggle=row.toggle
             val selection=list?.onSelectedDelegate
             val click=row.onClickDelegate
