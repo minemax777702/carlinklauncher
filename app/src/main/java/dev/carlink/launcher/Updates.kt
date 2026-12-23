@@ -18,11 +18,35 @@ object Updates {
     private const val base = "https://github.com/minemax777702/carlinklauncher/releases/download/preview/"
     private val busy = AtomicBoolean()
 
-    private fun stream(name: String) = URL(base + name).openConnection().apply {
-        connectTimeout = 15000
-        readTimeout = 30000
-        useCaches = false
-    }.getInputStream()
+    private fun stream(name: String): java.io.InputStream {
+        for (attempt in 0..2) {
+            val connection = URL(base + name + "?t=" + System.currentTimeMillis())
+                .openConnection() as javax.net.ssl.HttpsURLConnection
+            try {
+                connection.connectTimeout = 15000
+                connection.readTimeout = 30000
+                connection.useCaches = false
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty("User-Agent", "CarLink-Android")
+                connection.setRequestProperty("Cache-Control", "no-cache")
+                val status = connection.responseCode
+                if (status != 200) throw java.io.IOException("HTTP $status")
+                return connection.inputStream
+            } catch (error: java.io.IOException) {
+                connection.disconnect()
+                val reason = when (error) {
+                    is java.net.UnknownHostException -> "сервер недоступен (DNS)"
+                    is java.net.SocketTimeoutException -> "истекло время ожидания"
+                    is javax.net.ssl.SSLException -> "ошибка TLS"
+                    else -> error.message?.takeIf { it.startsWith("HTTP ") } ?: error.javaClass.simpleName
+                }
+                android.util.Log.w("CarLinkUpdates", "$name: $reason")
+                if (attempt == 2) throw java.io.IOException("$name: $reason", error)
+                Thread.sleep(1000L * (attempt + 1))
+            }
+        }
+        error("Нет соединения")
+    }
 
     private fun task(a: Activity, silent: Boolean, work: () -> Unit) {
         if (!busy.compareAndSet(false,true)) return
