@@ -204,6 +204,30 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
+    private val telemetry by lazy {
+        TextView(context).apply {
+            gravity=Gravity.CENTER
+            textSize=13f
+            setTextColor(0xffc4deef.toInt())
+            background=rounded(0xf2141e27.toInt(),12)
+            isClickable=true
+        }
+    }
+    private var sampleTime=0L
+    private var sampleFrames=0L
+
+    private fun updateTelemetry(){
+        val now=android.os.SystemClock.elapsedRealtime()
+        val frames=hostCheck.receivedFrames()
+        val elapsed=now-sampleTime
+        val fps=if(sampleTime>0 && elapsed>0) ((frames-sampleFrames)*1000+elapsed/2)/elapsed else null
+        sampleTime=now
+        sampleFrames=frames
+        if(telemetry.y+((telemetry.parent as? View)?.translationY ?: 0f)+telemetry.height<=0f)return
+        val ram=android.os.Debug.getPss()/1024
+        telemetry.text="2ГИС: ${fps ?: "—"} FPS    •    Экран: ${width} × ${height}    •    ОЗУ процесса: $ram МиБ"
+    }
+
     private val hostCheck = MapsCheck(context)
     private val settings = vertical()
     private val body = LinearLayout(context)
@@ -338,7 +362,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         showPage(0)
     }
     private fun createShade():FrameLayout{
-        val travel=dp(64).toFloat()
+        val travel=dp(98).toFloat()
         val edgeHeight=dp(22)
         val shade=LinearLayout(context).apply{
             orientation=VERTICAL
@@ -364,7 +388,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         bar.addView(back,LayoutParams(dp(48),dp(48)))
         bar.addView(hud,LayoutParams(0,-1,1f))
-        shade.addView(bar,LayoutParams(-1,travel.toInt()))
+        shade.addView(bar,LayoutParams(-1,dp(64)))
+        shade.addView(telemetry,LayoutParams(-1,dp(34)))
         var expanded=false
         fun settle(open:Boolean){
             expanded=open
@@ -514,6 +539,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun refresh() {
         refreshAudioWarning()
+        updateTelemetry()
         hud.refresh(hostCheck.hasFreshLocation())
         val metrics=resources.displayMetrics
         linkState.text=listOfNotNull(
@@ -734,6 +760,7 @@ private class MapsCheck(private val ctx:Context){
     private val picture=ImageView(ctx).apply { scaleType=ImageView.ScaleType.MATRIX }
     private var resizeMap:()->Unit={}
     private var recoverSurface:(Boolean)->Unit={}
+    fun receivedFrames():Long = frameSerial
     private var frameSerial=0L
     private var frameFingerprint=0L
     @Volatile private var lastGpsAt=0L
