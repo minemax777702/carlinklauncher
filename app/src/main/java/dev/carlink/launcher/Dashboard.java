@@ -233,47 +233,7 @@ public final class Dashboard extends Activity {
     }
 
     static View createPanel(Context context) {
-        View panel = new CockpitPanel(context);
-        panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            private int attempts;
-            private boolean registered;
-            private final Runnable launch = new Runnable() {
-                @Override public void run() {
-                    if (pendingMapPanel.get() != panel || !panel.isAttachedToWindow()) return;
-                    launchPendingMap();
-                    if (pendingMapPanel.get() == panel && ++attempts < 4) panel.postDelayed(this, 1200);
-                }
-            };
-            private final android.content.BroadcastReceiver unlock = new android.content.BroadcastReceiver() {
-                @Override public void onReceive(Context ctx, Intent intent) {
-                    if (Intent.ACTION_USER_PRESENT.equals(intent.getAction()) && pendingMapPanel.get() == panel) {
-                        attempts = 0;
-                        panel.removeCallbacks(launch);
-                        panel.post(launch);
-                    }
-                }
-            };
-
-            @Override public void onViewAttachedToWindow(View view) {
-                attempts = 0;
-                androidx.core.content.ContextCompat.registerReceiver(view.getContext(), unlock,
-                        new android.content.IntentFilter(Intent.ACTION_USER_PRESENT),
-                        androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
-                registered = true;
-                pendingMapPanel = new java.lang.ref.WeakReference<>(view);
-                view.post(launch);
-            }
-
-            @Override public void onViewDetachedFromWindow(View view) {
-                view.removeCallbacks(launch);
-                if (registered) {
-                    view.getContext().unregisterReceiver(unlock);
-                    registered = false;
-                }
-                if (pendingMapPanel.get() == view) pendingMapPanel.clear();
-            }
-        });
-        return panel;
+        return new CockpitPanel(context);
     }
 
     static void resetPanel(View panel) {
