@@ -66,6 +66,11 @@ public final class Dashboard extends Activity {
     private static java.lang.ref.WeakReference<View> pendingMapPanel = new java.lang.ref.WeakReference<>(null);
 
     // All panel and activity callbacks run on the main looper.
+    public static void requestNavigator(View panel) {
+        pendingMapPanel = new java.lang.ref.WeakReference<>(panel);
+        launchPendingMap();
+    }
+
     private static void launchPendingMap() {
         View panel = pendingMapPanel.get();
         if (panel == null || !panel.isAttachedToWindow() || !panel.isShown()) return;
@@ -195,7 +200,7 @@ public final class Dashboard extends Activity {
         action(actions, updateButtonTitle(), false, view -> Updates.INSTANCE.check(this, true));
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
         action(actions, "Навигатор: " + (mapPackage(this).equals("ru.yandex.yandexnavi") ? "Яндекс Навигатор" : "2ГИС"), false, view ->
-            new android.app.AlertDialog.Builder(this).setTitle("Навигатор при следующем подключении")
+            new android.app.AlertDialog.Builder(this).setTitle("Навигатор")
                 .setItems(new String[]{"2ГИС", "Яндекс Навигатор"}, (dialog, index) -> {
                     String pkg = index == 1 ? "ru.yandex.yandexnavi" : "ru.dublgis.dgismobile";
                     if (getPackageManager().getLaunchIntentForPackage(pkg) == null) {
