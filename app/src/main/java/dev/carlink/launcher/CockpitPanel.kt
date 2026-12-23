@@ -321,9 +321,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             column.addView(row,LayoutParams(-1,-2).apply{topMargin=dp(10)})
         }
         val connections=section("Подключение")
+        option(connections,"Своё фото","layout-grid"){
+            launch(Intent(context,MenuPhotoActivity::class.java))
+        }
         option(connections,"Фон меню","layout-grid"){
             val prefs=context.getSharedPreferences("appearance",0)
-            prefs.edit().putInt("wallpaper",(prefs.getInt("wallpaper",0)+1)%4).apply()
+            prefs.edit().remove("photo").putInt("wallpaper",(prefs.getInt("wallpaper",0)+1)%4).apply()
             appGrid.background=menuWallpaper()
             toggleApps()
         }
@@ -537,7 +540,27 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
+    private var loadedPhoto = ""
     private fun refresh() {
+        val photo=context.getSharedPreferences("appearance",0).getString("photo","").orEmpty()
+        if(photo!=loadedPhoto){
+            loadedPhoto=photo
+            appGrid.background=menuWallpaper()
+            if(photo.isNotEmpty()) Thread {
+                val bitmap=android.graphics.BitmapFactory.decodeFile(java.io.File(context.filesDir,"menu.jpg").path)
+                if(bitmap!=null) post {
+                    if(loadedPhoto==photo) appGrid.background=object:android.graphics.drawable.BitmapDrawable(resources,bitmap){
+                        override fun draw(canvas:android.graphics.Canvas){
+                            val scale=maxOf(bounds.width().toFloat()/bitmap.width,bounds.height().toFloat()/bitmap.height)
+                            val x=(bounds.width()-bitmap.width*scale)/2
+                            val y=(bounds.height()-bitmap.height*scale)/2
+                            canvas.drawBitmap(bitmap,null,android.graphics.RectF(x,y,bounds.width()-x,bounds.height()-y),paint)
+                            canvas.drawColor(0x44000000)
+                        }
+                    }
+                }
+            }.start()
+        }
         refreshAudioWarning()
         updateTelemetry()
         hud.refresh(hostCheck.hasFreshLocation())
@@ -2542,5 +2565,39 @@ private class MapsCheck(private val ctx:Context){
                 handler.postDelayed(timeout,12000)
             }else finish("Android не подключил сервис: $provider")
         }catch(e:Exception){finish("Подключение: "+e.message)}
+    }
+}
+
+class MenuPhotoActivity: android.app.Activity(){
+    override fun onCreate(state:android.os.Bundle?){
+        super.onCreate(state)
+        if(state==null) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
+            type="image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        },71)
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        val uri=data?.data
+        if(resultCode!=RESULT_OK || uri==null){ finish(); return }
+        Thread {
+            val ok=runCatching {
+                val opts=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,opts)}
+                require(opts.outWidth>0 && opts.outHeight>0)
+                while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize.coerceAtLeast(1)>2048)
+                    opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
+                opts.inJustDecodeBounds=false
+                val image=requireNotNull(contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,opts)})
+                val temp=java.io.File(filesDir,"menu.tmp")
+                temp.outputStream().use{check(image.compress(android.graphics.Bitmap.CompressFormat.JPEG,92,it))}
+                check(temp.renameTo(java.io.File(filesDir,"menu.jpg")))
+                getSharedPreferences("appearance",0).edit().putString("photo",java.util.UUID.randomUUID().toString()).apply()
+            }.isSuccess
+            runOnUiThread{
+                android.widget.Toast.makeText(this,if(ok)"Фон меню сохранён" else "Не удалось открыть фото",android.widget.Toast.LENGTH_SHORT).show()
+                finish()
+            }
+        }.start()
     }
 }
