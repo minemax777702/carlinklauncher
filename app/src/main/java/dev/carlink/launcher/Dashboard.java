@@ -60,8 +60,8 @@ public final class Dashboard extends Activity {
         }
     }
     public static String mapPackage(Context context) {
-        return context.getSharedPreferences("navigation", 0).getBoolean("external_2gis", false)
-                ? "ru.dublgis.dgismobile" : context.getPackageName();
+        return context.getSharedPreferences("navigation", 0).getBoolean("builtin_navigator_enabled", false)
+                ? context.getPackageName() : "ru.dublgis.dgismobile";
     }
     public static boolean usesExternalMap(Context context) {
         return "ru.dublgis.dgismobile".equals(mapPackage(context));
@@ -213,12 +213,12 @@ public final class Dashboard extends Activity {
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
         action(actions, "Навигатор: " + (usesExternalMap(this) ? "2ГИС" : "CarLink Navigator"), false, view ->
             new android.app.AlertDialog.Builder(this).setTitle("Навигатор")
-                .setItems(new String[]{"CarLink Navigator", "2ГИС"}, (dialog, index) -> {
+                .setItems(new String[]{"CarLink Navigator (экспериментальный)", "2ГИС"}, (dialog, index) -> {
                     if (index == 1 && getPackageManager().getLaunchIntentForPackage("ru.dublgis.dgismobile") == null) {
                         android.widget.Toast.makeText(this, "2ГИС не установлен", android.widget.Toast.LENGTH_LONG).show();
                         return;
                     }
-                    getSharedPreferences("navigation", 0).edit().putBoolean("external_2gis", index == 1).apply();
+                    getSharedPreferences("navigation", 0).edit().putBoolean("builtin_navigator_enabled", index == 0).apply();
                     ((Button)view).setText(index == 1 ? "Навигатор: 2ГИС" : "Навигатор: CarLink Navigator");
                 }).show());
         action(actions, "Импорт офлайн-карты", false, view ->
