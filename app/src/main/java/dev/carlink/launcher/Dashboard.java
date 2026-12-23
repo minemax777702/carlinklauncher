@@ -70,7 +70,6 @@ public final class Dashboard extends Activity {
         android.app.KeyguardManager lock = phone.getSystemService(android.app.KeyguardManager.class);
         if (lock != null && lock.isKeyguardLocked()) return;
 
-        pendingMapPanel.clear();
         try {
             Intent intent = phone.getPackageManager().getLaunchIntentForPackage(MAP_PACKAGE);
             if (intent == null) {
@@ -80,7 +79,9 @@ public final class Dashboard extends Activity {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
             options.setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY);
-            phone.startActivity(intent, options.toBundle());
+            Context source = panel.getContext();
+            source.startActivity(intent, options.toBundle());
+            pendingMapPanel.clear();
             android.util.Log.i("CarLinkMaps", "Запрошен запуск 2ГИС на смартфоне");
         } catch (RuntimeException error) {
             android.util.Log.w("CarLinkMaps", "Не удалось открыть 2ГИС на смартфоне", error);
@@ -234,17 +235,41 @@ public final class Dashboard extends Activity {
     static View createPanel(Context context) {
         View panel = new CockpitPanel(context);
         panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            private final Runnable launch = Dashboard::launchPendingMap;
+            private int attempts;
+            private boolean registered;
+            private final Runnable launch = new Runnable() {
+                @Override public void run() {
+                    if (pendingMapPanel.get() != panel || !panel.isAttachedToWindow()) return;
+                    launchPendingMap();
+                    if (pendingMapPanel.get() == panel && ++attempts < 4) panel.postDelayed(this, 1200);
+                }
+            };
+            private final android.content.BroadcastReceiver unlock = new android.content.BroadcastReceiver() {
+                @Override public void onReceive(Context ctx, Intent intent) {
+                    if (Intent.ACTION_USER_PRESENT.equals(intent.getAction()) && pendingMapPanel.get() == panel) {
+                        attempts = 0;
+                        panel.removeCallbacks(launch);
+                        panel.post(launch);
+                    }
+                }
+            };
 
             @Override public void onViewAttachedToWindow(View view) {
-                android.view.Display display = view.getDisplay();
-                if (display == null || display.getDisplayId() == android.view.Display.DEFAULT_DISPLAY) return;
+                attempts = 0;
+                androidx.core.content.ContextCompat.registerReceiver(view.getContext(), unlock,
+                        new android.content.IntentFilter(Intent.ACTION_USER_PRESENT),
+                        androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+                registered = true;
                 pendingMapPanel = new java.lang.ref.WeakReference<>(view);
                 view.post(launch);
             }
 
             @Override public void onViewDetachedFromWindow(View view) {
                 view.removeCallbacks(launch);
+                if (registered) {
+                    view.getContext().unregisterReceiver(unlock);
+                    registered = false;
+                }
                 if (pendingMapPanel.get() == view) pendingMapPanel.clear();
             }
         });
