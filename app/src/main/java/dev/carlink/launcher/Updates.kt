@@ -18,7 +18,7 @@ object Updates {
     private const val base = "https://github.com/minemax777702/carlinklauncher/releases/download/preview/"
     private val busy = AtomicBoolean()
 
-    private fun stream(name: String): java.io.InputStream {
+    private fun stream(name: String, onLength: (Long) -> Unit = {}): java.io.InputStream {
         for (attempt in 0..2) {
             val connection = URL(base + name + "?t=" + System.currentTimeMillis())
                 .openConnection() as javax.net.ssl.HttpsURLConnection
@@ -31,6 +31,7 @@ object Updates {
                 connection.setRequestProperty("Cache-Control", "no-cache")
                 val status = connection.responseCode
                 if (status != 200) throw java.io.IOException("HTTP $status")
+                onLength(connection.contentLengthLong)
                 return connection.inputStream
             } catch (error: java.io.IOException) {
                 connection.disconnect()
@@ -87,13 +88,25 @@ object Updates {
             a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:" + a.packageName)))
             return
         }
-        Toast.makeText(a,"Загрузка CarLink…",Toast.LENGTH_LONG).show()
+        if (busy.get()) return
+        val progress = android.app.ProgressDialog(a).apply {
+            setTitle("Обновление CarLink")
+            setMessage("Подключение к серверу…")
+            setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
+            isIndeterminate = true
+            setCancelable(false)
+            max = 100
+            show()
+        }
         task(a,false) {
             val dir = File(a.cacheDir,"updates").apply { mkdirs() }
             val file = File(dir,"CarLink.apk")
             val hash = MessageDigest.getInstance("SHA-256")
             try {
-                stream("CarLink.apk").use { input ->
+                var total = -1L
+                var received = 0L
+                var lastUpdate = 0L
+                stream("CarLink.apk") { total = it }.use { input ->
                     file.outputStream().use { out ->
                         val buffer = ByteArray(65536)
                         while (true) {
@@ -101,7 +114,27 @@ object Updates {
                             if (count < 0) break
                             hash.update(buffer,0,count)
                             out.write(buffer,0,count)
+                            received += count
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastUpdate >= 200) {
+                                lastUpdate = now
+                                val bytes = received
+                                val size = total
+                                a.runOnUiThread {
+                                    if (!a.isDestroyed && !a.isFinishing) {
+                                        progress.isIndeterminate = size <= 0
+                                        if (size > 0) progress.progress = (bytes * 100 / size).coerceIn(0,100).toInt()
+                                        progress.setMessage(String.format(java.util.Locale.getDefault(), "Загружено %.1f МБ", bytes / 1048576.0))
+                                    }
+                                }
+                            }
                         }
+                    }
+                }
+                a.runOnUiThread {
+                    if (!a.isDestroyed && !a.isFinishing) {
+                        progress.isIndeterminate = true
+                        progress.setMessage("Проверка обновления…")
                     }
                 }
                 check(hash.digest().joinToString("") { "%02x".format(it) } == digest) { "Не совпадает SHA-256" }
@@ -119,6 +152,7 @@ object Updates {
                     }.onFailure { Toast.makeText(a,"Установщик недоступен",Toast.LENGTH_LONG).show() }
                 }
             } catch (e: Exception) { file.delete(); throw e }
+            finally { a.runOnUiThread { if (progress.isShowing) progress.dismiss() } }
         }
     }
 }
