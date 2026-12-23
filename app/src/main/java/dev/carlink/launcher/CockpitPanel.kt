@@ -20,6 +20,7 @@ import android.content.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadata
+import android.media.Rating
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -74,6 +75,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val play = button("play","Играть") { mediaAction(1) }
     private val previous = button("skip-back","Назад") { mediaAction(0) }
     private val next = button("skip-forward","Далее") { mediaAction(2) }
+    private val favorite = button("heart","Нравится") { runFavorite() }.apply {
+        visibility=GONE
+        scaleType=ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(13),dp(13),dp(13),dp(13))
+    }
     private val playbackControls = LinearLayout(context).apply {
         gravity=Gravity.CENTER
         for(control in listOf(previous,next)){
@@ -85,6 +91,58 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         addView(previous,LayoutParams(dp(52),dp(52)))
         addView(play,LayoutParams(dp(66),dp(66)).apply{marginStart=dp(12);marginEnd=dp(12)})
         addView(next,LayoutParams(dp(52),dp(52)))
+        addView(favorite,LayoutParams(dp(52),dp(52)).apply{marginStart=dp(10)})
+        addOnLayoutChangeListener { _,left,_,right,_,oldLeft,_,oldRight,_ ->
+            if(right-left!=oldRight-oldLeft) sizePlaybackButtons()
+        }
+    }
+    private val additionalButtons = LinearLayout(context).apply {
+        gravity=Gravity.CENTER_VERTICAL
+    }
+    private val additionalControls = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled=false
+        visibility=GONE
+        addView(additionalButtons,FrameLayout.LayoutParams(-2,-1))
+    }
+    private val queueHeading=label("Следующие треки",17f).apply {
+        typeface=Typeface.DEFAULT_BOLD
+        maxLines=1
+    }
+    private val queueRows=vertical().apply { gravity=Gravity.TOP }
+    private val queueScroll=ScrollView(context).apply {
+        isFillViewport=false
+        addView(queueRows,FrameLayout.LayoutParams(-1,-2))
+    }
+    private val queuePanel=vertical().apply {
+        gravity=Gravity.TOP
+        visibility=GONE
+        addView(queueHeading,LayoutParams(-1,-2))
+        addView(queueScroll,LayoutParams(-1,0,1f).apply{topMargin=dp(6)})
+    }
+    private fun sizePlaybackButtons(){
+        val available=playbackControls.width
+        if(available<=0)return
+        val hasFavorite=favorite.visibility==VISIBLE
+        val desired=dp(if(hasFavorite)256 else 194).coerceAtLeast(1)
+        val factor=minOf(1f,available.toFloat()/desired)
+        fun size(view:ImageButton,diameter:Int,padding:Int,margin:Int){
+            val target=(dp(diameter)*factor).toInt().coerceAtLeast(1)
+            val gap=(dp(margin)*factor).toInt()
+            val params=view.layoutParams as LayoutParams
+            if(params.width!=target || params.height!=target || params.marginStart!=gap || params.marginEnd!=gap){
+                params.width=target
+                params.height=target
+                params.marginStart=gap
+                params.marginEnd=gap
+                view.layoutParams=params
+            }
+            val inset=(dp(padding)*factor).toInt()
+            view.setPadding(inset,inset,inset,inset)
+        }
+        size(previous,52,13,0)
+        size(play,66,15,12)
+        size(next,52,13,0)
+        size(favorite,52,13,5)
     }
     private fun playerButtonBackground(primary:Boolean):android.graphics.drawable.Drawable {
         val surface=GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -885,6 +943,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             if(size>0 && artwork.layoutParams.width!=size) artwork.layoutParams=FrameLayout.LayoutParams(size,size,Gravity.CENTER)
         }
         details.addView(musicTitle); details.addView(artist)
+        details.addView(queuePanel,LayoutParams(-1,0,1f).apply{topMargin=dp(16)})
         showPage(0)
     }
     private fun createShade():FrameLayout{
@@ -1013,6 +1072,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         for(t in listOf(musicTitle,artist)) t.gravity=if(wide) Gravity.START else Gravity.CENTER
         dockPage = value
         updateDock()
+        refreshAdditionalMedia(controller,controller?.playbackState)
     }
 
     private fun dp(value: Int) = (value * uiScale + 0.5f).toInt()
@@ -1064,6 +1124,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             play.setColorFilter(0xff091822.toInt())
             previous.background=playerButtonBackground(false)
             next.background=playerButtonBackground(false)
+            favorite.background=playerButtonBackground(false)
             progress.progressTintList = android.content.res.ColorStateList.valueOf(accent)
             val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             mediaRow.addView(appIcon(MusicAccess.MUSIC), LayoutParams(dp(32), dp(32)))
@@ -1080,6 +1141,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             musicCard.addView(timing, LayoutParams(-1, -2))
             musicCard.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
             musicCard.addView(playbackControls, LayoutParams(-1, dp(66)).apply { topMargin = dp(10) })
+            musicCard.addView(additionalControls,LayoutParams(-1,dp(54)).apply{topMargin=dp(8)})
         }
     }
 
@@ -1162,7 +1224,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if(play.tag!=glyph){play.tag=glyph;play.setImageDrawable(Lucide(glyph,dp(30)))} 
         play.contentDescription=if(playing) "Пауза" else "Играть"
         val actions = state?.actions ?: 0L
-        diagnoseMediaCapabilities(controller,state)
+        refreshAdditionalMedia(controller,state)
         setControlEnabled(previous, actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L)
         setControlEnabled(next, actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L)
         setControlEnabled(play, controller != null && actions and (PlaybackState.ACTION_PLAY_PAUSE or
@@ -1201,48 +1263,269 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
-    private var lastMediaDiagnosticAt = -15_000L
-    private var lastMediaDiagnosticToken: android.media.session.MediaSession.Token?=null
-    private var lastMediaDiagnostic=""
+    private data class ExtraMediaCommand(val id:String,val title:String,val icon:String)
+    private data class QueueTrack(val id:Long,val title:String,val artist:String,val current:Boolean)
+    private var extraCommandSnapshot:List<ExtraMediaCommand> = emptyList()
+    private var queueSnapshot:List<QueueTrack> = emptyList()
+    private var queueSession:android.media.session.MediaSession.Token?=null
+    private var queueStatus=""
+    private var queueCanSkip=false
 
-    private fun diagnoseMediaCapabilities(session:MediaController?,state:PlaybackState?) {
-        if(session==null || state==null){
-            lastMediaDiagnosticToken=null
-            lastMediaDiagnostic=""
+    private fun actionWords(value:String):String =
+        value.lowercase(java.util.Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
+
+    private fun favoriteAction(state:PlaybackState?):PlaybackState.CustomAction? {
+        return state?.customActions.orEmpty().firstOrNull { action ->
+            val name=actionWords(action.name.toString())
+            val id=actionWords(action.action)
+            val words=id.split(' ')
+            val negative=name.contains("не нравится") || name.contains("дизлайк") ||
+                name.contains("dislike") || name.contains("thumb down") ||
+                words.any{it in setOf("dislike","disliked","ban")} ||
+                id.contains("thumb down") || id.contains("thumbs down") || id.contains("dislike")
+            !negative && (name in setOf("лайк","нравится","мне нравится","убрать лайк",
+                "в избранное","добавить в избранное","удалить из избранного","убрать из избранного",
+                "like","liked","unlike","favorite","favourite","add to favorites","remove from favorites",
+                "thumbs up","thumb up") ||
+                words.any{it in setOf("like","liked","unlike","favorite","favourite","favorites","favourites")} ||
+                id.contains("thumb up") || id.contains("thumbs up") || id.contains("togglelike") || id.contains("setlike"))
+        }
+    }
+
+    private fun favoriteSelected(action:PlaybackState.CustomAction):Boolean {
+        val name=actionWords(action.name.toString())
+        val id=actionWords(action.action)
+        return name.startsWith("убрать") || name.startsWith("удалить") ||
+            name.startsWith("remove") || name=="unlike" || name=="liked" ||
+            id.split(' ').contains("unlike") || id.contains("remove favorite") ||
+            id.contains("remove from favorites")
+    }
+
+    private fun supportsRating(session:MediaController?,state:PlaybackState?):Boolean =
+        session!=null && state!=null && state.actions and PlaybackState.ACTION_SET_RATING!=0L
+
+    private fun runFavorite(){
+        val session=controller ?: return
+        runCatching {
+            val state=session.playbackState
+            val custom=favoriteAction(state)
+            if(custom!=null){
+                session.transportControls.sendCustomAction(custom,null)
+            }else if(supportsRating(session,state)){
+                val rating=session.metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
+                when(session.ratingType){
+                    Rating.RATING_HEART -> session.transportControls.setRating(
+                        Rating.newHeartRating(rating?.hasHeart()!=true))
+                    Rating.RATING_THUMB_UP_DOWN -> session.transportControls.setRating(
+                        if(rating?.isThumbUp==true)Rating.newUnratedRating(Rating.RATING_THUMB_UP_DOWN)
+                        else Rating.newThumbRating(true))
+                    else -> Unit
+                }
+            }
+            Unit
+        }
+        refreshAdditionalMedia(session,session.playbackState)
+    }
+
+    private fun customIcon(action:PlaybackState.CustomAction):String {
+        val words=actionWords(action.name.toString()+" "+action.action)
+        return when {
+            words.contains("dislike") || words.contains("дизлайк") || words.contains("не нравится") ||
+                words.contains("thumb down") || words.contains("thumbs down") -> "heart-off"
+            words.contains("repeat") || words.contains("повтор") -> "repeat"
+            words.contains("shuffle") || words.contains("перемеш") -> "shuffle"
+            words.contains("download") || words.contains("скач") -> "download"
+            words.contains("timer") || words.contains("таймер") -> "timer"
+            words.contains("lyrics") || words.contains("текст") -> "list"
+            words.contains("share") || words.contains("поделиться") -> "share"
+            words.contains("radio") || words.contains("волна") -> "music"
+            else -> "list"
+        }
+    }
+
+    private fun refreshAdditionalMedia(session:MediaController?,state:PlaybackState?){
+        val customFavorite=favoriteAction(state)
+        val ratingType=if(supportsRating(session,state))session?.ratingType else null
+        val nativeFavorite=ratingType==Rating.RATING_HEART || ratingType==Rating.RATING_THUMB_UP_DOWN
+        val showFavorite=customFavorite!=null || nativeFavorite
+        val selected=if(customFavorite!=null)favoriteSelected(customFavorite) else {
+            val rating=session?.metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
+            rating?.hasHeart()==true || rating?.isThumbUp==true
+        }
+        val visibility=if(showFavorite)VISIBLE else GONE
+        if(favorite.visibility!=visibility){
+            favorite.visibility=visibility
+            sizePlaybackButtons()
+        }
+        favorite.contentDescription=customFavorite?.name ?: if(selected)"Убрать лайк" else "Нравится"
+        favorite.setColorFilter(if(selected)0xffff7799.toInt() else Color.WHITE)
+        val wide=dockPage==2
+        if(!wide){
+            additionalControls.visibility=GONE
+            queuePanel.visibility=GONE
             return
         }
-        val now=android.os.SystemClock.elapsedRealtime()
-        if(lastMediaDiagnosticToken==session.sessionToken && now-lastMediaDiagnosticAt<15_000L)return
-        lastMediaDiagnosticToken=session.sessionToken
-        lastMediaDiagnosticAt=now
-        runCatching {
-            val standard=listOf(
-                PlaybackState.ACTION_PLAY to "Play",
-                PlaybackState.ACTION_PAUSE to "Pause",
-                PlaybackState.ACTION_PLAY_PAUSE to "PlayPause",
-                PlaybackState.ACTION_SKIP_TO_PREVIOUS to "Previous",
-                PlaybackState.ACTION_SKIP_TO_NEXT to "Next",
-                PlaybackState.ACTION_SEEK_TO to "Seek",
-                PlaybackState.ACTION_REWIND to "Rewind",
-                PlaybackState.ACTION_FAST_FORWARD to "FastForward",
-                PlaybackState.ACTION_STOP to "Stop",
-                PlaybackState.ACTION_SET_RATING to "Rating",
-                PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM to "QueueItem",
-                PlaybackState.ACTION_SET_PLAYBACK_SPEED to "PlaybackSpeed"
-            ).filter{(flag,_)->state.actions and flag != 0L}.joinToString(","){it.second}
-            val custom=state.customActions.orEmpty().joinToString(" | "){it.name.toString()+" ["+it.action+"]"}
-            val queue=session.queue
-            val index=queue?.indexOfFirst{it.queueId==state.activeQueueItemId} ?: -1
-            val upcoming=if(index>=0 && queue!=null)queue.drop(index+1) else emptyList()
-            val titled=upcoming.count{!it.description.title.isNullOrBlank()}
-            val diagnostic="Действия: "+standard+"; дополнительные: "+custom+
-                "; рейтинг: "+session.ratingType+"; очередь: "+(queue?.size ?: 0)+
-                "; текущий индекс: "+index+"; следующие: "+upcoming.size+"; с названием: "+titled
-            if(diagnostic!=lastMediaDiagnostic){
-                lastMediaDiagnostic=diagnostic
-                android.util.Log.i("CarLinkMedia",diagnostic)
+        val flags=state?.actions ?: 0L
+        val commands=mutableListOf<ExtraMediaCommand>()
+        fun standard(flag:Long,id:String,title:String,icon:String){
+            if(flags and flag!=0L)commands.add(ExtraMediaCommand(id,title,icon))
+        }
+        standard(PlaybackState.ACTION_REWIND,"rewind","Назад по треку","rewind")
+        standard(PlaybackState.ACTION_FAST_FORWARD,"forward","Вперёд по треку","fast-forward")
+        standard(PlaybackState.ACTION_STOP,"stop","Стоп","square")
+        if(android.os.Build.VERSION.SDK_INT>=29)
+            standard(PlaybackState.ACTION_SET_PLAYBACK_SPEED,"speed","Скорость","gauge")
+        if(ratingType==Rating.RATING_THUMB_UP_DOWN)
+            commands.add(ExtraMediaCommand("dislike","Не нравится","heart-off"))
+        if(ratingType in listOf(Rating.RATING_3_STARS,Rating.RATING_4_STARS,Rating.RATING_5_STARS,Rating.RATING_PERCENTAGE))
+            commands.add(ExtraMediaCommand("rating","Оценить","star"))
+        for(action in state?.customActions.orEmpty().distinctBy{it.action}){
+            if(action.action==customFavorite?.action)continue
+            commands.add(ExtraMediaCommand("custom:"+action.action,action.name.toString(),customIcon(action)))
+        }
+        if(commands!=extraCommandSnapshot){
+            extraCommandSnapshot=commands.toList()
+            additionalButtons.removeAllViews()
+            for(command in commands){
+                val item=LinearLayout(context).apply{
+                    gravity=Gravity.CENTER_VERTICAL
+                    background=rounded(0x33ffffff,14)
+                    setPadding(dp(12),0,dp(12),0)
+                    addView(ImageView(context).apply{
+                        setImageDrawable(Lucide(command.icon,dp(22)))
+                        contentDescription=null
+                    },LayoutParams(dp(24),dp(24)))
+                    addView(label(command.title,15f).apply{maxLines=1},LayoutParams(-2,-2).apply{marginStart=dp(8)})
+                    contentDescription=command.title
+                    isFocusable=true
+                    setOnClickListener{executeExtraMedia(command.id,this)}
+                }
+                additionalButtons.addView(item,LayoutParams(-2,-1).apply{marginEnd=dp(8)})
             }
-        }.onFailure{android.util.Log.d("CarLinkMedia","Не удалось прочитать возможности медиасессии",it)}
+        }
+        additionalControls.visibility=if(commands.isEmpty())GONE else VISIBLE
+        refreshMediaQueue(session,state)
+    }
+
+    private fun executeExtraMedia(id:String,anchor:View){
+        val session=controller ?: return
+        val state=session.playbackState ?: return
+        val flags=state.actions
+        val transport=session.transportControls
+        runCatching {
+            when {
+                id.startsWith("custom:") -> state.customActions.orEmpty()
+                    .firstOrNull{it.action==id.removePrefix("custom:")}
+                    ?.let{transport.sendCustomAction(it,null)}
+                id=="rewind" && flags and PlaybackState.ACTION_REWIND!=0L -> transport.rewind()
+                id=="forward" && flags and PlaybackState.ACTION_FAST_FORWARD!=0L -> transport.fastForward()
+                id=="stop" && flags and PlaybackState.ACTION_STOP!=0L -> transport.stop()
+                id=="dislike" && supportsRating(session,state) && session.ratingType==Rating.RATING_THUMB_UP_DOWN ->
+                    transport.setRating(Rating.newThumbRating(false))
+                id=="speed" && android.os.Build.VERSION.SDK_INT>=29 && flags and PlaybackState.ACTION_SET_PLAYBACK_SPEED!=0L -> {
+                    val popup=PopupMenu(context,anchor)
+                    val speeds=listOf(0.5f,0.75f,1f,1.25f,1.5f,2f)
+                    speeds.forEachIndexed{index,speed->popup.menu.add(0,index,index,"${speed}×")}
+                    popup.setOnMenuItemClickListener { item ->
+                        val active=controller
+                        if(active?.sessionToken==session.sessionToken && (active?.playbackState?.actions ?: 0L) and PlaybackState.ACTION_SET_PLAYBACK_SPEED!=0L)
+                            runCatching{active?.transportControls?.setPlaybackSpeed(speeds[item.itemId])}
+                        true
+                    }
+                    popup.show()
+                }
+                id=="rating" && supportsRating(session,state) -> {
+                    val style=session.ratingType
+                    val values=when(style){
+                        Rating.RATING_3_STARS -> (1..3).map{it.toFloat()}
+                        Rating.RATING_4_STARS -> (1..4).map{it.toFloat()}
+                        Rating.RATING_5_STARS -> (1..5).map{it.toFloat()}
+                        Rating.RATING_PERCENTAGE -> (0..100 step 20).map{it.toFloat()}
+                        else -> emptyList()
+                    }
+                    if(values.isNotEmpty()){
+                        val popup=PopupMenu(context,anchor)
+                        values.forEachIndexed{index,value->popup.menu.add(0,index,index,
+                            if(style==Rating.RATING_PERCENTAGE)"${value.toInt()}%" else "${value.toInt()} ★")}
+                        popup.setOnMenuItemClickListener { item ->
+                            val active=controller
+                            if(active?.sessionToken==session.sessionToken && active?.ratingType==style &&
+                                supportsRating(active,active?.playbackState)){
+                                val value=values[item.itemId]
+                                val rating=if(style==Rating.RATING_PERCENTAGE)Rating.newPercentageRating(value)
+                                    else Rating.newStarRating(style,value)
+                                runCatching{active?.transportControls?.setRating(rating)}
+                            }
+                            true
+                        }
+                        popup.show()
+                    }
+                }
+                else -> Unit
+            }
+            Unit
+        }
+    }
+
+    private fun refreshMediaQueue(session:MediaController?,state:PlaybackState?){
+        val queue=runCatching{session?.queue.orEmpty()}.getOrDefault(emptyList())
+        val activeIndex=queue.indexOfFirst{state!=null && it.queueId==state.activeQueueItemId}
+        val upcoming=if(activeIndex>=0)queue.drop(activeIndex+1) else queue
+        val tracks=upcoming.mapNotNull { item ->
+            val description=item.description
+            val title=description.title?.toString()?.takeIf{it.isNotBlank()} ?: return@mapNotNull null
+            QueueTrack(item.queueId,title,description.subtitle?.toString().orEmpty(),state?.activeQueueItemId==item.queueId)
+        }
+        val status=when{
+            session==null -> "Нет активного плеера"
+            queue.isEmpty() -> "Плеер не передаёт очередь"
+            upcoming.isEmpty() -> "Следующих треков нет"
+            tracks.isEmpty() -> "Названия треков недоступны"
+            else -> ""
+        }
+        val canSkip=state!=null && state.actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
+        val token=session?.sessionToken
+        queuePanel.visibility=VISIBLE
+        queueHeading.text=if(activeIndex>=0 || queue.isEmpty())"Следующие треки" else "Очередь треков"
+        if(tracks==queueSnapshot && status==queueStatus && token==queueSession && canSkip==queueCanSkip)return
+        val sameSession=queueSession==token
+        val oldScroll=if(sameSession)queueScroll.scrollY else 0
+        queueSnapshot=tracks
+        queueSession=token
+        queueStatus=status
+        queueCanSkip=canSkip
+        queueRows.removeAllViews()
+        if(status.isNotEmpty()){
+            queueRows.addView(label(status,15f,muted),LayoutParams(-1,-2))
+        }else{
+            for((index,track) in tracks.withIndex()){
+                val row=LinearLayout(context).apply{
+                    gravity=Gravity.CENTER_VERTICAL
+                    setPadding(dp(8),dp(4),dp(8),dp(4))
+                    background=rounded(if(track.current)0x33a5ddff else 0x18ffffff,10)
+                    addView(label((index+1).toString(),14f,muted),LayoutParams(dp(28),-2))
+                    addView(vertical().apply{
+                        addView(label(track.title,16f).apply{maxLines=1})
+                        if(track.artist.isNotBlank())addView(label(track.artist,13f,muted).apply{maxLines=1})
+                    },LayoutParams(0,-2,1f))
+                    if(canSkip && track.id!=-1L){
+                        addView(ImageView(context).apply{
+                            setImageDrawable(Lucide("play",dp(20)))
+                        },LayoutParams(dp(22),dp(22)))
+                        isFocusable=true
+                        setOnClickListener{
+                            val current=controller ?: return@setOnClickListener
+                            if(current.sessionToken==token &&
+                                (current.playbackState?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L &&
+                                current.queue.orEmpty().any{it.queueId==track.id})
+                                runCatching{current.transportControls.skipToQueueItem(track.id)}
+                        }
+                    }
+                }
+                queueRows.addView(row,LayoutParams(-1,dp(50)).apply{bottomMargin=dp(4)})
+            }
+        }
+        queueScroll.post{queueScroll.scrollTo(0,oldScroll)}
     }
 
     private fun formatTime(millis: Long): String {
@@ -1403,6 +1686,17 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "move" to "M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3",
             "skip-back" to "M19 20 9 12 19 4 19 20Z M5 19L5 5",
             "skip-forward" to "M5 4 15 12 5 20 5 4Z M19 5L19 19",
+            "heart" to "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78Z",
+            "heart-off" to "M3 3l18 18 M10 5a5.5 5.5 0 0 1 2 1.7L13 5.6a5.5 5.5 0 0 1 7.8 7.8L18 16 M4 8a5.5 5.5 0 0 0 .2 5.4L12 21l3-3",
+            "repeat" to "M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3",
+            "shuffle" to "M2 5h2.5a5 5 0 0 1 4.2 2.3l6.6 9.4a5 5 0 0 0 4.2 2.3H22 M18 15l4 4-4 4 M2 19h2.5a5 5 0 0 0 4.2-2.3l1-1.4 M14.3 8.7l1-1.4A5 5 0 0 1 19.5 5H22 M18 1l4 4-4 4",
+            "download" to "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3",
+            "timer" to "M10 2h4 M12 14l3-3 M12 14m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0",
+            "share" to "M12 16V3 M7 8l5-5 5 5 M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6",
+            "rewind" to "M11 19 2 12l9-7v14Z M22 19l-9-7 9-7v14Z",
+            "fast-forward" to "M2 5l9 7-9 7V5Z M13 5l9 7-9 7V5Z",
+            "square" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
+            "star" to "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z",
             "play" to "M6 3 20 12 6 21 6 3Z",
             "pause" to "M7 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z M15 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z"
         )
