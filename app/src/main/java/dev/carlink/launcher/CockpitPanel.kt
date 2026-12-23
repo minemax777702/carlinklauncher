@@ -1382,6 +1382,7 @@ private class MapsCheck(private val ctx:Context){
         handler.postDelayed(clearSearchWaiting,3500L)
     }
     private var keyboardOpen=false
+    private var keyboardSymbols=false
     private var keyboardLatin=false
     private var gridMode=false
     private val keyboard=LinearLayout(ctx).apply{
@@ -1433,7 +1434,7 @@ private class MapsCheck(private val ctx:Context){
     }
     private fun layoutOverlays(){
         if(panel.width<=0 || panel.height<=0)return
-        val keyboardHeight=if(keyboardOpen)minOf(320,(panel.height*0.44f).toInt()) else 0
+        val keyboardHeight=if(keyboardOpen)(panel.height*0.56f).toInt() else 0
         if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
         findButton?.visibility=if(keyboardOpen)View.GONE else View.VISIBLE
         keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
@@ -1482,7 +1483,21 @@ private class MapsCheck(private val ctx:Context){
                 line.addView(Button(ctx).apply{
                     text=value;isAllCaps=false;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
                     setPadding(2,0,2,0);setTextColor(Color.WHITE);setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24f)
-                    isFocusable=false;background=tile();stateListAnimator=null
+                    isFocusable=false
+                    includeFontPadding=false
+                    isSingleLine=true
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(value.length>1)19 else 25).toFloat())
+                    val fill=GradientDrawable().apply{
+                        cornerRadius=mp(11).toFloat()
+                        setColor(when(value){
+                            "Найти" -> 0xff126bb0.toInt()
+                            "⌫","⌄","ENG","РУС","123","АБВ","ABC" -> 0xff364e65.toInt()
+                            else -> 0xff263746.toInt()
+                        })
+                    }
+                    background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55ffffff),fill,null)
+                    stateListAnimator=null
+                    if(value=="⌫")setOnLongClickListener{searchField?.text?.clear();true}
                     setOnClickListener{action(value)}
                 },LinearLayout.LayoutParams(0,-1,if(value=="Пробел")4f else if(value=="Найти")2f else 1f).apply{setMargins(3,3,3,3)})
             }
@@ -1496,12 +1511,12 @@ private class MapsCheck(private val ctx:Context){
                 else if(start>0)field.text.delete(start-1,start)
             }else field.text.replace(start,end,if(value=="Пробел")" " else value)
         }
-        row("1234567890".map{it.toString()},::insert)
-        val rows=if(keyboardLatin)listOf("qwertyuiop","asdfghjkl","zxcvbnm")else listOf("йцукенгшщзх","фывапролджэ","ячсмитьбюёъ")
+        val rows=if(keyboardSymbols)listOf("12345","67890","-/.,№") else if(keyboardLatin)listOf("qwertyuiop","asdfghjkl","zxcvbnm")else listOf("йцукенгшщзх","фывапролджэ","ячсмитьбюёъ")
         rows.forEach{row(it.map{letter->letter.toString()},::insert)}
-        row(listOf(if(keyboardLatin)"РУС" else "ENG","Пробел","⌫","Найти","⌄")){value->
+        row(listOf(if(keyboardSymbols) (if(keyboardLatin)"ABC" else "АБВ") else "123",if(keyboardLatin)"РУС" else "ENG","Пробел","⌫","Найти","⌄")){value->
             when(value){
-                "РУС","ENG"->{keyboardLatin=!keyboardLatin;buildKeyboard()}
+                "123","АБВ","ABC"->{keyboardSymbols=!keyboardSymbols;buildKeyboard()}
+                "РУС","ENG"->{keyboardSymbols=false;keyboardLatin=!keyboardLatin;buildKeyboard()}
                 "Найти"->submitSearch()
                 "⌄"->showKeyboard(false)
                 else->insert(value)
@@ -1602,8 +1617,8 @@ private class MapsCheck(private val ctx:Context){
             danger->0xffffc5cc.toInt()
             else->0xffeaf0f4.toInt()
         }
-        val glyph=mapped?.let{Lucide(it,mp(if(side)26 else 22)).apply{
-            setBounds(0,0,mp(if(side)26 else 22),mp(if(side)26 else 22))
+        val glyph=mapped?.let{Lucide(it,mp(if(side)31 else 25)).apply{
+            setBounds(0,0,mp(if(side)31 else 25),mp(if(side)31 else 25))
             colorFilter=PorterDuffColorFilter(ink,PorterDuff.Mode.SRC_IN)
         }} ?: icon(image)?.apply {
             setBounds(0,0,mp(if(side)26 else 24),mp(if(side)26 else 24))
@@ -1630,7 +1645,7 @@ private class MapsCheck(private val ctx:Context){
                 compoundDrawablePadding=mp(10)
             }
             if(side)setPadding(0,0,0,0)else setPadding(mp(14),mp(10),mp(12),mp(10))
-            minHeight=if(side)0 else mp(50)
+            minHeight=if(side)0 else mp(58)
             maxLines=if(side)2 else 4
         }
         view.background=actionBackground(side,primary,danger)
@@ -1638,7 +1653,7 @@ private class MapsCheck(private val ctx:Context){
             android.util.Log.i("CarLinkMaps","Нажатие: "+title.takeIf{side}.orEmpty())
             runCatching{action()}.onFailure{showActionError(title,it)}
         }
-        parent.addView(view,LinearLayout.LayoutParams(-1,if(side)mp(54) else -2).apply{bottomMargin=mp(6)})
+        parent.addView(view,LinearLayout.LayoutParams(-1,if(side)mp(62) else -2).apply{bottomMargin=mp(6)})
         return view
     }
     private fun fitMapControls(){
@@ -1665,7 +1680,7 @@ private class MapsCheck(private val ctx:Context){
         val line=LinearLayout(ctx).apply{
             gravity=Gravity.CENTER_VERTICAL
             setPadding(mp(14),mp(10),mp(14),mp(10))
-            minimumHeight=mp(56)
+            minimumHeight=mp(64)
             background=actionBackground(false)
             isEnabled=enabled
         }
