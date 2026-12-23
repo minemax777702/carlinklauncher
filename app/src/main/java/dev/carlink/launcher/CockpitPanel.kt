@@ -871,6 +871,13 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         updateBackgroundSelection()
         val connections=section("Подключение")
+        option(connections,"В меню подключения","chevron-left"){
+            closeShade()
+            val preview=context as? CarPreviewActivity
+            if(preview!=null)preview.finish()
+            else launch(Intent(context,Dashboard::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
         option(connections,"Перезапустить 2ГИС","map"){
             val prefs=context.getSharedPreferences("navigation",0)
             home()
@@ -1000,17 +1007,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             isClickable=true
         }
         hud.setBackgroundColor(Color.TRANSPARENT)
-        val back=button("chevron-left","Назад к подключению и разрешениям"){
-            closeShade()
-            val preview=context as? CarPreviewActivity
-            if(preview!=null)preview.finish()
-            else launch(Intent(context,Dashboard::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        }.apply{
-            background=rounded(0xff293b49.toInt(),dp(15))
-            setPadding(dp(10),dp(10),dp(10),dp(10))
-        }
-        bar.addView(back,LayoutParams(dp(48),dp(48)))
         bar.addView(hud,LayoutParams(0,-1,1f))
         shade.gravity=Gravity.BOTTOM
         shade.addView(bar,LayoutParams(-1,dp(64)))
