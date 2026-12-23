@@ -779,9 +779,9 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "phone" to "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
             "locate-fixed" to "M2 12h3 M19 12h3 M12 2v3 M12 19v3 M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
             "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
-            "delete" to "M10 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-8-7 8-7ZM12 9l6 6M18 9l-6 6",
-            "space" to "M3 12v4h18v-4",
-            "case-arrow" to "M12 19V5M5 12l7-7 7 7",
+            "delete" to "M10 5a2 2 0 0 0-1.6.8L3 12l5.4 6.2A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2ZM12 9l6 6M18 9l-6 6",
+            "space" to "M22 12v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2",
+            "arrow-up" to "M5 12l7-7 7 7M12 19V5",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
             "columns-2" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M12 3v18",
@@ -1492,7 +1492,7 @@ private class MapsCheck(private val ctx:Context){
             keyboard.addView(line,LinearLayout.LayoutParams(-1,0,1f))
             for(value in values){
                 val icon=when(value){
-                    "Shift"->"case-arrow"
+                    "Shift"->"arrow-up"
                     "⌄"->"chevron-down"
                     "⌫"->"delete"
                     "Пробел"->"space"
