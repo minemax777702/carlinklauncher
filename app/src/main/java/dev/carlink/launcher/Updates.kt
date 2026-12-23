@@ -1,0 +1,100 @@
+package dev.carlink.launcher
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+
+object Updates {
+    private const val base = "https://github.com/minemax777702/carlinklauncher/releases/download/preview/"
+    private val busy = AtomicBoolean()
+
+    private fun stream(name: String) = URL(base + name).openConnection().apply {
+        connectTimeout = 15000
+        readTimeout = 30000
+        useCaches = false
+    }.getInputStream()
+
+    private fun task(a: Activity, silent: Boolean, work: () -> Unit) {
+        if (!busy.compareAndSet(false,true)) return
+        Thread {
+            try { work() } catch (e: Exception) {
+                if (!silent) a.runOnUiThread {
+                    Toast.makeText(a, "Ошибка обновления: " + e.message, Toast.LENGTH_LONG).show()
+                }
+            } finally { busy.set(false) }
+        }.start()
+    }
+
+    fun check(a: Activity, manual: Boolean) {
+        val prefs = a.getSharedPreferences("updates",0)
+        if (!manual && System.currentTimeMillis() - prefs.getLong("last",0) in 0L until 43200000L) return
+        if (manual) Toast.makeText(a,"Проверка обновлений…",Toast.LENGTH_SHORT).show()
+        task(a,!manual) {
+            val info = JSONObject(stream("update.json").bufferedReader().use { it.readText() })
+            val code = info.getLong("code")
+            val digest = info.getString("sha256")
+            val current = a.packageManager.getPackageInfo(a.packageName,0)
+            a.runOnUiThread {
+                if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                prefs.edit().putLong("last",System.currentTimeMillis()).apply()
+                if (code <= current.longVersionCode) {
+                    if (manual) Toast.makeText(a,"Установлена актуальная версия " + current.versionName,Toast.LENGTH_LONG).show()
+                } else AlertDialog.Builder(a).setTitle("Обновление CarLink")
+                    .setMessage("Версия " + current.versionName + " → 0.1." + code + "\n" + info.optString("notes"))
+                    .setNegativeButton("Позже",null)
+                    .setPositiveButton("Скачать") { _,_ -> download(a,code,digest) }.show()
+            }
+        }
+    }
+
+    private fun download(a: Activity, code: Long, digest: String) {
+        if (!a.packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(a,"Разрешите установку и повторите проверку",Toast.LENGTH_LONG).show()
+            a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:" + a.packageName)))
+            return
+        }
+        Toast.makeText(a,"Загрузка CarLink…",Toast.LENGTH_LONG).show()
+        task(a,false) {
+            val dir = File(a.cacheDir,"updates").apply { mkdirs() }
+            val file = File(dir,"CarLink.apk")
+            val hash = MessageDigest.getInstance("SHA-256")
+            try {
+                stream("CarLink.apk").use { input ->
+                    file.outputStream().use { out ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            hash.update(buffer,0,count)
+                            out.write(buffer,0,count)
+                        }
+                    }
+                }
+                check(hash.digest().joinToString("") { "%02x".format(it) } == digest) { "Не совпадает SHA-256" }
+                val flags = PackageManager.GET_SIGNING_CERTIFICATES
+                val installed = a.packageManager.getPackageInfo(a.packageName,flags)
+                val apk = requireNotNull(a.packageManager.getPackageArchiveInfo(file.absolutePath,flags))
+                check(apk.packageName == a.packageName && apk.longVersionCode == code && code > installed.longVersionCode)
+                val signers = requireNotNull(installed.signingInfo).apkContentsSigners.toSet()
+                check(signers.isNotEmpty() && signers == requireNotNull(apk.signingInfo).apkContentsSigners.toSet())
+                val uri = FileProvider.getUriForFile(a,a.packageName + ".updates",file)
+                a.runOnUiThread {
+                    if (!a.isDestroyed && !a.isFinishing) runCatching {
+                        a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    }.onFailure { Toast.makeText(a,"Установщик недоступен",Toast.LENGTH_LONG).show() }
+                }
+            } catch (e: Exception) { file.delete(); throw e }
+        }
+    }
+}
