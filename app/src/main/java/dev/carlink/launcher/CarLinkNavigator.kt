@@ -107,7 +107,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             runCatching { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
                 ?.takeIf { fresh(it) }?.let(::onLocationChanged)
         } else status.text = "Разрешите точную геолокацию CarLink"
-        if (region == null) status.text = "Импортируйте офлайн-карту OpenStreetMap"
+        if (region == null) status.text = "CarLink Navigator · онлайн-карта"
         speaker = TextToSpeech(context.applicationContext) { code ->
             post {
                 if (isAttachedToWindow && code == TextToSpeech.SUCCESS) {
@@ -130,7 +130,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                 stopRoute()
                 region = installed
                 updateStyle()
-                status.text = if (installed == null) "Импортируйте офлайн-карту" else "Офлайн-карта установлена"
+                status.text = if (installed == null) "CarLink Navigator · онлайн-карта" else "Офлайн-карта установлена"
             }
             postDelayed(this, 1000)
         }
@@ -160,6 +160,23 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private fun collection() = "{\"type\":\"FeatureCollection\",\"features\":[]}"
     private fun updateStyle() {
         val installed = region
+        if (installed == null) {
+            map?.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/liberty")) { loaded ->
+                loaded.addSource(GeoJsonSource("route", collection()))
+                loaded.addSource(GeoJsonSource("gps", collection()))
+                loaded.addLayer(org.maplibre.android.style.layers.LineLayer("carlink-route", "route").withProperties(
+                    org.maplibre.android.style.layers.PropertyFactory.lineColor(Color.rgb(66, 170, 255)),
+                    org.maplibre.android.style.layers.PropertyFactory.lineWidth(6f)))
+                loaded.addLayer(org.maplibre.android.style.layers.CircleLayer("carlink-gps", "gps").withProperties(
+                    org.maplibre.android.style.layers.PropertyFactory.circleColor(Color.rgb(82, 195, 255)),
+                    org.maplibre.android.style.layers.PropertyFactory.circleRadius(8f),
+                    org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor(Color.WHITE),
+                    org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth(2f)))
+                gps?.takeIf(::fresh)?.let(::updatePosition)
+                drawRoute()
+            }
+            return
+        }
         val style = JSONObject("""{"version":8,"sources":{"roads":{"type":"geojson","data":${collection()}},"route":{"type":"geojson","data":${collection()}},"gps":{"type":"geojson","data":${collection()}}},"layers":[{"id":"background","type":"background","paint":{"background-color":"#172631"}},{"id":"land","type":"fill","source":"roads","filter":["==","kind","area"],"paint":{"fill-color":"#293e43","fill-opacity":0.8}},{"id":"water","type":"line","source":"roads","filter":["==","kind","water"],"paint":{"line-color":"#456c80","line-width":2}},{"id":"roads","type":"line","source":"roads","filter":["==","kind","road"],"paint":{"line-color":"#82929a","line-width":["interpolate",["linear"],["zoom"],9,0.5,17,5]}},{"id":"route","type":"line","source":"route","paint":{"line-color":"#42aaff","line-width":6}},{"id":"gps","type":"circle","source":"gps","paint":{"circle-color":"#52c3ff","circle-radius":8,"circle-stroke-color":"#ffffff","circle-stroke-width":2}}]}""")
         if (installed != null) style.getJSONObject("sources").getJSONObject("roads")
             .put("data",android.net.Uri.fromFile(File(installed,"map.geojson")).toString())
