@@ -53,11 +53,12 @@ internal class YandexMediaConnection(private val context: Context) {
                     override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
                         if (!valid()) return
                         val queue = children.firstOrNull {
-                            it.isBrowsable && (isQueue(it.mediaId) ||
+                            it.isBrowsable && (isQueue(it.mediaId.orEmpty()) ||
                                 isQueue(it.description.title?.toString().orEmpty()))
                         }
-                        if (queue != null) {
-                            subscribeQueue(queue.mediaId)
+                        val queueId = queue?.mediaId
+                        if (!queueId.isNullOrBlank()) {
+                            subscribeQueue(queueId)
                         } else {
                             queueParent?.let { runCatching { candidate.unsubscribe(it) } }
                             queueParent = null
