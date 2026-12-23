@@ -205,6 +205,7 @@ public final class Dashboard extends Activity {
                     getSharedPreferences("navigation", 0).edit().putBoolean("yandex", index == 1).apply();
                     ((Button)view).setText(index == 1 ? "Навигатор: Яндекс Навигатор" : "Навигатор: 2ГИС");
                 }).show());
+        action(actions, "Виджеты · Погода Samsung", false, view -> startActivity(new Intent(this, WeatherPicker.class)));
         action(actions, "Разрешения навигатора", false, view -> permissions(mapPackage(this)));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
