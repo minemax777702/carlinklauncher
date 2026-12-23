@@ -1917,9 +1917,16 @@ private class MapsCheck(private val ctx:Context){
     private var interactionSerial=0L
     private var busy=false
     private var again=false
+    private var retriesLeft = 0
+    private var waitingForFirstFrame = false
+    private val retryStartup = Runnable {
+        if (panel.isAttachedToWindow && panel.width > 0) connectMap()
+    }
     private val restart=Runnable{if(panel.isAttachedToWindow && panel.width>0)start()}
     private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
     fun close(){
+        waitingForFirstFrame = false
+        handler.removeCallbacks(retryStartup)
         handler.removeCallbacks(restart)
         handler.removeCallbacks(resize);resizeMap={};recoverSurface={}
         handler.removeCallbacks(mapAreaUpdate);publishMapAreas={};lastGpsAt=0L
@@ -1952,10 +1959,20 @@ private class MapsCheck(private val ctx:Context){
     private fun finish(message:String){
         android.util.Log.i("CarLinkMaps",message)
         loader.visibility=View.GONE;status.visibility=View.VISIBLE;status.text=message
+        val retry = waitingForFirstFrame && retriesLeft > 0 && panel.isAttachedToWindow
         close()
+        if (retry) {
+            retriesLeft--
+            handler.postDelayed(retryStartup, 1800L)
+        }
     }
     fun start(){
+        retriesLeft = 2
+        connectMap()
+    }
+    private fun connectMap(){
         close()
+        waitingForFirstFrame = true
         startPhoneLocation()
         val provider="2ГИС"
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
@@ -2128,6 +2145,7 @@ private class MapsCheck(private val ctx:Context){
                                                 loader.visibility=View.VISIBLE
                                                 return@use
                                             }
+                                            waitingForFirstFrame = false
                                             frameSerial++
                                             frameFingerprint=mapContentFingerprint(target)
                                             if(awaitingRouteFrame){
@@ -2317,6 +2335,12 @@ private class MapsCheck(private val ctx:Context){
         try{
             if(ctx.bindService(intent,client,Context.BIND_AUTO_CREATE)){
                 connection=client
+                val initialFrame = frameSerial
+                handler.postDelayed({
+                    if (connection === client && waitingForFirstFrame && frameSerial == initialFrame) {
+                        recoverSurface(true)
+                    }
+                }, 6000L)
                 handler.postDelayed(timeout,12000)
             }else finish("Android не подключил сервис: $provider")
         }catch(e:Exception){finish("Подключение: "+e.message)}
