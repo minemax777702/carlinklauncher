@@ -1471,8 +1471,16 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         refreshPlaybackMode(shuffleButton,"shuffle",state,wide)
         refreshPlaybackMode(repeatButton,"repeat",state,wide)
         sizePlaybackButtons()
-        waveButton.visibility=if(wide)VISIBLE else GONE
-        libraryButton.visibility=if(wide)VISIBLE else GONE
+        val canPlayLibrary=session!=null &&
+            mediaConnection.controller?.sessionToken==session.sessionToken &&
+            ((state?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)!=0L
+        val canStartWave=session!=null && (waveAction(state)!=null ||
+            (canPlayLibrary && !mediaConnection.wave?.mediaId.isNullOrBlank()))
+        val canOpenPlaylists=canPlayLibrary && mediaConnection.playlists.any {
+            !it.mediaId.isNullOrBlank() && (it.isPlayable || it.isBrowsable)
+        }
+        waveButton.visibility=if(wide && canStartWave)VISIBLE else GONE
+        libraryButton.visibility=if(wide && canOpenPlaylists)VISIBLE else GONE
         additionalControls.visibility=GONE
         updateQueueVisibility()
         if(wide && queueExpanded)refreshMediaQueue(session,state)
