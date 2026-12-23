@@ -1537,6 +1537,14 @@ private class MapsCheck(private val ctx:Context){
         }
         menu.addView(line,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=mp(6)})
     }
+    private var historyExpanded = false
+
+    private fun toggleHistory() {
+        historyExpanded = !historyExpanded
+        scroll.scrollTo(0, 0)
+        redrawChoices()
+    }
+
     private fun render(wrapper:TemplateWrapper){
         val t=wrapper.template
         renderedTemplate=wrapper
@@ -1860,7 +1868,22 @@ private class MapsCheck(private val ctx:Context){
             handler.removeCallbacks(clearSearchWaiting)
         }
         val listsSeen=providerIdentitySet<ItemList>()
-        fun renderList(list:ItemList){
+        var historyShown = false
+        fun renderList(list:ItemList, sectionTitle:Any?=null){
+            val heading = listOfNotNull(sectionTitle,read(content,"getTitle"),read(read(content,"getHeader"),"getTitle")).joinToString(" ")
+            val history = !routePreview && search==null && !addressOnly && navigate==null &&
+                list.onSelectedDelegate==null && list.items.isNotEmpty() &&
+                list.items.all { it is Row && it.toggle==null } &&
+                (Regex("последн|недавн|история поездок|recent",RegexOption.IGNORE_CASE).containsMatchIn(heading) ||
+                    (mapScreen && !hasBack && !activeNavigation && heading.isBlank() && sectionTitle==null))
+            if(history){
+                if(!historyShown) key(menu,if(historyExpanded) "Свернуть маршруты ▲" else "Последние маршруты ▼"){toggleHistory()}
+                historyShown=true
+                if(!historyExpanded){
+                    listsSeen.add(list)
+                    return
+                }
+            }else if(sectionTitle!=null) note(sectionTitle)
             if(search!=null && searchDispatch.hasPendingChange())return
             if(!listsSeen.add(list))return
             val ordinal=listsSeen.size
@@ -1928,15 +1951,15 @@ private class MapsCheck(private val ctx:Context){
             }
         }
         for(name in listOf("getSingleList","getItemList","getRouteList","getPlaceList")){
-            (read(content,name) as? ItemList)?.let(::renderList)
+            (read(content,name) as? ItemList)?.let { renderList(it) }
         }
         (read(content,"getSectionedLists") as? List<*>)?.forEach{section->
             val items=read(section,"getItemList") as? ItemList
             if(items!=null && !listsSeen.contains(items)){
-                note(read(section,"getHeader"))
-                renderList(items)
+                renderList(items,read(section,"getHeader"))
             }
         }
+        if(!historyShown) historyExpanded=false
         scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
         if(!hasBack)key(controls,"‹"){goBack()}
         layoutOverlays()
