@@ -80,13 +80,54 @@ class NavigatorImportActivity : Activity() {
         val regions = NavigatorPackages.saved(this)
         val labels = regions.map { runCatching { File(it, "label.txt").readText() }.getOrDefault(it.name) }
         android.app.AlertDialog.Builder(this).setTitle("Офлайн-регионы")
-            .setItems((labels + listOf("Скачать пакет по ссылке", "Импортировать файл")).toTypedArray()) { _, index ->
+            .setItems((labels + listOf("Каталог регионов", "Скачать пакет по ссылке", "Импортировать файл")).toTypedArray()) { _, index ->
                 when {
                     index < regions.size -> { NavigatorPackages.select(this, regions[index]); finish() }
-                    index == regions.size -> downloadDialog()
+                    index == regions.size -> showCatalog()
+                    index == regions.size + 1 -> downloadDialog()
                     else -> importFile()
                 }
             }.setNegativeButton("Закрыть") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+    }
+
+    private fun showCatalog() {
+        val progress = android.app.ProgressDialog.show(this, "Офлайн-регионы", "Загрузка каталога…", true, false)
+        Thread {
+            val result = runCatching {
+                val connection = java.net.URL("https://api.github.com/repos/minemax777702/carlinklauncher/releases/tags/navigator-regions").openConnection() as javax.net.ssl.HttpsURLConnection
+                try {
+                    connection.connectTimeout = 10000
+                    connection.readTimeout = 15000
+                    connection.setRequestProperty("Accept", "application/vnd.github+json")
+                    connection.setRequestProperty("User-Agent", "CarLinkNavigator")
+                    val assets = connection.inputStream.bufferedReader().use { org.json.JSONObject(it.readText()).getJSONArray("assets") }
+                    buildList {
+                        for (index in 0 until assets.length()) {
+                            val asset = assets.getJSONObject(index)
+                            val name = asset.getString("name")
+                            val url = asset.getString("browser_download_url")
+                            if (name.endsWith(".carlink.zip") && url.startsWith("https://github.com/minemax777702/carlinklauncher/releases/download/")) {
+                                add(Triple(name.removeSuffix(".carlink.zip"), url, asset.getLong("size")))
+                            }
+                        }
+                    }
+                } finally { connection.disconnect() }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                progress.dismiss()
+                val entries = result.getOrDefault(emptyList())
+                if (entries.isEmpty()) {
+                    Toast.makeText(this, "Нет доступных регионов или каталог недоступен", Toast.LENGTH_LONG).show()
+                    showRegions()
+                } else {
+                    android.app.AlertDialog.Builder(this).setTitle("Скачать регион")
+                        .setItems(entries.map { (name, _, size) -> name + " · " + (size / 1048576.0).let { String.format(java.util.Locale.ROOT, "%.1f МБ", it) } }.toTypedArray()) { _, index ->
+                            download(entries[index].second)
+                        }.setNegativeButton("Назад") { _, _ -> showRegions() }.show()
+                }
+            }
+        }.start()
     }
 
     private fun downloadDialog() {
