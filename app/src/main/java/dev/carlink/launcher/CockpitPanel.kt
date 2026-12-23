@@ -114,6 +114,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         typeface=Typeface.DEFAULT_BOLD
         maxLines=1
     }
+    private var queueExpanded=true
+    private val queueToggle=button("list","Свернуть очередь"){queueExpanded=!queueExpanded;updateQueueVisibility()}.apply{
+        visibility=GONE
+        background=rounded(0x24ffffff,10)
+    }
     private val libraryButton=button("list-music","Плейлисты"){showMediaLibrary()}.apply{
         visibility=GONE
         scaleType=ImageView.ScaleType.CENTER_INSIDE
@@ -140,9 +145,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             },LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(8)})
             addView(queueHeading,LayoutParams(0,-2,1f))
             addView(queueCount,LayoutParams(-2,-2))
-            addView(libraryButton,LayoutParams(dp(42),dp(36)).apply{marginStart=dp(8)})
+
         },LayoutParams(-1,-2))
-        addView(waveButton,LayoutParams(-1,dp(42)).apply{topMargin=dp(8)})
+
         addView(queueScroll,LayoutParams(-1,0,1f).apply{topMargin=dp(12)})
     }
     private fun sizePlaybackButtons(){
@@ -1129,7 +1134,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         body.gravity=Gravity.TOP
         playerColumn.layoutParams=LayoutParams(0,-1,if(wide)0.51f else 1f)
         queuePanel.layoutParams=LayoutParams(0,-1,0.49f).apply{marginStart=dp(18)}
-        queuePanel.visibility=if(wide)VISIBLE else GONE
+        updateQueueVisibility(value)
         for(t in listOf(musicTitle,artist)) t.gravity=Gravity.CENTER
         dockPage = value
         updateDock()
@@ -1190,6 +1195,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             mediaRow.addView(appIcon(MusicAccess.MUSIC), LayoutParams(dp(32), dp(32)))
             mediaRow.addView(label("Яндекс Музыка", 15f, muted), LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            mediaRow.addView(View(context),LayoutParams(0,1,1f))
+            mediaRow.addView(waveButton,LayoutParams(dp(110),dp(40)).apply{marginEnd=dp(8)})
+            mediaRow.addView(libraryButton,LayoutParams(dp(42),dp(40)).apply{marginEnd=dp(8)})
+            mediaRow.addView(queueToggle,LayoutParams(dp(42),dp(40)))
             musicCard.addView(mediaRow)
             artwork.scaleType = ImageView.ScaleType.FIT_CENTER
             artwork.clipToOutline = true
@@ -1409,6 +1418,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
+    private fun updateQueueVisibility(page:Int=dockPage){
+        val wide=page==2
+        queuePanel.visibility=if(wide && queueExpanded)VISIBLE else GONE
+        queueToggle.visibility=if(wide)VISIBLE else GONE
+        queueToggle.contentDescription=if(queueExpanded)"Свернуть очередь" else "Развернуть очередь"
+        queueToggle.setColorFilter(if(queueExpanded)accent else ink)
+    }
+
     private fun refreshAdditionalMedia(session:MediaController?,state:PlaybackState?){
         val customFavorite=favoriteAction(state)
         val ratingType=if(supportsRating(session,state))session?.ratingType else null
@@ -1424,62 +1441,19 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             sizePlaybackButtons()
         }
         favorite.contentDescription=if(selected)"Убрать лайк" else "Нравится"
-        favorite.setColorFilter(if(selected)0xffff7799.toInt() else Color.WHITE)
+        favorite.setColorFilter(Color.WHITE)
+        if(favorite.isSelected!=selected || favorite.tag!="favorite-styled"){
+            favorite.isSelected=selected
+            favorite.tag="favorite-styled"
+            favorite.background=rounded(if(selected)0xffe32659.toInt() else 0xdd101820.toInt(),14)
+            favorite.setImageDrawable(Lucide("heart",dp(26),selected))
+        }
         val wide=dockPage==2
-        val browserMatches=session!=null && mediaConnection.controller?.sessionToken==session.sessionToken
-        val canPlayId=(state?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID!=0L
-        waveButton.visibility=if(waveAction(state)!=null || (browserMatches && canPlayId && mediaConnection.wave?.mediaId!=null))VISIBLE else GONE
-        libraryButton.visibility=if(browserMatches && mediaConnection.playlists.isNotEmpty())VISIBLE else GONE
-        if(!wide){
-            additionalControls.visibility=GONE
-            queuePanel.visibility=GONE
-            return
-        }
-        val flags=state?.actions ?: 0L
-        val commands=mutableListOf<ExtraMediaCommand>()
-        fun standard(flag:Long,id:String,title:String,icon:String){
-            if(flags and flag!=0L)commands.add(ExtraMediaCommand(id,title,icon))
-        }
-        standard(PlaybackState.ACTION_REWIND,"rewind","Назад по треку","rewind")
-        standard(PlaybackState.ACTION_FAST_FORWARD,"forward","Вперёд по треку","fast-forward")
-        standard(PlaybackState.ACTION_STOP,"stop","Стоп","square")
-        if(android.os.Build.VERSION.SDK_INT>=29)
-            standard(PlaybackState.ACTION_SET_PLAYBACK_SPEED,"speed","Скорость","gauge")
-        if(ratingType==Rating.RATING_THUMB_UP_DOWN)
-            commands.add(ExtraMediaCommand("dislike","Не нравится","heart-off"))
-        if(ratingType in listOf(Rating.RATING_3_STARS,Rating.RATING_4_STARS,Rating.RATING_5_STARS,Rating.RATING_PERCENTAGE))
-            commands.add(ExtraMediaCommand("rating","Оценить","star"))
-        for(action in state?.customActions.orEmpty().distinctBy{it.action}){
-            if(action.action==customFavorite?.action || action.action==waveAction(state)?.action)continue
-            commands.add(ExtraMediaCommand("custom:"+action.action,action.name.toString(),customIcon(action)))
-        }
-        if(commands!=extraCommandSnapshot){
-            extraCommandSnapshot=commands.toList()
-            additionalButtons.removeAllViews()
-            for(command in commands){
-                val title=when(command.id){
-                    "rewind" -> "Назад по треку"
-                    "forward" -> "Вперёд по треку"
-                    else -> command.title
-                }
-                val item=ImageButton(context).apply{
-                    setImageDrawable(Lucide(command.icon,dp(23)))
-                    scaleType=ImageView.ScaleType.FIT_CENTER
-                    setColorFilter(ink)
-                    background=playerButtonBackground(false)
-                    setPadding(dp(10),dp(9),dp(10),dp(9))
-                    contentDescription=title
-                    if(android.os.Build.VERSION.SDK_INT>=26)tooltipText=title
-                    isFocusable=true
-                    setOnClickListener{executeExtraMedia(command.id,this)}
-                }
-                additionalButtons.addView(item,LayoutParams(dp(45),-1).apply{
-                    marginStart=dp(3);marginEnd=dp(3)
-                })
-            }
-        }
-        additionalControls.visibility=if(commands.isEmpty())GONE else VISIBLE
-        refreshMediaQueue(session,state)
+        waveButton.visibility=if(wide)VISIBLE else GONE
+        libraryButton.visibility=if(wide)VISIBLE else GONE
+        additionalControls.visibility=GONE
+        updateQueueVisibility()
+        if(wide && queueExpanded)refreshMediaQueue(session,state)
     }
 
     private fun waveAction(state:PlaybackState?):PlaybackState.CustomAction? =
@@ -1488,15 +1462,17 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
 
     private fun startWave(){
-        val session=controller ?: return
+        val session=controller ?: run{openMusicForSelection("Моя волна");return}
         val state=session.playbackState
         val action=waveAction(state)
         if(action!=null){
             runCatching{session.transportControls.sendCustomAction(action,null)}
             return
         }
-        val id=mediaConnection.wave?.mediaId ?: return
-        playLibraryItem(session,id)
+        val id=mediaConnection.wave?.mediaId
+        if(id!=null && mediaConnection.controller?.sessionToken==session.sessionToken &&
+            (state?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID!=0L)playLibraryItem(session,id)
+        else openMusicForSelection("Моя волна")
     }
 
     private fun playLibraryItem(session:MediaController,id:String){
@@ -1506,11 +1482,24 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         runCatching{session.transportControls.playFromMediaId(id,null)}
     }
 
+    private fun openMusicForSelection(title:String){
+        val intent=context.packageManager.getLaunchIntentForPackage(MusicAccess.MUSIC)
+        if(intent==null){
+            Toast.makeText(context,"Яндекс Музыка недоступна",Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(context,"Выберите «"+title+"» в Яндекс Музыке",Toast.LENGTH_SHORT).show()
+        launch(intent)
+    }
+
     private fun showMediaLibrary(){
-        val session=controller ?: return
-        if(mediaConnection.controller?.sessionToken!=session.sessionToken)return
+        val session=controller ?: run{openMusicForSelection("Плейлисты");return}
+        if(mediaConnection.controller?.sessionToken!=session.sessionToken ||
+            (session.playbackState?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID==0L){
+            openMusicForSelection("Плейлисты");return
+        }
         val items=mediaConnection.playlists.toList()
-        if(items.isEmpty())return
+        if(items.isEmpty()){openMusicForSelection("Плейлисты");return}
         val popup=PopupMenu(context,libraryButton)
         items.forEachIndexed{index,item->
             popup.menu.add(0,index,index,item.description.title?.toString() ?: "Плейлист")
@@ -1658,7 +1647,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val flags=state?.actions ?: 0L
         val canSkip=if(useBrowser)flags and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID!=0L
             else flags and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
-        queuePanel.visibility=VISIBLE
+        updateQueueVisibility()
         queueCount.text=if(sourceCount>0)sourceCount.toString() else ""
         if(tracks==queueSnapshot && trackArt==queueArtSnapshot && status==queueStatus && token==queueSession && canSkip==queueCanSkip)return
         val sameSession=queueSession==token
@@ -1826,10 +1815,10 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 */
-internal class Lucide(name:String,private val size:Int):android.graphics.drawable.Drawable(){
+internal class Lucide(name:String,private val size:Int,filled:Boolean=false):android.graphics.drawable.Drawable(){
     private val path=androidx.core.graphics.PathParser.createPathFromPathData(paths.getValue(name))!!
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
-        color=Color.WHITE; style=Paint.Style.STROKE; strokeWidth=2f
+        color=Color.WHITE; style=if(filled)Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE; strokeWidth=2f
         strokeCap=Paint.Cap.ROUND; strokeJoin=Paint.Join.ROUND
     }
     override fun draw(canvas:Canvas){
