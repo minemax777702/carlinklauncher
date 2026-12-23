@@ -2242,7 +2242,24 @@ private class MapsCheck(private val ctx:Context){
             handler.postDelayed(retryStartup, 1800L)
         }
     }
+    private var lastWarmup = -60000L
+
+    private fun warmUpMapsBehind(){
+        val now = android.os.SystemClock.elapsedRealtime()
+        if(now-lastWarmup < 60000L) return
+        val launch = ctx.packageManager.getLaunchIntentForPackage("ru.dublgis.dgismobile") ?: return
+        lastWarmup = now
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+            Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        try {
+            ctx.startActivity(launch,android.app.ActivityOptions.makeTaskLaunchBehind().toBundle())
+        } catch(error:Exception){
+            android.util.Log.w("CarLinkMaps","Фоновый запуск 2ГИС отклонён",error)
+        }
+    }
+
     fun start(){
+        warmUpMapsBehind()
         retriesLeft = 2
         connectMap()
     }
