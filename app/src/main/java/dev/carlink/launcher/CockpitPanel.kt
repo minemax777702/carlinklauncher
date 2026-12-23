@@ -96,7 +96,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         addView(previous,LayoutParams(dp(52),dp(52)))
         addView(play,LayoutParams(dp(66),dp(66)).apply{marginStart=dp(12);marginEnd=dp(12)})
         addView(next,LayoutParams(dp(52),dp(52)))
-        addView(favorite,LayoutParams(dp(52),dp(52)).apply{marginStart=dp(10)})
+
         addOnLayoutChangeListener { _,left,_,right,_,oldLeft,_,oldRight,_ ->
             if(right-left!=oldRight-oldLeft) sizePlaybackButtons()
         }
@@ -114,6 +114,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         typeface=Typeface.DEFAULT_BOLD
         maxLines=1
     }
+    private val libraryButton=button("list-music","Плейлисты"){showMediaLibrary()}.apply{
+        visibility=GONE
+        scaleType=ImageView.ScaleType.CENTER_INSIDE
+        background=rounded(0x24ffffff,10)
+    }
+    private val waveButton=control("Моя волна"){startWave()}.apply{visibility=GONE}
     private val queueCount=label("",13f,muted).apply { maxLines=1 }
     private val queueRows=vertical().apply { gravity=Gravity.TOP }
     private val queueScroll=ScrollView(context).apply {
@@ -134,13 +140,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             },LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(8)})
             addView(queueHeading,LayoutParams(0,-2,1f))
             addView(queueCount,LayoutParams(-2,-2))
+            addView(libraryButton,LayoutParams(dp(42),dp(36)).apply{marginStart=dp(8)})
         },LayoutParams(-1,-2))
+        addView(waveButton,LayoutParams(-1,dp(42)).apply{topMargin=dp(8)})
         addView(queueScroll,LayoutParams(-1,0,1f).apply{topMargin=dp(12)})
     }
     private fun sizePlaybackButtons(){
         val available=playbackControls.width
         if(available<=0)return
-        val hasFavorite=favorite.visibility==VISIBLE
+        val hasFavorite=false
         val desired=dp(if(hasFavorite)292 else 196).coerceAtLeast(1)
         val factor=minOf(1f,available.toFloat()/desired)
         fun size(view:ImageButton,diameter:Int,padding:Int,margin:Int){
@@ -160,7 +168,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         size(previous,52,13,4)
         size(play,60,15,4)
         size(next,52,13,4)
-        size(favorite,44,11,4)
+
         val spacerWidth=if(hasFavorite)(dp(52)*factor).toInt() else 0
         val spacerParams=playbackSpacer.layoutParams as LayoutParams
         if(spacerParams.width!=spacerWidth){
@@ -992,9 +1000,18 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         playerColumn.addView(cover,LayoutParams(-1,0,1f))
         playerColumn.addView(details,LayoutParams(-1,-2).apply{topMargin=dp(6)})
         cover.addView(artwork,FrameLayout.LayoutParams(1,1,Gravity.CENTER))
+        cover.addView(favorite,FrameLayout.LayoutParams(dp(42),dp(42),Gravity.TOP or Gravity.END))
         cover.addOnLayoutChangeListener { v,_,_,_,_,_,_,_,_ ->
             val size=minOf(v.width,v.height)
             if(size>0 && artwork.layoutParams.width!=size) artwork.layoutParams=FrameLayout.LayoutParams(size,size,Gravity.CENTER)
+            if(size>0){
+                val params=favorite.layoutParams as FrameLayout.LayoutParams
+                val top=(v.height-size)/2+dp(8)
+                val end=(v.width-size)/2+dp(8)
+                if(params.topMargin!=top || params.marginEnd!=end){
+                    params.topMargin=top;params.marginEnd=end;favorite.layoutParams=params
+                }
+            }
         }
         details.addView(musicTitle); details.addView(artist)
         showPage(0)
@@ -1409,6 +1426,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         favorite.contentDescription=if(selected)"Убрать лайк" else "Нравится"
         favorite.setColorFilter(if(selected)0xffff7799.toInt() else Color.WHITE)
         val wide=dockPage==2
+        val browserMatches=session!=null && mediaConnection.controller?.sessionToken==session.sessionToken
+        val canPlayId=(state?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID!=0L
+        waveButton.visibility=if(waveAction(state)!=null || (browserMatches && canPlayId && mediaConnection.wave?.mediaId!=null))VISIBLE else GONE
+        libraryButton.visibility=if(browserMatches && mediaConnection.playlists.isNotEmpty())VISIBLE else GONE
         if(!wide){
             additionalControls.visibility=GONE
             queuePanel.visibility=GONE
@@ -1429,7 +1450,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if(ratingType in listOf(Rating.RATING_3_STARS,Rating.RATING_4_STARS,Rating.RATING_5_STARS,Rating.RATING_PERCENTAGE))
             commands.add(ExtraMediaCommand("rating","Оценить","star"))
         for(action in state?.customActions.orEmpty().distinctBy{it.action}){
-            if(action.action==customFavorite?.action)continue
+            if(action.action==customFavorite?.action || action.action==waveAction(state)?.action)continue
             commands.add(ExtraMediaCommand("custom:"+action.action,action.name.toString(),customIcon(action)))
         }
         if(commands!=extraCommandSnapshot){
@@ -1459,6 +1480,63 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         additionalControls.visibility=if(commands.isEmpty())GONE else VISIBLE
         refreshMediaQueue(session,state)
+    }
+
+    private fun waveAction(state:PlaybackState?):PlaybackState.CustomAction? =
+        state?.customActions.orEmpty().firstOrNull {
+            actionWords(it.name.toString()) in setOf("моя волна","запустить мою волну","my wave","start my wave")
+        }
+
+    private fun startWave(){
+        val session=controller ?: return
+        val state=session.playbackState
+        val action=waveAction(state)
+        if(action!=null){
+            runCatching{session.transportControls.sendCustomAction(action,null)}
+            return
+        }
+        val id=mediaConnection.wave?.mediaId ?: return
+        playLibraryItem(session,id)
+    }
+
+    private fun playLibraryItem(session:MediaController,id:String){
+        if(controller?.sessionToken!=session.sessionToken ||
+            mediaConnection.controller?.sessionToken!=session.sessionToken ||
+            (session.playbackState?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID==0L)return
+        runCatching{session.transportControls.playFromMediaId(id,null)}
+    }
+
+    private fun showMediaLibrary(){
+        val session=controller ?: return
+        if(mediaConnection.controller?.sessionToken!=session.sessionToken)return
+        val items=mediaConnection.playlists.toList()
+        if(items.isEmpty())return
+        val popup=PopupMenu(context,libraryButton)
+        items.forEachIndexed{index,item->
+            popup.menu.add(0,index,index,item.description.title?.toString() ?: "Плейлист")
+        }
+        popup.setOnMenuItemClickListener{ selected ->
+            val item=items.getOrNull(selected.itemId)
+            val id=item?.mediaId
+            if(item!=null && id!=null){
+                if(item.isPlayable)playLibraryItem(session,id)
+                else mediaConnection.openPlaylist(id){tracks->
+                    if(controller?.sessionToken==session.sessionToken && tracks.isNotEmpty()){
+                        val trackMenu=PopupMenu(context,libraryButton)
+                        tracks.forEachIndexed{index,track->
+                            trackMenu.menu.add(0,index,index,track.description.title?.toString() ?: "Трек")
+                        }
+                        trackMenu.setOnMenuItemClickListener{choice->
+                            tracks.getOrNull(choice.itemId)?.mediaId?.let{playLibraryItem(session,it)}
+                            true
+                        }
+                        trackMenu.show()
+                    }
+                }
+            }
+            true
+        }
+        popup.show()
     }
 
     private fun executeExtraMedia(id:String,anchor:View){
@@ -1834,6 +1912,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "fast-forward" to "M2 5l9 7-9 7V5Z M13 5l9 7-9 7V5Z",
             "square" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
             "star" to "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z",
+            "list-music" to "M3 6h12 M3 10h12 M3 14h8 M17 18V8l5-2v10 M13 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0 M18 16a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
             "audio-lines" to "M2 10v4 M6 6v12 M10 3v18 M14 8v8 M18 5v14 M22 10v4",
             "play" to "M6 3 20 12 6 21 6 3Z",
             "pause" to "M7 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z M15 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z"
