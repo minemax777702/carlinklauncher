@@ -360,9 +360,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             toggleApps()
         }
         option(connections,"Включить 2ГИС","map"){
-            context.getSharedPreferences("navigation",0).edit().putBoolean("yandex",false).apply()
+            val prefs=context.getSharedPreferences("navigation",0)
             home()
-            hostCheck.start()
+            if(prefs.getBoolean("yandex",false))prefs.edit().putBoolean("yandex",false).apply()
+            else hostCheck.start()
         }
         option(connections,"Переподключить","map"){home();hostCheck.start()}
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
@@ -1197,8 +1198,8 @@ private class MapsCheck(private val ctx:Context){
         }
         picture.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->updateMapMatrix()}
         addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
-            override fun onViewAttachedToWindow(v:View){schedule()}
-            override fun onViewDetachedFromWindow(v:View){close()}
+            override fun onViewAttachedToWindow(v:View){navigatorPrefs.registerOnSharedPreferenceChangeListener(navigatorChange);schedule()}
+            override fun onViewDetachedFromWindow(v:View){navigatorPrefs.unregisterOnSharedPreferenceChangeListener(navigatorChange);close()}
         })
     }
     private val routeCard=LinearLayout(ctx).apply{
@@ -2244,9 +2245,15 @@ private class MapsCheck(private val ctx:Context){
     private val retryStartup = Runnable {
         if (panel.isAttachedToWindow && panel.width > 0) connectMap()
     }
+    private val navigatorPrefs by lazy { ctx.getSharedPreferences("navigation",0) }
+    private val navigatorChange=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
+        if(key=="yandex" && panel.isAttachedToWindow)start()
+    }
+    private val bindAfterLaunch=Runnable{if(panel.isAttachedToWindow)connectMap()}
     private val restart=Runnable{if(panel.isAttachedToWindow && panel.width>0)start()}
     private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
     fun close(){
+        handler.removeCallbacks(bindAfterLaunch)
         waitingForFirstFrame = false
         handler.removeCallbacks(retryStartup)
         handler.removeCallbacks(restart)
@@ -2289,8 +2296,10 @@ private class MapsCheck(private val ctx:Context){
         }
     }
     fun start(){
+        close()
         retriesLeft = 2
-        connectMap()
+        Dashboard.requestNavigator(panel.rootView)
+        handler.postDelayed(bindAfterLaunch,1200L)
     }
     private fun connectMap(){
         close()
