@@ -1031,9 +1031,12 @@ private class MapsCheck(private val ctx:Context){
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24f)
         maxLines=3
     }
+    private fun localizeArrival(text: String): String =
+        text.replace(Regex("""(?i)\barrival\s+(?:in|at)\s+(?=\d{1,2}:\d{2}\b)"""), "прибытие в ")
+
     private fun rowText(value: androidx.car.app.model.CarText?): String {
         val raw = value?.toCharSequence() ?: return ""
-        if (raw !is android.text.Spanned) return raw.toString().trim()
+        if (raw !is android.text.Spanned) return localizeArrival(raw.toString().trim())
         val result = StringBuilder(raw.toString())
         var boundary = raw.length
         val spans = raw.getSpans(0, raw.length, Any::class.java)
@@ -1056,7 +1059,7 @@ private class MapsCheck(private val ctx:Context){
             result.replace(start, end, " $label ")
             boundary = start
         }
-        return result.toString().replace(Regex(" +"), " ").trim()
+        return localizeArrival(result.toString().replace(Regex(" +"), " ").trim())
     }
     private fun formatDistance(distance:Distance?):String?{
         if(distance==null)return null
@@ -1725,6 +1728,7 @@ private class MapsCheck(private val ctx:Context){
                     val value=choice?.value ?: actual
                     checkableRow(title,value==1,row.isEnabled && toggle.isEnabled && (choice?.acknowledged!=false),false){
                         val target=1-value
+                        android.util.Log.i("CarLinkMaps","Переключатель: $title → $target")
                         choose(key,target){toggle.onCheckedChangeDelegate.sendCheckedChange(target==1,it)}
                     }
                 }
@@ -1733,6 +1737,7 @@ private class MapsCheck(private val ctx:Context){
                     val choice=providerChoices.get(key,list.selectedIndex)
                     val selected=choice?.value ?: list.selectedIndex
                     checkableRow(title,selected==index,row.isEnabled && choice?.acknowledged!=false,true){
+                        android.util.Log.i("CarLinkMaps","Выбран пункт $index: $title")
                         choose(key,index){selection.sendSelected(index,it)}
                     }
                 }
