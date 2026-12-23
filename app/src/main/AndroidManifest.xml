@@ -19,8 +19,8 @@
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <queries>
   <package android:name="ru.dublgis.dgismobile"/>
-  <package android:name="ru.yandex.yandexnavi"/>
   <package android:name="ru.yandex.music"/>
+  <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
  </queries>
  <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="CarLink" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
   <provider android:name="androidx.core.content.FileProvider" android:authorities="dev.carlink.launcher.updates" android:exported="false" android:grantUriPermissions="true">
@@ -33,15 +33,16 @@
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
   </activity>
+  <activity android:name=".NavigatorImportActivity" android:exported="false"/>
   <activity android:name=".Dashboard$SignalPermission" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name=".CarPreviewActivity" android:exported="false" android:screenOrientation="landscape"/>
   <activity android:name=".WifiLinkActivity" android:exported="false"/>
   <service android:name=".EmulatorLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
-  <service android:name=".WifiLinkService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+  <service android:name=".WifiLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
   <service android:name=".NowPlayingService" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
    <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
   </service>
-  <service android:name=".UsbLinkService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+  <service android:name=".UsbLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
   <activity android:name=".UsbProbe" android:exported="true" android:screenOrientation="landscape">
    <intent-filter><action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/></intent-filter>
    <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/accessory_filter"/>
@@ -51,3 +52,4 @@
   <receiver android:name=".NotificationTestReplyReceiver" android:exported="false"/>
   </application>
 </manifest>
+

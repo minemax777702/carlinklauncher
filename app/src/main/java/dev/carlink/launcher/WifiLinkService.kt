@@ -33,7 +33,15 @@ class WifiLinkService : Service(), WirelessLink.Listener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
         if (intent?.action == "stop") { getSharedPreferences("wireless", MODE_PRIVATE).edit().putBoolean("enabled", false).apply(); stopSelf(); return START_NOT_STICKY }
-        startForeground(10930, notification("Поиск ГУ"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        run {
+            val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            val location = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            try {
+                startForeground(10930, notification("Поиск ГУ"), base or if (location) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+            } catch (_: SecurityException) {
+                startForeground(10930, notification("Поиск ГУ"), base)
+            }
+        }
         if (!wake.isHeld) wake.acquire()
         active = true
         stopService(Intent(this, UsbLinkService::class.java))
@@ -183,3 +191,4 @@ class WifiLinkService : Service(), WirelessLink.Listener {
             private set
     }
 }
+

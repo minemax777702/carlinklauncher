@@ -60,8 +60,11 @@ public final class Dashboard extends Activity {
         }
     }
     public static String mapPackage(Context context) {
-        return context.getSharedPreferences("navigation", 0).getBoolean("yandex", false)
-                ? "ru.yandex.yandexnavi" : "ru.dublgis.dgismobile";
+        return context.getSharedPreferences("navigation", 0).getBoolean("external_2gis", false)
+                ? "ru.dublgis.dgismobile" : context.getPackageName();
+    }
+    public static boolean usesExternalMap(Context context) {
+        return "ru.dublgis.dgismobile".equals(mapPackage(context));
     }
     private static java.lang.ref.WeakReference<View> pendingMapPanel = new java.lang.ref.WeakReference<>(null);
 
@@ -73,7 +76,7 @@ public final class Dashboard extends Activity {
 
     private static void launchPendingMap() {
         View panel = pendingMapPanel.get();
-        if (panel == null || !panel.isAttachedToWindow() || !panel.isShown()) return;
+        if (panel == null || !panel.isAttachedToWindow() || !panel.isShown() || !usesExternalMap(panel.getContext())) return;
         Context phone = panel.getContext().getApplicationContext();
         android.app.KeyguardManager lock = phone.getSystemService(android.app.KeyguardManager.class);
         if (lock != null && lock.isKeyguardLocked()) return;
@@ -199,21 +202,25 @@ public final class Dashboard extends Activity {
                 view -> startActivity(new Intent(this, SignalPermission.class)));
         action(actions, updateButtonTitle(), false, view -> Updates.INSTANCE.check(this, true));
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
-        action(actions, "Навигатор: " + (mapPackage(this).equals("ru.yandex.yandexnavi") ? "Яндекс Навигатор" : "2ГИС"), false, view ->
+        action(actions, "Навигатор: " + (usesExternalMap(this) ? "2ГИС" : "CarLink Navigator"), false, view ->
             new android.app.AlertDialog.Builder(this).setTitle("Навигатор")
-                .setItems(new String[]{"2ГИС", "Яндекс Навигатор"}, (dialog, index) -> {
-                    String pkg = index == 1 ? "ru.yandex.yandexnavi" : "ru.dublgis.dgismobile";
-                    if (getPackageManager().getLaunchIntentForPackage(pkg) == null) {
-                        android.widget.Toast.makeText(this, "Приложение не установлено или отключено", android.widget.Toast.LENGTH_LONG).show();
+                .setItems(new String[]{"CarLink Navigator", "2ГИС"}, (dialog, index) -> {
+                    if (index == 1 && getPackageManager().getLaunchIntentForPackage("ru.dublgis.dgismobile") == null) {
+                        android.widget.Toast.makeText(this, "2ГИС не установлен", android.widget.Toast.LENGTH_LONG).show();
                         return;
                     }
-                    getSharedPreferences("navigation", 0).edit().putBoolean("yandex", index == 1).apply();
-                    ((Button)view).setText(index == 1 ? "Навигатор: Яндекс Навигатор" : "Навигатор: 2ГИС");
+                    getSharedPreferences("navigation", 0).edit().putBoolean("external_2gis", index == 1).apply();
+                    ((Button)view).setText(index == 1 ? "Навигатор: 2ГИС" : "Навигатор: CarLink Navigator");
                 }).show());
+        action(actions, "Импорт офлайн-карты", false, view ->
+            startActivity(new Intent(this, NavigatorImportActivity.class)));
         if (getSharedPreferences("weather_widget", 0).contains("id")) {
             new android.appwidget.AppWidgetHost(this, 7702).deleteHost();
             getSharedPreferences("weather_widget", 0).edit().clear().apply();
         }
+        action(actions, "Разрешить геолокацию CarLink", false, view ->
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION}, 74));
         action(actions, "Разрешения навигатора", false, view -> permissions(mapPackage(this)));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
@@ -303,3 +310,4 @@ public final class Dashboard extends Activity {
         if (panel instanceof CockpitPanel cockpit) cockpit.home();
     }
 }
+

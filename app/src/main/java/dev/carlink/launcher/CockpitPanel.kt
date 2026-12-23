@@ -349,6 +349,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val mediaConnection = YandexMediaConnection(context.applicationContext)
     private val mapCard = vertical()
     private var lastMapOwner = false
+    private var lastExternalMap: Boolean? = null
+    private var builtInNavigator: CarLinkNavigator? = null
     private var controller: MediaController? = null
     private var playerBuilt = false
     private var shownArt: Bitmap? = null
@@ -740,7 +742,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         hud.onGpsClick {
             closeShade()
             if(mapCard.visibility!=VISIBLE)showPage(1)
-            hostCheck.toggleLocationDetails()
+            if (Dashboard.usesExternalMap(context)) hostCheck.toggleLocationDetails() else builtInNavigator?.center()
         }
         hud.onCellClick {
             if(context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -898,11 +900,22 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             else launch(Intent(context,Dashboard::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
-        option(connections,"Перезапустить 2ГИС","map"){
-            val prefs=context.getSharedPreferences("navigation",0)
+        option(connections,"CarLink Navigator","map"){
+            context.getSharedPreferences("navigation",0).edit().putBoolean("external_2gis",false).apply()
             home()
-            if(prefs.getBoolean("yandex",false))prefs.edit().putBoolean("yandex",false).apply()
-            else hostCheck.start()
+            updatePanels()
+        }
+        option(connections,"2ГИС","map"){
+            if(context.packageManager.getLaunchIntentForPackage("ru.dublgis.dgismobile")==null){
+                Toast.makeText(context,"2ГИС не установлен",Toast.LENGTH_SHORT).show()
+            }else{
+                context.getSharedPreferences("navigation",0).edit().putBoolean("external_2gis",true).apply()
+                home()
+                updatePanels()
+            }
+        }
+        option(connections,"Импорт офлайн-карты","map"){
+            launch(Intent(context,NavigatorImportActivity::class.java))
         }
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(8)})
@@ -1178,10 +1191,17 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val owner = DisplayPanels.owner === this
         val changed = owner != lastMapOwner
         lastMapOwner = owner
-        if (changed || mapCard.childCount==0) {
+        val external = Dashboard.usesExternalMap(context)
+        if (changed || lastExternalMap != external || mapCard.childCount==0) {
+            lastExternalMap = external
             mapCard.removeAllViews()
-            if(owner) mapCard.addView(hostCheck.panel,LayoutParams(-1,-1))
-            else mapCard.addView(label("Навигация · экран автомобиля",18f))
+            builtInNavigator = null
+            if(owner && external) mapCard.addView(hostCheck.panel,LayoutParams(-1,-1))
+            else if(owner) {
+                val navigator = CarLinkNavigator(context)
+                builtInNavigator = navigator
+                mapCard.addView(navigator,LayoutParams(-1,-1))
+            } else mapCard.addView(label("Навигация · экран автомобиля",18f))
         }
         if (!playerBuilt) {
             playerBuilt = true
@@ -1250,7 +1270,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         refreshNotificationTest()
         refreshAudioWarning()
         updateTelemetry()
-        hud.refresh(hostCheck.hasFreshLocation())
+        hud.refresh(if(Dashboard.usesExternalMap(context)) hostCheck.hasFreshLocation() else builtInNavigator?.hasFreshLocation() == true)
         val metrics=resources.displayMetrics
         linkState.text=listOfNotNull(
             "Экран CarLink · ${metrics.widthPixels} × ${metrics.heightPixels} пикс.",
@@ -2308,8 +2328,8 @@ private class MapsCheck(private val ctx:Context){
         }
         picture.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->updateMapMatrix()}
         addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
-            override fun onViewAttachedToWindow(v:View){navigatorPrefs.registerOnSharedPreferenceChangeListener(navigatorChange);schedule()}
-            override fun onViewDetachedFromWindow(v:View){navigatorPrefs.unregisterOnSharedPreferenceChangeListener(navigatorChange);close()}
+            override fun onViewAttachedToWindow(v:View){schedule()}
+            override fun onViewDetachedFromWindow(v:View){close()}
         })
     }
     private val routeCard=LinearLayout(ctx).apply{
@@ -3355,10 +3375,6 @@ private class MapsCheck(private val ctx:Context){
     private val retryStartup = Runnable {
         if (panel.isAttachedToWindow && panel.width > 0) connectMap()
     }
-    private val navigatorPrefs by lazy { ctx.getSharedPreferences("navigation",0) }
-    private val navigatorChange=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
-        if(key=="yandex" && panel.isAttachedToWindow)start()
-    }
     private val bindAfterLaunch=Runnable{if(panel.isAttachedToWindow)connectMap()}
     private val restart=Runnable{if(panel.isAttachedToWindow && panel.width>0)start()}
     private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
@@ -3415,22 +3431,11 @@ private class MapsCheck(private val ctx:Context){
         close()
         waitingForFirstFrame = true
         startPhoneLocation()
-        val selectedPackage=Dashboard.mapPackage(ctx)
-        val provider=if(selectedPackage=="ru.yandex.yandexnavi")"Яндекс Навигатор" else "2ГИС"
+        val provider="2ГИС"
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
         status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews()
-        val intent=Intent("androidx.car.app.CarAppService").setPackage(selectedPackage)
-        if(selectedPackage=="ru.dublgis.dgismobile"){
-            intent.setClassName(selectedPackage,"ru.dublgis.car.CarService")
-        }else{
-            val service=ctx.packageManager.queryIntentServices(intent,0)
-                .mapNotNull{it.serviceInfo}.firstOrNull{it.exported && it.packageName==selectedPackage}
-            if(service==null){
-                finish("$provider: автомобильный сервис не найден")
-                return
-            }
-            intent.setClassName(selectedPackage,service.name)
-        }
+        val intent=Intent("androidx.car.app.CarAppService")
+            .setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService")
         val client=object:ServiceConnection{
             override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился")}
             override fun onNullBinding(name:ComponentName){if(connection===this) finish("Сервис не предоставил Binder")}
@@ -3748,7 +3753,7 @@ private class MapsCheck(private val ctx:Context){
                                             app.getManager("app",callback("Менеджер"){value->
                                                 manager=value?.get() as IAppManager
                                                 val locationManager=ctx.getSystemService(android.location.LocationManager::class.java)
-                                                val packageName=selectedPackage
+                                                val packageName="ru.dublgis.dgismobile"
                                                 val fine=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
                                                 val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
                                                 android.util.Log.i("CarLinkMaps","Геолокация телефона: ${locationManager.isLocationEnabled}, точная: $fine, фоновая: $background")

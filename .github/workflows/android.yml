@@ -14,6 +14,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Install Android NDK and Rust
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Test navigator core
+        run: cargo test --locked --manifest-path navigator/core/Cargo.toml
       - name: Restore pinned preview signing key
         env:
           KEY: ${{ secrets.CARLINK_KEYSTORE }}
@@ -49,3 +58,4 @@ jobs:
           jq -n --argjson code "$GITHUB_RUN_NUMBER" --arg sha256 "$(sha256sum CarLink.apk | cut -d' ' -f1)" --arg notes "$(git log -1 --format=%s)" '{code:$code,sha256:$sha256,notes:$notes}' > update.json
           gh release upload preview CarLink.apk --clobber
           gh release upload preview update.json --clobber
+

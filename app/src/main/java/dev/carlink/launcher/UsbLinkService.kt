@@ -59,7 +59,15 @@ class UsbLinkService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (Build.VERSION.SDK_INT >= 29) startForeground(ID, notification("Подключение"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (Build.VERSION.SDK_INT >= 29) run {
+            val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            val location = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            try {
+                startForeground(ID, notification("Подключение"), base or if (location) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+            } catch (_: SecurityException) {
+                startForeground(ID, notification("Подключение"), base)
+            }
+        }
         if (!wakeLock.isHeld) wakeLock.acquire()
         if (session != null && accessory == device) return START_NOT_STICKY
         active = true
@@ -158,3 +166,4 @@ class UsbLinkService : Service() {
         else getParcelableExtra(UsbManager.EXTRA_ACCESSORY)
     }
 }
+

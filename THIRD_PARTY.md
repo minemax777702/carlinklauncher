@@ -34,30 +34,14 @@ P2P address and accept connections only from the selected car's resolved IP.
 The hello uses TCP 10930, mirror/control use 10920–10922. Bluetooth remains
 the phone's normal media/call transport. No Android Auto or QDriveLink.
 
-The dashboard can host real installed Yandex Android AppWidgets after Android
-grants binding, and reads Yandex Music's media session after notification access
-is granted. If no map widget exists, the Maps button opens the installed app on
-the phone. Interactive embedded map rendering would require a MapKit API key
-and appropriate SDK integration. No synthetic map or music metadata is shown.
+## Navigation and media
 
-## Widget display
-The dashboard tabs expand the actual map or music panel within CarLink rather
-than opening an external activity. On first launch with available, unbound
-Yandex providers, Android is asked to bind the largest available widgets.
-The user may choose other sizes in the widget screen. CarLink does not bypass
-the required widget consent dialog. Provider-defined clicks may still perform
-the provider's own actions. Interactive turn-by-turn map drawing is not
-implemented without MapKit. A separate navigation summary uses only notifications
-with the Android navigation category from Yandex Maps or Navigator, after
-notification access is granted; no notification history is stored.
+CarLink Navigator renders locally imported OpenStreetMap extracts using
+[MapLibre Native](https://github.com/maplibre/maplibre-native) (BSD-2-Clause).
+The map data is © OpenStreetMap contributors, licensed under the ODbL:
+https://www.openstreetmap.org/copyright. The source extract is not included in
+the APK. The internal routing engine uses Rust and the JNI crate
+(MIT/Apache-2.0). 2GIS remains an optional external navigation provider.
+Yandex Music is retained through existing media-session and media-browser APIs.
 
-## Media and widget configuration
-The media card is now rendered by CarLink using the actual Yandex MediaSession.
-An optional Android MediaBrowser connection uses the application's exported
-service without impersonating a trusted Android Auto host. If that service
-rejects the caller, the user-granted notification listener can still supply an
-active session. Home-screen music widgets are no longer used for the cockpit.
-The map widget picker exposes available providers, separates bind denial from
-configuration cancellation, and offers an explicit alternative configuration
-launch for the same Android user. The host never silently accepts a canceled
-configuration. Diagnostic tag: CarLinkWidget.
+See navigator/README.md for building and importing an offline package.

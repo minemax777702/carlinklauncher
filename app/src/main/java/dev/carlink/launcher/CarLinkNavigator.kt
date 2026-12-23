@@ -1,0 +1,353 @@
+package dev.carlink.launcher
+
+import android.Manifest
+import android.app.AlertDialog
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteDatabase
+import android.graphics.Color
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.view.Gravity
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.sources.GeoJsonSource
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+internal object NavigatorNative {
+    init { System.loadLibrary("carlink_navigator") }
+    @JvmStatic external fun route(file: String, startLat: Double, startLon: Double, endLat: Double, endLon: Double): DoubleArray?
+}
+
+internal class CarLinkNavigator(context: Context) : FrameLayout(context), LocationListener {
+    private data class Address(val label: String, val point: LatLng)
+    private var worker = Executors.newSingleThreadExecutor()
+    private val locationManager = context.getSystemService(LocationManager::class.java)
+    private var mapView: MapView? = null
+    private var map: MapLibreMap? = null
+    private var region: File? = null
+    private var gps: Location? = null
+    private var destination: Address? = null
+    private var route = emptyList<LatLng>()
+    private var routeIndex = 0
+    private var generation = 0
+    private var computing = false
+    private var lastRebuild = 0L
+    private var follow = true
+    private var speaker: TextToSpeech? = null
+    private var voiceReady = false
+    private var spoken = ""
+    private var searchDialog: AlertDialog? = null
+    private val status = TextView(context).apply {
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        setPadding(12, 8, 12, 8)
+        setBackgroundColor(0xe6192733.toInt())
+        text = "CarLink Navigator"
+    }
+    private val panel = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private fun button(title: String, action: () -> Unit) = Button(context).apply {
+        text = title
+        isAllCaps = false
+        setOnClickListener { action() }
+    }
+    private val search = button("Поиск") { showSearch() }
+    private val cancel = button("Стоп") { stopRoute() }
+
+    init {
+        setBackgroundColor(0xff15232d.toInt())
+        panel.addView(search)
+        panel.addView(button("GPS") { center() })
+        panel.addView(cancel)
+        panel.addView(button("Карта") {
+            val intent = android.content.Intent(context, NavigatorImportActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        })
+        addView(panel, LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
+        addView(status, LayoutParams(-1,-2,Gravity.BOTTOM))
+        addView(TextView(context).apply {
+            text="© OpenStreetMap contributors"
+            setTextColor(Color.WHITE)
+            textSize=10f
+            setBackgroundColor(0xa0192733.toInt())
+        }, LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
+        cancel.isEnabled = false
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (worker.isShutdown) worker = Executors.newSingleThreadExecutor()
+        region = NavigatorPackages.active(context)
+        startMap()
+        if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            runCatching { locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,2f,this) }
+            runCatching { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+                ?.takeIf { fresh(it) }?.let(::onLocationChanged)
+        } else status.text = "Разрешите точную геолокацию CarLink"
+        if (region == null) status.text = "Импортируйте офлайн-карту OpenStreetMap"
+        speaker = TextToSpeech(context.applicationContext) { code ->
+            post {
+                if (isAttachedToWindow && code == TextToSpeech.SUCCESS) {
+                    val voice = speaker?.voices?.firstOrNull { it.locale.language == "ru" && !it.isNetworkConnectionRequired }
+                    if (voice != null) {
+                        speaker?.voice=voice
+                        voiceReady=true
+                    }
+                }
+            }
+        }
+        postDelayed(checkPackage, 1000)
+    }
+
+    private val checkPackage = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow) return
+            val installed = NavigatorPackages.active(context)
+            if (installed != region) {
+                stopRoute()
+                region = installed
+                updateStyle()
+                status.text = if (installed == null) "Импортируйте офлайн-карту" else "Офлайн-карта установлена"
+            }
+            postDelayed(this, 1000)
+        }
+    }
+
+    private fun startMap() {
+        MapLibre.getInstance(context.applicationContext)
+        val view = MapView(context, MapLibreMapOptions.createFromAttributes(context,null).textureMode(true))
+        mapView = view
+        addView(view,0,LayoutParams(-1,-1))
+        view.onCreate(Bundle())
+        view.onStart()
+        view.onResume()
+        view.getMapAsync { ready ->
+            if (mapView !== view) return@getMapAsync
+            map=ready
+            ready.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+                override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) { follow=false }
+                override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
+                override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) {}
+            })
+            updateStyle()
+            gps?.let { updatePosition(it) }
+        }
+    }
+
+    private fun collection() = "{\"type\":\"FeatureCollection\",\"features\":[]}"
+    private fun updateStyle() {
+        val installed = region
+        val style = JSONObject("""{"version":8,"sources":{"roads":{"type":"geojson","data":${collection()}},"route":{"type":"geojson","data":${collection()}},"gps":{"type":"geojson","data":${collection()}}},"layers":[{"id":"background","type":"background","paint":{"background-color":"#172631"}},{"id":"land","type":"fill","source":"roads","filter":["==","kind","area"],"paint":{"fill-color":"#293e43","fill-opacity":0.8}},{"id":"water","type":"line","source":"roads","filter":["==","kind","water"],"paint":{"line-color":"#456c80","line-width":2}},{"id":"roads","type":"line","source":"roads","filter":["==","kind","road"],"paint":{"line-color":"#82929a","line-width":["interpolate",["linear"],["zoom"],9,0.5,17,5]}},{"id":"route","type":"line","source":"route","paint":{"line-color":"#42aaff","line-width":6}},{"id":"gps","type":"circle","source":"gps","paint":{"circle-color":"#52c3ff","circle-radius":8,"circle-stroke-color":"#ffffff","circle-stroke-width":2}}]}""")
+        if (installed != null) style.getJSONObject("sources").getJSONObject("roads")
+            .put("data",android.net.Uri.fromFile(File(installed,"map.geojson")).toString())
+            .put("attribution","© OpenStreetMap contributors")
+        map?.setStyle(Style.Builder().fromJson(style.toString())) {
+            val fix=gps?.takeIf(::fresh)
+            if (fix!=null) updatePosition(fix) else if(installed!=null) {
+                runCatching {
+                    java.io.RandomAccessFile(File(installed,"graph.bin"),"r").use { file ->
+                        file.seek(20)
+                        LatLng(Integer.reverseBytes(file.readInt())/1e7,Integer.reverseBytes(file.readInt())/1e7)
+                    }
+                }.getOrNull()?.let { map?.moveCamera(CameraUpdateFactory.newLatLngZoom(it,12.0)) }
+            }
+            drawRoute()
+        }
+    }
+
+    private fun source(id: String) = map?.style?.getSourceAs<GeoJsonSource>(id)
+    private fun coordinate(point: LatLng) = JSONArray().put(point.longitude).put(point.latitude)
+    private fun drawRoute() {
+        if (route.size < 2) { source("route")?.setGeoJson(collection()); return }
+        val points=JSONArray()
+        route.forEach { points.put(coordinate(it)) }
+        val feature=JSONObject().put("type","Feature").put("properties",JSONObject())
+            .put("geometry",JSONObject().put("type","LineString").put("coordinates",points))
+        source("route")?.setGeoJson(feature.toString())
+    }
+
+    private fun fresh(fix: Location) = SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos in 0..15_000_000_000L &&
+        fix.hasAccuracy() && fix.accuracy <= 80
+    fun hasFreshLocation() = gps?.let(::fresh) == true
+    fun center() {
+        follow=true
+        gps?.takeIf(::fresh)?.let { map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude,it.longitude),16.0)) }
+    }
+    private fun updatePosition(fix: Location) {
+        val point=LatLng(fix.latitude,fix.longitude)
+        val feature=JSONObject().put("type","Feature").put("properties",JSONObject())
+            .put("geometry",JSONObject().put("type","Point").put("coordinates",coordinate(point)))
+        source("gps")?.setGeoJson(feature.toString())
+        if (follow) {
+            val zoom=(map?.cameraPosition?.zoom ?: 0.0).coerceAtLeast(15.0)
+            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(point,zoom))
+        }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        if (!fresh(location)) return
+        gps=location
+        updatePosition(location)
+        if (destination != null && !computing) {
+            if (route.isEmpty()) {
+                if (SystemClock.elapsedRealtime()-lastRebuild>10000) calculate()
+            } else progress(location)
+        }
+    }
+
+    private fun showSearch() {
+        val installed=region ?: run { status.text="Сначала импортируйте карту"; return }
+        val field=EditText(context).apply { hint="Улица, дом или место"; isSingleLine=true }
+        searchDialog=AlertDialog.Builder(context).setTitle("Офлайн-поиск").setView(field)
+            .setNegativeButton("Отмена",null).setPositiveButton("Найти") { _,_ ->
+                val query=field.text.toString().trim().lowercase(Locale.ROOT)
+                if(query.isBlank()) return@setPositiveButton
+                val terms=query.split(Regex("\\s+")).take(8)
+                val conditions=terms.joinToString(" AND ") { "instr(normalized, ?) > 0" }
+                worker.execute {
+                    val results=runCatching {
+                        SQLiteDatabase.openDatabase(File(installed,"addresses.sqlite").path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+                            db.rawQuery("SELECT label,lat,lon FROM addresses WHERE $conditions LIMIT 30",terms.toTypedArray()).use { cursor ->
+                                buildList { while(cursor.moveToNext()) add(Address(cursor.getString(0),LatLng(cursor.getDouble(1),cursor.getDouble(2)))) }
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+                    post {
+                        if (!isAttachedToWindow || region != installed) return@post
+                        if(results.isEmpty()) status.text="Ничего не найдено"
+                        else searchDialog=AlertDialog.Builder(context).setTitle("Выберите адрес")
+                            .setItems(results.map { it.label }.toTypedArray()) { _,i ->
+                                destination=results[i]; cancel.isEnabled=true; calculate()
+                            }.setNegativeButton("Отмена",null).show()
+                    }
+                }
+            }.show()
+    }
+
+    private fun calculate() {
+        val target=destination ?: return
+        val fix=gps?.takeIf(::fresh) ?: run { status.text="Ожидание GPS"; return }
+        val installed=region ?: return
+        val ticket=++generation
+        computing=true
+        lastRebuild=SystemClock.elapsedRealtime()
+        status.text="Построение маршрута…"
+        worker.execute {
+            val data=runCatching { NavigatorNative.route(File(installed,"graph.bin").path,fix.latitude,fix.longitude,
+                target.point.latitude,target.point.longitude) }.getOrNull()
+            val points=data?.asList()?.chunked(2)?.filter { it.size==2 }?.map { LatLng(it[0],it[1]) }.orEmpty()
+            post {
+                if(ticket!=generation || !isAttachedToWindow) return@post
+                computing=false; route=points; routeIndex=0; spoken=""
+                drawRoute()
+                if(points.isEmpty()) status.text="Маршрут не найден в офлайн-регионе"
+                else { status.text="Маршрут: ${target.label}"; say("Маршрут построен"); gps?.let(::progress) }
+            }
+        }
+    }
+
+    private fun distance(a: LatLng,b: LatLng): Float {
+        val result=FloatArray(1)
+        Location.distanceBetween(a.latitude,a.longitude,b.latitude,b.longitude,result)
+        return result[0]
+    }
+
+    private fun bearing(a: LatLng,b: LatLng): Float {
+        val result=FloatArray(2)
+        Location.distanceBetween(a.latitude,a.longitude,b.latitude,b.longitude,result)
+        return result[1]
+    }
+
+    private fun segmentDistance(p: LatLng,a: LatLng,b: LatLng): Double {
+        val scale=kotlin.math.cos(Math.toRadians(p.latitude))
+        val x=(b.longitude-a.longitude)*scale; val y=b.latitude-a.latitude
+        val dx=(p.longitude-a.longitude)*scale; val dy=p.latitude-a.latitude
+        val t=if(x*x+y*y==0.0) 0.0 else ((dx*x+dy*y)/(x*x+y*y)).coerceIn(0.0,1.0)
+        return kotlin.math.hypot(dx-x*t,dy-y*t)*111195
+    }
+
+    private fun progress(fix: Location) {
+        if (route.isEmpty()) return
+        val point=LatLng(fix.latitude,fix.longitude)
+        if(distance(point,route.last())<35f) {
+            val gap=destination?.let { distance(point,it.point) } ?: 0f
+            stopRoute()
+            val message=if(gap<=50f) "Вы прибыли" else "Конец маршрута. До адреса примерно ${gap.toInt()} м"
+            say(message); status.text=message; return
+        }
+        if(route.size<2) { status.text="Вы рядом с точкой назначения"; return }
+        val from=(routeIndex-2).coerceAtLeast(0)
+        val to=(routeIndex+80).coerceAtMost(route.lastIndex-1)
+        var best=Double.POSITIVE_INFINITY
+        var nearest=routeIndex
+        for(i in from..to) {
+            val d=segmentDistance(point,route[i],route[i+1])
+            if(d<best) { best=d; nearest=i }
+        }
+        if(best>maxOf(60.0,fix.accuracy.toDouble()*2) && SystemClock.elapsedRealtime()-lastRebuild>10000) {
+            calculate(); return
+        }
+        routeIndex=maxOf(routeIndex,nearest)
+        var remaining=distance(point,route[routeIndex+1]).toDouble()
+        var nextTurn=-1
+        var turnText=""
+        var turnDistance=remaining
+        for(i in routeIndex+1 until route.lastIndex) {
+            val angle=((bearing(route[i],route[i+1])-bearing(route[i-1],route[i])+540)%360)-180
+            if(nextTurn<0 && abs(angle)>45) {
+                nextTurn=i; turnText=if(abs(angle)>150) "Развернитесь" else if(angle>0) "Поверните направо" else "Поверните налево"
+                turnDistance=remaining
+            }
+            remaining+=distance(route[i],route[i+1])
+        }
+        val left=if(remaining>=1000) String.format(Locale.ROOT,"%.1f км",remaining/1000) else "${remaining.toInt()} м"
+        status.text=if(nextTurn>=0) "$turnText через ${turnDistance.toInt()} м · осталось $left" else "Прямо · осталось $left"
+        if(nextTurn>=0 && turnDistance<180) {
+            val phase=if(turnDistance<35) "now" else "soon"
+            val key="$generation:$nextTurn:$phase"
+            if(key!=spoken) { spoken=key; say(if(phase=="now") turnText else "Через ${(turnDistance/10).toInt()*10} метров. $turnText") }
+        }
+    }
+    private fun say(text: String) {
+        if(voiceReady) speaker?.speak(text,TextToSpeech.QUEUE_FLUSH,null,"carlink-navigation")
+    }
+    private fun stopRoute() {
+        generation++; computing=false; destination=null; route=emptyList(); cancel.isEnabled=false
+        speaker?.stop(); drawRoute(); status.text="CarLink Navigator · © OpenStreetMap contributors"
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(checkPackage)
+        generation++; computing=false
+        searchDialog?.dismiss(); searchDialog=null
+        worker.shutdownNow()
+        locationManager.removeUpdates(this)
+        speaker?.stop(); speaker?.shutdown(); speaker=null; voiceReady=false
+        mapView?.let { it.onPause(); it.onStop(); it.onDestroy(); removeView(it) }
+        mapView=null; map=null
+        super.onDetachedFromWindow()
+    }
+}
