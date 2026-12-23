@@ -16,6 +16,8 @@ class NowPlayingService : NotificationListenerService() {
         super.onListenerConnected()
         navigation.clear()
         activeFingerprints.clear()
+        replyTargets.clear()
+        connected=true
         activeNotifications.orEmpty().forEach { sbn ->
             update(sbn)
             activeFingerprints[sbn.key] = fingerprint(sbn.notification)
@@ -28,6 +30,8 @@ class NowPlayingService : NotificationListenerService() {
         publish()
 
         val notification = sbn.notification
+        val reply = findReply(notification,sbn.postTime)
+        if(reply==null) replyTargets.remove(sbn.key) else replyTargets[sbn.key]=reply
         val signature = fingerprint(notification)
         val previous = activeFingerprints.put(sbn.key, signature)
         if (previous == signature || (previous != null && sbn.isOngoing)) return
@@ -50,19 +54,25 @@ class NowPlayingService : NotificationListenerService() {
             detail = text?.detail.orEmpty(),
             sensitive = sensitive,
             secret = notification.visibility == Notification.VISIBILITY_SECRET,
-            createdAt = SystemClock.elapsedRealtime()
+            createdAt = SystemClock.elapsedRealtime(),
+            canReply = reply != null,
+            replyVersion = sbn.postTime,
+            automaticTest = sbn.packageName==packageName && sbn.tag==LauncherTestNotifications.AUTO_TAG
         )
         bannerListeners.toList().forEach { it(banner) }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         activeFingerprints.remove(sbn.key)
+        replyTargets.remove(sbn.key)
         if (navigation.remove(sbn.key) != null) publish()
     }
 
     override fun onListenerDisconnected() {
         navigation.clear()
         activeFingerprints.clear()
+        replyTargets.clear()
+        connected=false
         hint = null
         bannerListeners.toList().forEach { it(null) }
         super.onListenerDisconnected()
@@ -71,6 +81,8 @@ class NowPlayingService : NotificationListenerService() {
     override fun onDestroy() {
         navigation.clear()
         activeFingerprints.clear()
+        replyTargets.clear()
+        connected=false
         hint = null
         bannerListeners.toList().forEach { it(null) }
         super.onDestroy()
@@ -109,6 +121,17 @@ class NowPlayingService : NotificationListenerService() {
         return text.hashCode()
     }
 
+    private fun findReply(notification:Notification,version:Long):ReplyTarget? {
+        for(action in notification.actions.orEmpty().sortedByDescending{it.semanticAction==Notification.Action.SEMANTIC_ACTION_REPLY}){
+            if(action.semanticAction!=Notification.Action.SEMANTIC_ACTION_REPLY && action.semanticAction!=Notification.Action.SEMANTIC_ACTION_NONE)continue
+            val pending=action.actionIntent ?: continue
+            val input=action.remoteInputs.orEmpty().firstOrNull{it.allowFreeFormInput} ?: continue
+            val requiresUnlock=android.os.Build.VERSION.SDK_INT>=31 && action.isAuthenticationRequired
+            return ReplyTarget(pending,input,version,requiresUnlock)
+        }
+        return null
+    }
+
     private fun publish() { hint = navigation.values.maxByOrNull { it.time } }
 
     private data class BannerText(val title: String, val detail: String, val messageTime: Long)
@@ -121,13 +144,39 @@ class NowPlayingService : NotificationListenerService() {
         val detail: String,
         val sensitive: Boolean,
         val secret: Boolean,
-        val createdAt: Long
+        val createdAt: Long,
+        val canReply: Boolean = false,
+        val replyVersion: Long = 0L,
+        val automaticTest: Boolean = false
     )
+
+    private data class ReplyTarget(val pending:android.app.PendingIntent,val input:android.app.RemoteInput,val version:Long,val requiresUnlock:Boolean)
 
     companion object {
         @Volatile var hint: NavigationHint? = null
             private set
         private val bannerListeners = linkedSetOf<(Banner?) -> Unit>()
+        private val replyTargets=mutableMapOf<String,ReplyTarget>()
+        var connected=false
+            private set
+
+        fun canSendReply(context:android.content.Context,banner:Banner):Boolean {
+            val target=replyTargets[banner.key] ?: return false
+            val locked=context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked==true
+            return connected && target.version==banner.replyVersion && (!locked || (!banner.sensitive && !target.requiresUnlock))
+        }
+
+        fun sendReply(context:android.content.Context,banner:Banner,text:String):Boolean {
+            if(!canSendReply(context,banner))return false
+            val target=replyTargets[banner.key] ?: return false
+            return runCatching {
+                val intent=android.content.Intent()
+                val results=android.os.Bundle().apply{putCharSequence(target.input.resultKey,text)}
+                android.app.RemoteInput.addResultsToIntent(arrayOf(target.input),intent,results)
+                android.app.RemoteInput.setResultsSource(intent,android.app.RemoteInput.SOURCE_CHOICE)
+                target.pending.send(context,0,intent)
+            }.isSuccess
+        }
 
         fun addBannerListener(listener: (Banner?) -> Unit) { bannerListeners.add(listener) }
         fun removeBannerListener(listener: (Banner?) -> Unit) { bannerListeners.remove(listener) }

@@ -300,8 +300,61 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             enqueueNotificationBanner(banner)
         }
     }
-    private val notificationBanner = LinearLayout(context).apply {
-        orientation=HORIZONTAL
+    private val bannerReplyButtons = LinearLayout(context).apply {
+        gravity=Gravity.CENTER_VERTICAL
+        visibility=GONE
+        listOf("Хорошо","Ок","Еду","Отвечу позже").forEachIndexed{ index,answer ->
+            addView(control(answer){
+                val banner=activeBanner
+                if(banner!=null && NowPlayingService.sendReply(context,banner,answer)) dismissNotificationBanner()
+                else Toast.makeText(context,"Ответ недоступен",Toast.LENGTH_SHORT).show()
+            }.apply{setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,17f*uiScale)}, LayoutParams(0,dp(45),1f).apply{if(index>0)marginStart=dp(6)})
+        }
+    }
+    private val notificationBanner = object:LinearLayout(context){
+        private var downX=0f
+        private var downY=0f
+        private var swiping=false
+        override fun onInterceptTouchEvent(event:MotionEvent):Boolean {
+            when(event.actionMasked){
+                MotionEvent.ACTION_DOWN->{downX=event.rawX;downY=event.rawY;swiping=false}
+                MotionEvent.ACTION_MOVE->{
+                    val dx=event.rawX-downX
+                    if(kotlin.math.abs(dx)>ViewConfiguration.get(context).scaledTouchSlop && kotlin.math.abs(dx)>kotlin.math.abs(event.rawY-downY)){
+                        swiping=true
+                        parent.requestDisallowInterceptTouchEvent(true)
+                        animate().cancel()
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(event)
+        }
+        override fun onTouchEvent(event:MotionEvent):Boolean {
+            when(event.actionMasked){
+                MotionEvent.ACTION_DOWN->{downX=event.rawX;downY=event.rawY;swiping=false;return true}
+                MotionEvent.ACTION_MOVE->{
+                    val dx=event.rawX-downX
+                    if(swiping || (kotlin.math.abs(dx)>ViewConfiguration.get(context).scaledTouchSlop && kotlin.math.abs(dx)>kotlin.math.abs(event.rawY-downY))){
+                        swiping=true
+                        parent.requestDisallowInterceptTouchEvent(true)
+                        translationX=dx
+                        alpha=(1f-kotlin.math.abs(dx)/width.coerceAtLeast(1)).coerceAtLeast(0.35f)
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{
+                    parent.requestDisallowInterceptTouchEvent(false)
+                    if(event.actionMasked==MotionEvent.ACTION_UP && swiping && kotlin.math.abs(event.rawX-downX)>minOf(dp(80).toFloat(),width*0.25f))dismissNotificationBanner()
+                    else animate().translationX(0f).alpha(1f).setDuration(150L).start()
+                    swiping=false
+                    return true
+                }
+            }
+            return true
+        }
+    }.apply {
+        orientation=VERTICAL
         gravity=Gravity.CENTER_VERTICAL
         visibility=GONE
         elevation=dp(12).toFloat()
@@ -312,18 +365,18 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         setPadding(dp(14),dp(11),dp(8),dp(11))
         isClickable=true
-        addView(bannerIcon,LayoutParams(dp(44),dp(44)).apply { marginEnd=dp(12) })
-        addView(vertical().apply {
+        addView(LinearLayout(context).apply{
+            orientation=HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
-            addView(bannerApp,LayoutParams(-1,-2))
-            addView(bannerTitle,LayoutParams(-1,-2).apply { topMargin=dp(3) })
-            addView(bannerDetail,LayoutParams(-1,-2).apply { topMargin=dp(3) })
-        },LayoutParams(0,-2,1f))
-        addView(button("circle-x","Закрыть уведомление"){dismissNotificationBanner()}.apply{
-            scaleType=ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(10),dp(10),dp(10),dp(10))
-            background=rounded(0xff263746.toInt(),14)
-        },LayoutParams(dp(48),dp(48)).apply { marginStart=dp(8) })
+            addView(bannerIcon,LayoutParams(dp(44),dp(44)).apply { marginEnd=dp(12) })
+            addView(vertical().apply {
+                gravity=Gravity.CENTER_VERTICAL
+                addView(bannerApp,LayoutParams(-1,-2))
+                addView(bannerTitle,LayoutParams(-1,-2).apply { topMargin=dp(3) })
+                addView(bannerDetail,LayoutParams(-1,-2).apply { topMargin=dp(3) })
+            },LayoutParams(0,-2,1f))
+        },LayoutParams(-1,-2))
+        addView(bannerReplyButtons,LayoutParams(-1,-2).apply{topMargin=dp(10)})
     }
 
     private fun notificationBannersEnabled() =
@@ -333,15 +386,18 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
 
     private fun clearTestNotifications() {
-        bannerQueue.removeIf { it.key.startsWith("carlink:test:") }
-        if(activeBanner?.key?.startsWith("carlink:test:")==true) dismissNotificationBanner()
+        bannerQueue.removeIf { it.automaticTest }
+        if(activeBanner?.automaticTest==true) dismissNotificationBanner()
     }
 
     private fun setNotificationTest(value:Boolean) {
-        val allowed=value && notificationBannersEnabled()
+        val allowed=value && notificationBannersEnabled() && LauncherTestNotifications.canPost(context)
+        if(value && !allowed && notificationBannersEnabled()) launch(Intent(context,NotificationTestPermissionActivity::class.java))
         if(DisplayPanels.notificationTestEnabled!=allowed){
             DisplayPanels.notificationTestEnabled=allowed
             DisplayPanels.nextNotificationTestAt=0L
+            if(!allowed)LauncherTestNotifications.cancelAutomatic(context)
+            else if(!NowPlayingService.connected)Toast.makeText(context,"Разрешите CarLink доступ к уведомлениям для проверки баннеров",Toast.LENGTH_LONG).show()
         }
         refreshNotificationTest()
     }
@@ -349,6 +405,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private fun refreshNotificationTest() {
         val enabled=notificationBannersEnabled()
         if(!enabled) {
+            if(DisplayPanels.notificationTestEnabled)LauncherTestNotifications.cancelAutomatic(context)
             DisplayPanels.notificationTestEnabled=false
             DisplayPanels.nextNotificationTestAt=0L
         }
@@ -365,30 +422,45 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if(!isAttachedToWindow || DisplayPanels.owner!==this) return
         val now=android.os.SystemClock.elapsedRealtime()
         if(now<DisplayPanels.nextNotificationTestAt) return
+        if(!LauncherTestNotifications.canPost(context)){
+            setNotificationTest(false)
+            return
+        }
         DisplayPanels.nextNotificationTestAt=now+7000L
         // Real notifications always take priority over generated test banners.
         if(activeBanner!=null || bannerQueue.isNotEmpty()) return
         val sequence=DisplayPanels.notificationTestSequence++
         val samples=listOf(
-            "Тестовое уведомление" to "Проверка отображения на экране автомобиля.",
-            "Новое сообщение · тест" to "Пример длинного текста для проверки переноса строки и размеров баннера уведомления.",
-            "Уведомление без текста · тест" to ""
+            "Проверка отображения на экране автомобиля.",
+            "Проверка быстрых ответов: выберите любой из четырёх вариантов.",
+            "Пример длинного текста для проверки переноса строки и размеров баннера уведомления."
         )
-        val sample=samples[sequence.mod(samples.size)]
-        enqueueNotificationBanner(NowPlayingService.Banner(
-            key="carlink:test:"+sequence,
-            packageName=context.packageName,
-            app="CarLink · Тест",
-            title=sample.first,
-            detail=sample.second,
-            sensitive=false,
-            secret=false,
-            createdAt=now
-        ))
+        LauncherTestNotifications.post(context,samples[sequence.mod(samples.size)],sequence.mod(2)==1,true)
+    }
+
+    private fun notificationDuration(banner:NowPlayingService.Banner):Long {
+        val prefs=context.getSharedPreferences("appearance",Context.MODE_PRIVATE)
+        val seconds=if(banner.canReply) prefs.getInt("notification_reply_seconds",10) else prefs.getInt("notification_seconds",5)
+        return seconds.coerceIn(2,30)*1000L
+    }
+
+    private fun sendCustomNotification(value:String,withReply:Boolean) {
+        if(value.isBlank()){
+            Toast.makeText(context,"Введите текст уведомления",Toast.LENGTH_SHORT).show()
+            return
+        }
+        if(!LauncherTestNotifications.canPost(context)){
+            launch(Intent(context,NotificationTestPermissionActivity::class.java))
+            return
+        }
+        if(LauncherTestNotifications.post(context,value.trim().take(400),withReply,false)){
+            if(!NowPlayingService.connected)Toast.makeText(context,"Уведомление отправлено. Разрешите CarLink доступ к уведомлениям.",Toast.LENGTH_LONG).show()
+        }else Toast.makeText(context,"Не удалось отправить уведомление",Toast.LENGTH_SHORT).show()
     }
 
     private fun enqueueNotificationBanner(banner: NowPlayingService.Banner) {
         if (banner.secret && deviceLocked()) return
+        if(banner.automaticTest && !DisplayPanels.notificationTestEnabled)return
         if (activeBanner?.key == banner.key) {
             showNotificationBanner(banner)
             return
@@ -422,11 +494,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if(activeBanner !== banner) return
         notificationBanner.animate().cancel()
         notificationBanner.alpha=0f
+        notificationBanner.translationX=0f
         notificationBanner.translationY=-dp(12).toFloat()
         notificationBanner.visibility=VISIBLE
         notificationBanner.animate().alpha(1f).translationY(0f).setDuration(160L).start()
         removeCallbacks(bannerTimeout)
-        postDelayed(bannerTimeout,4000L)
+        postDelayed(bannerTimeout,notificationDuration(banner))
     }
 
     private fun updateNotificationContent() {
@@ -442,6 +515,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         bannerTitle.text=title
         bannerDetail.text=detail
         bannerDetail.visibility=if(detail.isBlank())GONE else VISIBLE
+        bannerReplyButtons.visibility=if(banner.canReply && NowPlayingService.canSendReply(context,banner))VISIBLE else GONE
     }
 
     private fun dismissNotificationBanner() {
@@ -449,6 +523,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         notificationBanner.animate().cancel()
         notificationBanner.visibility=GONE
         activeBanner=null
+        bannerReplyButtons.visibility=GONE
+        notificationBanner.translationX=0f
         bannerApp.text=""
         bannerTitle.text=""
         bannerDetail.text=""
@@ -462,6 +538,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         notificationBanner.animate().cancel()
         notificationBanner.visibility=GONE
         activeBanner=null
+        bannerReplyButtons.visibility=GONE
+        notificationBanner.translationX=0f
         bannerApp.text=""
         bannerTitle.text=""
         bannerDetail.text=""
@@ -619,19 +697,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             telemetry.visibility=if(enabled) VISIBLE else GONE
             sampleTime=0L
         }
-        settingSwitch(appearance,"Уведомления","bell",notificationBannersEnabled()){ enabled ->
-            prefsUi.edit().putBoolean("notification_banners",enabled).apply()
-            if(!enabled){
-                clearNotificationBanners()
-                setNotificationTest(false)
-            }else refreshNotificationTest()
-        }
-        notificationTestSwitch=settingSwitch(appearance,"Тест уведомлений · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
-            setNotificationTest(enabled)
-        }.apply {
-            isEnabled=notificationBannersEnabled()
-            alpha=if(isEnabled)1f else 0.45f
-        }
         val backgroundNames=listOf("Синий","Фиолетовый","Бирюзовый","Графит")
         val backgroundOptions=vertical().apply{
             gravity=Gravity.TOP
@@ -695,6 +760,78 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        val notifications=section("Уведомления")
+        settingSwitch(notifications,"Уведомления","bell",notificationBannersEnabled()){ enabled ->
+            prefsUi.edit().putBoolean("notification_banners",enabled).apply()
+            if(!enabled){
+                clearNotificationBanners()
+                setNotificationTest(false)
+            }else refreshNotificationTest()
+        }
+        notificationTestSwitch=settingSwitch(notifications,"Системный тест · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
+            setNotificationTest(enabled)
+        }.apply {
+            isEnabled=notificationBannersEnabled()
+            alpha=if(isEnabled)1f else 0.45f
+        }
+        fun durationSetting(title:String,key:String,initial:Int) {
+            val value=label(prefsUi.getInt(key,initial).coerceIn(2,30).toString()+" с",20f).apply{gravity=Gravity.CENTER}
+            val line=LinearLayout(context).apply{
+                gravity=Gravity.CENTER_VERTICAL
+                setPadding(dp(16),dp(7),dp(7),dp(7))
+                background=rounded(0xff26333e.toInt(),14)
+                addView(label(title,20f),LayoutParams(0,-2,1f))
+                fun adjust(delta:Int) {
+                    val updated=(prefsUi.getInt(key,initial).coerceIn(2,30)+delta).coerceIn(2,30)
+                    prefsUi.edit().putInt(key,updated).apply()
+                    value.text=updated.toString()+" с"
+                }
+                addView(button("minus","Уменьшить "+title){adjust(-1)}.apply{
+                    setPadding(dp(9),dp(9),dp(9),dp(9))
+                    background=rounded(0xff344653.toInt(),12)
+                },LayoutParams(dp(48),dp(48)))
+                addView(value,LayoutParams(dp(66),-2))
+                addView(button("plus","Увеличить "+title){adjust(1)}.apply{
+                    setPadding(dp(9),dp(9),dp(9),dp(9))
+                    background=rounded(0xff344653.toInt(),12)
+                },LayoutParams(dp(48),dp(48)))
+            }
+            notifications.addView(line,LayoutParams(-1,dp(64)).apply{topMargin=dp(7)})
+        }
+        durationSetting("Все уведомления","notification_seconds",5)
+        durationSetting("Уведомления с ответом","notification_reply_seconds",10)
+        val custom=vertical().apply{
+            gravity=Gravity.TOP
+            visibility=GONE
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+            background=rounded(0xff101820.toInt(),14)
+        }
+        option(notifications,"Кастомное уведомление","bell"){
+            custom.visibility=if(custom.visibility==VISIBLE)GONE else VISIBLE
+        }
+        notifications.addView(custom,LayoutParams(-1,-2).apply{topMargin=dp(7)})
+        val customText=EditText(context).apply{
+            hint="Текст уведомления"
+            setTextColor(ink)
+            setHintTextColor(muted)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,20f*uiScale)
+            setPadding(dp(12),dp(9),dp(12),dp(9))
+            background=rounded(0xff26333e.toInt(),12)
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines=3
+            filters=arrayOf(android.text.InputFilter.LengthFilter(400))
+        }
+        custom.addView(customText,LayoutParams(-1,dp(80)))
+        val sendButtons=LinearLayout(context).apply{
+            gravity=Gravity.CENTER_VERTICAL
+            addView(control("Обычное"){sendCustomNotification(customText.text.toString(),false)}.apply{
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,19f*uiScale)
+            },LayoutParams(0,dp(52),1f))
+            addView(control("С ответом"){sendCustomNotification(customText.text.toString(),true)}.apply{
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,19f*uiScale)
+            },LayoutParams(0,dp(52),1f).apply{marginStart=dp(8)})
+        }
+        custom.addView(sendButtons,LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val permissions=section("Разрешения")
         fun appSettings(pkg:String){
             launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
@@ -1098,6 +1235,7 @@ private object DisplayPanels {
     fun detach(panel: CockpitPanel) {
         panels.remove(panel)
         if(panels.isEmpty()){
+            if(notificationTestEnabled)LauncherTestNotifications.cancelAutomatic(panel.context)
             notificationTestEnabled=false
             nextNotificationTestAt=0L
             notificationTestSequence=0

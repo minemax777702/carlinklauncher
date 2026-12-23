@@ -47,5 +47,7 @@
    <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/accessory_filter"/>
   </activity>
    <activity android:name=".MenuPhotoActivity" android:exported="false"/>
+  <activity android:name=".NotificationTestPermissionActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+  <receiver android:name=".NotificationTestReplyReceiver" android:exported="false"/>
   </application>
 </manifest>
