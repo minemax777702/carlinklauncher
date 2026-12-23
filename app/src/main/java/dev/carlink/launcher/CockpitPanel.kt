@@ -83,6 +83,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         scaleType=ImageView.ScaleType.FIT_CENTER
         setPadding(dp(13),dp(13),dp(13),dp(13))
     }
+    private val playbackSpacer=View(context).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
     private val playbackControls = LinearLayout(context).apply {
         gravity=Gravity.CENTER
         for(control in listOf(previous,next)){
@@ -91,6 +92,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         play.scaleType=ImageView.ScaleType.FIT_CENTER
         play.setPadding(dp(15),dp(15),dp(15),dp(15))
+        addView(playbackSpacer,LayoutParams(0,1))
         addView(previous,LayoutParams(dp(52),dp(52)))
         addView(play,LayoutParams(dp(66),dp(66)).apply{marginStart=dp(12);marginEnd=dp(12)})
         addView(next,LayoutParams(dp(52),dp(52)))
@@ -139,7 +141,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val available=playbackControls.width
         if(available<=0)return
         val hasFavorite=favorite.visibility==VISIBLE
-        val desired=dp(if(hasFavorite)254 else 200).coerceAtLeast(1)
+        val desired=dp(if(hasFavorite)292 else 196).coerceAtLeast(1)
         val factor=minOf(1f,available.toFloat()/desired)
         fun size(view:ImageButton,diameter:Int,padding:Int,margin:Int){
             val target=(dp(diameter)*factor).toInt().coerceAtLeast(1)
@@ -155,10 +157,16 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val inset=(dp(padding)*factor).toInt()
             view.setPadding(inset,inset,inset,inset)
         }
-        size(previous,54,14,0)
-        size(play,68,17,10)
-        size(next,54,14,0)
-        size(favorite,48,13,5)
+        size(previous,52,13,4)
+        size(play,60,15,4)
+        size(next,52,13,4)
+        size(favorite,44,11,4)
+        val spacerWidth=if(hasFavorite)(dp(52)*factor).toInt() else 0
+        val spacerParams=playbackSpacer.layoutParams as LayoutParams
+        if(spacerParams.width!=spacerWidth){
+            spacerParams.width=spacerWidth
+            playbackSpacer.layoutParams=spacerParams
+        }
     }
     private fun playerButtonBackground(primary:Boolean):android.graphics.drawable.Drawable {
         val surface=GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -1304,6 +1312,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val current:Boolean,val previous:Boolean,val browsed:Boolean=false)
     private var extraCommandSnapshot:List<ExtraMediaCommand> = emptyList()
     private var queueSnapshot:List<QueueTrack> = emptyList()
+    private var queueArtSnapshot:Map<Int,Bitmap> = emptyMap()
     private var queueSession:android.media.session.MediaSession.Token?=null
     private var queueStatus=""
     private var queueCanSkip=false
@@ -1547,8 +1556,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val activeIndex=if(useBrowser)browserIndex else nativeIndex
         val descriptions=if(useBrowser)browserQueue.map{it.description} else queue.map{it.description}
         val trackArt=mutableMapOf<Int,Bitmap>()
-        val tracks=descriptions.mapIndexed { index,description ->
-            description.iconBitmap?.let{trackArt[index]=it}
+        val firstIndex=activeIndex.coerceAtLeast(0)
+        val tracks=descriptions.drop(firstIndex).mapIndexed { rowIndex,description ->
+            val index=firstIndex+rowIndex
+            val art=if(index==activeIndex)shownArt ?: description.iconBitmap else description.iconBitmap
+            art?.let{trackArt[rowIndex]=it}
             QueueTrack(if(useBrowser)null else queue[index].queueId,description.mediaId.orEmpty(),
                 description.title?.toString()?.takeIf{it.isNotBlank()} ?: if(index==activeIndex && currentTitle.isNotBlank())currentTitle else "Трек ${index+1}",
                 artistOf(description),index==activeIndex,activeIndex>=0 && index<activeIndex,useBrowser)
@@ -1570,11 +1582,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             else flags and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
         queuePanel.visibility=VISIBLE
         queueCount.text=if(sourceCount>0)sourceCount.toString() else ""
-        if(tracks==queueSnapshot && status==queueStatus && token==queueSession && canSkip==queueCanSkip)return
+        if(tracks==queueSnapshot && trackArt==queueArtSnapshot && status==queueStatus && token==queueSession && canSkip==queueCanSkip)return
         val sameSession=queueSession==token
         val oldScroll=if(sameSession)queueScroll.scrollY else 0
         val activeChanged=queueSnapshot.firstOrNull{it.current}!=tracks.firstOrNull{it.current}
         queueSnapshot=tracks.toList()
+        queueArtSnapshot=trackArt.toMap()
         queueSession=token
         queueStatus=status
         queueCanSkip=canSkip
@@ -1587,7 +1600,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 gravity=Gravity.CENTER_VERTICAL
                 setPadding(dp(8),dp(5),dp(9),dp(5))
                 background=rounded(if(track.current)0x32a5ddff else 0x13ffffff,12)
-                addView(ImageView(context).apply{
+                if(trackArt[index]!=null || track.current)addView(ImageView(context).apply{
                     background=rounded(0x24ffffff,8)
                     clipToOutline=true
                     val art=trackArt[index]
@@ -1611,8 +1624,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                     ).joinToString(" · ")
                     if(subtitle.isNotBlank())addView(label(subtitle,13f,muted).apply{maxLines=1})
                 },LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
-                addView(label(if(track.current)"●" else (index+1).toString(),13f,
-                    if(track.current)accent else muted).apply{gravity=Gravity.END},LayoutParams(dp(30),-2))
+                if(track.current || clickable)addView(ImageView(context).apply{
+                    setImageDrawable(Lucide(if(track.current)"audio-lines" else "play",dp(20)))
+                    scaleType=ImageView.ScaleType.CENTER_INSIDE
+                    setColorFilter(if(track.current)accent else muted)
+                },LayoutParams(dp(30),dp(30)))
                 if(clickable){
                     isFocusable=true
                     contentDescription="Воспроизвести ${track.title}"
@@ -1805,8 +1821,8 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "signal-high" to "M2 20h.01 M7 20v-4 M12 20v-8 M17 20V8",
             "signal" to "M2 20h.01 M7 20v-4 M12 20v-8 M17 20V8 M22 20V4",
             "move" to "M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3",
-            "skip-back" to "M19 20 9 12 19 4 19 20Z M5 19L5 5",
-            "skip-forward" to "M5 4 15 12 5 20 5 4Z M19 5L19 19",
+            "skip-back" to "M19 20 9 12 19 4v16Z M5 19V5",
+            "skip-forward" to "M5 4l10 8-10 8V4Z M19 5v14",
             "heart" to "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78Z",
             "heart-off" to "M3 3l18 18 M10 5a5.5 5.5 0 0 1 2 1.7L13 5.6a5.5 5.5 0 0 1 7.8 7.8L18 16 M4 8a5.5 5.5 0 0 0 .2 5.4L12 21l3-3",
             "repeat" to "M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3",
@@ -1818,6 +1834,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "fast-forward" to "M2 5l9 7-9 7V5Z M13 5l9 7-9 7V5Z",
             "square" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
             "star" to "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z",
+            "audio-lines" to "M2 10v4 M6 6v12 M10 3v18 M14 8v8 M18 5v14 M22 10v4",
             "play" to "M6 3 20 12 6 21 6 3Z",
             "pause" to "M7 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z M15 4h2q1 0 1 1v14q0 1 -1 1h-2q-1 0 -1 -1V5q0 -1 1 -1Z"
         )
