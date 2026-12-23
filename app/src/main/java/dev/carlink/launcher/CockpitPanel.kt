@@ -900,8 +900,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             else launch(Intent(context,Dashboard::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
-        option(connections,"CarLink Navigator","map"){
-            context.getSharedPreferences("navigation",0).edit().putBoolean("external_2gis",false).apply()
+        option(connections,"CarLink Navigator (экспериментальный)","map"){
+            context.getSharedPreferences("navigation",0).edit().putBoolean("builtin_navigator_enabled",true).apply()
             home()
             updatePanels()
         }
@@ -909,7 +909,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             if(context.packageManager.getLaunchIntentForPackage("ru.dublgis.dgismobile")==null){
                 Toast.makeText(context,"2ГИС не установлен",Toast.LENGTH_SHORT).show()
             }else{
-                context.getSharedPreferences("navigation",0).edit().putBoolean("external_2gis",true).apply()
+                context.getSharedPreferences("navigation",0).edit().putBoolean("builtin_navigator_enabled",false).apply()
                 home()
                 updatePanels()
             }
