@@ -59,7 +59,10 @@ public final class Dashboard extends Activity {
             }
         }
     }
-    private static final String MAP_PACKAGE = "ru.dublgis.dgismobile";
+    public static String mapPackage(Context context) {
+        return context.getSharedPreferences("navigation", 0).getBoolean("yandex", false)
+                ? "ru.yandex.yandexnavi" : "ru.dublgis.dgismobile";
+    }
     private static java.lang.ref.WeakReference<View> pendingMapPanel = new java.lang.ref.WeakReference<>(null);
 
     // All panel and activity callbacks run on the main looper.
@@ -71,9 +74,9 @@ public final class Dashboard extends Activity {
         if (lock != null && lock.isKeyguardLocked()) return;
 
         try {
-            Intent intent = phone.getPackageManager().getLaunchIntentForPackage(MAP_PACKAGE);
+            Intent intent = phone.getPackageManager().getLaunchIntentForPackage(mapPackage(phone));
             if (intent == null) {
-                android.util.Log.w("CarLinkMaps", "Не найден экран запуска 2ГИС");
+                android.util.Log.w("CarLinkMaps", "Не найден экран запуска навигатора");
                 return;
             }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
@@ -82,9 +85,9 @@ public final class Dashboard extends Activity {
             Context source = panel.getContext();
             source.startActivity(intent, options.toBundle());
             pendingMapPanel.clear();
-            android.util.Log.i("CarLinkMaps", "Запрошен запуск 2ГИС на смартфоне");
+            android.util.Log.i("CarLinkMaps", "Запрошен запуск навигатора на смартфоне");
         } catch (RuntimeException error) {
-            android.util.Log.w("CarLinkMaps", "Не удалось открыть 2ГИС на смартфоне", error);
+            android.util.Log.w("CarLinkMaps", "Не удалось открыть навигатора на смартфоне", error);
         }
     }
 
@@ -191,7 +194,18 @@ public final class Dashboard extends Activity {
                 view -> startActivity(new Intent(this, SignalPermission.class)));
         action(actions, updateButtonTitle(), false, view -> Updates.INSTANCE.check(this, true));
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
-        action(actions, "Разрешения 2ГИС", false, view -> permissions("ru.dublgis.dgismobile"));
+        action(actions, "Навигатор: " + (mapPackage(this).equals("ru.yandex.yandexnavi") ? "Яндекс Навигатор" : "2ГИС"), false, view ->
+            new android.app.AlertDialog.Builder(this).setTitle("Навигатор при следующем подключении")
+                .setItems(new String[]{"2ГИС", "Яндекс Навигатор"}, (dialog, index) -> {
+                    String pkg = index == 1 ? "ru.yandex.yandexnavi" : "ru.dublgis.dgismobile";
+                    if (getPackageManager().getLaunchIntentForPackage(pkg) == null) {
+                        android.widget.Toast.makeText(this, "Приложение не установлено или отключено", android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    getSharedPreferences("navigation", 0).edit().putBoolean("yandex", index == 1).apply();
+                    ((Button)view).setText(index == 1 ? "Навигатор: Яндекс Навигатор" : "Навигатор: 2ГИС");
+                }).show());
+        action(actions, "Разрешения навигатора", false, view -> permissions(mapPackage(this)));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
