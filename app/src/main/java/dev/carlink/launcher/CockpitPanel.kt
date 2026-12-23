@@ -283,7 +283,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         item("columns-2","Разделение"){home()}
         item("map","Карты"){showPage(1)}
         item("music","Музыка"){showPage(2)}
-        item("settings","Настройки"){showPage(3)}
         item("layout-grid","Приложения"){toggleApps()}
         addView(createShade(),LayoutParams(0,-1,1f))
         pages.addView(musicCard,LayoutParams(0,-1,32f))
@@ -477,11 +476,21 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()))
         }
     }
+    private var dockPage = 0
+
+    private fun updateDock(){
+        val selected = if (appGrid.visibility == VISIBLE) tabs.lastIndex else if (dockPage in 0..2) dockPage else -1
+        tabs.forEachIndexed { index, button ->
+            button.isSelected = index == selected
+            button.background = if (button.isSelected) rounded(0xff273542.toInt(),31) else null
+        }
+    }
+
     private fun toggleApps(){
         closeShade()
         val open=appGrid.visibility!=VISIBLE
         appGrid.visibility=if(open) VISIBLE else GONE
-        tabs.last().background=if(open) rounded(0xff273542.toInt(),31) else null
+        updateDock()
     }
 
     fun home(){showPage(0);refresh()}
@@ -499,7 +508,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         cover.layoutParams=if(wide) LayoutParams(0,-1,0.44f) else LayoutParams(-1,0,1f)
         details.layoutParams=if(wide) LayoutParams(0,-1,0.56f).apply{marginStart=dp(18)} else LayoutParams(-1,-2).apply{topMargin=dp(8)}
         for(t in listOf(musicTitle,artist)) t.gravity=if(wide) Gravity.START else Gravity.CENTER
-        tabs.forEachIndexed{i,b->b.background=if(i==value && i<4) rounded(0xff273542.toInt(),31) else null}
+        dockPage = value
+        updateDock()
     }
 
     private fun dp(value: Int) = (value * uiScale + 0.5f).toInt()
