@@ -627,6 +627,8 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "phone" to "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
             "locate-fixed" to "M2 12h3 M19 12h3 M12 2v3 M12 19v3 M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
             "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
+            "chevron-down" to "M6 9l6 6 6-6",
+            "chevron-up" to "M18 15l-6-6-6 6",
             "chevron-left" to "M15 18l-6-6 6-6",
             "plus" to "M12 5v14 M5 12h14",
             "minus" to "M5 12h14",
@@ -1559,7 +1561,7 @@ private class MapsCheck(private val ctx:Context){
         menu.addView(line,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=mp(6)})
     }
     private fun collapsePlacesMenu() {
-        val button = key(menu, if (historyExpanded) "Свернуть список ▲" else "Избранное и места ▼") {
+        val button = key(menu, if (historyExpanded) "Свернуть список" else "Избранное и места", semanticIcon = if (historyExpanded) "chevron-up" else "chevron-down") {
             toggleHistory()
         }
         menu.removeView(button)
