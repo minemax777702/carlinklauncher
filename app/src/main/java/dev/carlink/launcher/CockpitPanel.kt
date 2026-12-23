@@ -705,7 +705,34 @@ private class MapsCheck(private val ctx:Context){
         return age in 0L..30_000_000_000L
     }
     private var localLocationListener:android.location.LocationListener?=null
+    private val speedBadge = android.widget.TextView(ctx).apply {
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, mp(19).toFloat())
+        typeface = Typeface.DEFAULT_BOLD
+        background = GradientDrawable().apply {
+            setColor(Color.rgb(24, 31, 43))
+            cornerRadius = mp(16).toFloat()
+        }
+        text = "— км/ч"
+    }
+    private var speedTimestamp = -1L
+    private val expireSpeed = Runnable { speedBadge.text = "— км/ч" }
+
+    private fun updateSpeed(location: android.location.Location) {
+        if (!location.hasSpeed() || !location.speed.isFinite() || location.speed < 0f) return
+        val timestamp = location.elapsedRealtimeNanos
+        val age = (android.os.SystemClock.elapsedRealtimeNanos() - timestamp) / 1_000_000L
+        if (timestamp <= speedTimestamp || age !in 0L until 5000L) return
+        speedTimestamp = timestamp
+        val value = "${Math.round(location.speed * 3.6f)} км/ч"
+        if (speedBadge.text != value) speedBadge.text = value
+        handler.removeCallbacks(expireSpeed)
+        handler.postDelayed(expireSpeed, 5000L - age)
+    }
+
     private fun useLocation(location:android.location.Location,fromProvider:Boolean){
+        updateSpeed(location)
         if(fromProvider){
             providerLocation=android.location.Location(location)
             lastGpsAt=android.os.SystemClock.elapsedRealtime()
@@ -737,6 +764,9 @@ private class MapsCheck(private val ctx:Context){
         }.onFailure{android.util.Log.w("CarLinkMaps","GPS смартфона: $provider",it)}
     }
     private fun stopPhoneLocation(){
+        handler.removeCallbacks(expireSpeed)
+        speedTimestamp = -1L
+        expireSpeed.run()
         localLocationListener?.let{listener->
             runCatching{ctx.getSystemService(android.location.LocationManager::class.java).removeUpdates(listener)}
         }
@@ -1384,6 +1414,9 @@ private class MapsCheck(private val ctx:Context){
         routeCard.addView(routeEstimate,LinearLayout.LayoutParams(-1,-2))
         panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)})
         routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
+        panel.addView(speedBadge, FrameLayout.LayoutParams(mp(114), mp(46), Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, mp(76), mp(12))
+        })
         panel.addView(locationDetails,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
