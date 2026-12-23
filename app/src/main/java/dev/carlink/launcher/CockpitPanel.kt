@@ -140,8 +140,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val mediaPermission = control("Разрешить доступ к музыке и навигации") {
         launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
-    private fun menuWallpaper(): GradientDrawable {
-        val colors = when (context.getSharedPreferences("appearance",0).getInt("wallpaper",0)) {
+    private fun menuWallpaper(index: Int = context.getSharedPreferences("appearance",0).getInt("wallpaper",0)): GradientDrawable {
+        val colors = when (index) {
             1 -> intArrayOf(0xff201333.toInt(),0xff78477e.toInt(),0xff19233f.toInt())
             2 -> intArrayOf(0xff082931.toInt(),0xff167968.toInt(),0xff101d31.toInt())
             3 -> intArrayOf(0xff12151b.toInt(),0xff454e5c.toInt(),0xff131820.toInt())
@@ -150,6 +150,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         return GradientDrawable(GradientDrawable.Orientation.TL_BR,colors)
     }
 
+    private var updateBackgroundSelection: () -> Unit = {}
     private var weatherTile: View? = null
     private val appGrid by lazy {
         LinearLayout(context).apply {
@@ -348,7 +349,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val settingsTabs = LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
         val sections = mutableListOf<LinearLayout>()
         val tabButtons = mutableListOf<TextView>()
-        settings.addView(settingsTabs,LayoutParams(-1,dp(44)).apply{topMargin=dp(12)})
+        settings.addView(settingsTabs,LayoutParams(-1,dp(56)).apply{topMargin=dp(12)})
         val groups=LinearLayout(context).apply{isBaselineAligned=false}
         settings.addView(ScrollView(context).apply {
             isFillViewport=true
@@ -373,67 +374,117 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             sections.add(column)
             groups.addView(column,LayoutParams(0,-2,1f))
             val tab=control(title){selectSettingsTab(index)}.apply {
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,15f*uiScale)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,19f*uiScale)
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             }
             tabButtons.add(tab)
             settingsTabs.addView(tab,LayoutParams(0,-1,1f).apply{if(index>0)marginStart=dp(6)})
             selectSettingsTab(0)
             return column
         }
-        fun option(column:LinearLayout,title:String,glyph:String,action:()->Unit){
-            val row=control(title,action).apply{
-                gravity=Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(14),dp(10),dp(14),dp(10))
-                minimumHeight=dp(58)
-                maxLines=2
-                ellipsize=android.text.TextUtils.TruncateAt.END
-                val icon=Lucide(glyph,dp(22)).apply{
-                    colorFilter=PorterDuffColorFilter(0xffabe0ff.toInt(),PorterDuff.Mode.SRC_IN)
-                }
-                setCompoundDrawablesWithIntrinsicBounds(icon,null,null,null)
-                compoundDrawablePadding=dp(12)
-                background=android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x33abe0ff),rounded(0xff26333e.toInt(),12),null)
-            }
+        fun styleSettingRow(row:TextView,glyph:String) {
+            row.gravity=Gravity.START or Gravity.CENTER_VERTICAL
+            row.setPadding(dp(18),dp(10),dp(18),dp(10))
             row.minimumHeight=0
-            row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,15f*uiScale)
-            column.addView(row,LayoutParams(-1,dp(50)).apply{topMargin=dp(5)})
+            row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,20f*uiScale)
+            row.typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            row.setTextColor(ink)
+            row.includeFontPadding=false
+            row.maxLines=2
+            row.ellipsize=android.text.TextUtils.TruncateAt.END
+            val icon=Lucide(glyph,dp(27)).apply{
+                colorFilter=PorterDuffColorFilter(accent,PorterDuff.Mode.SRC_IN)
+            }
+            row.setCompoundDrawablesWithIntrinsicBounds(icon,null,null,null)
+            row.compoundDrawablePadding=dp(15)
+            row.background=android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33abe0ff),
+                rounded(0xff26333e.toInt(),14),null
+            )
+        }
+        fun option(column:LinearLayout,title:String,glyph:String,action:()->Unit):TextView{
+            val row=control(title,action)
+            styleSettingRow(row,glyph)
+            column.addView(row,LayoutParams(-1,dp(64)).apply{topMargin=dp(7)})
+            return row
+        }
+        fun settingSwitch(column:LinearLayout,title:String,glyph:String,checked:Boolean,onChange:(Boolean)->Unit):Switch{
+            val row=Switch(context).apply {
+                text=title
+                isChecked=checked
+                setOnCheckedChangeListener { _, value -> onChange(value) }
+            }
+            styleSettingRow(row,glyph)
+            row.switchPadding=dp(12)
+            column.addView(row,LayoutParams(-1,dp(64)).apply{topMargin=dp(7)})
+            return row
         }
         val appearance=section("Оформление")
         val prefsUi=context.getSharedPreferences("appearance",0)
-        appearance.addView(android.widget.Switch(context).apply {
-            text="Производительность"
-            textSize=14f
-            setTextColor(Color.WHITE)
-            isChecked=prefsUi.getBoolean("metrics",true)
-            setOnCheckedChangeListener { _,enabled ->
-                prefsUi.edit().putBoolean("metrics",enabled).apply()
-                telemetry.visibility=if(enabled) VISIBLE else GONE
-                sampleTime=0L
-            }
-        },LayoutParams(-1,dp(48)))
-        weatherSwitch=Switch(context).apply {
-            text="Погода"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,15f*uiScale)
-            setTextColor(ink)
-            isChecked=weatherPreferences.getBoolean("enabled",true)
-            setPadding(dp(10),0,dp(10),0)
-            setOnCheckedChangeListener { _, checked ->
-                if(weatherPreferences.getBoolean("enabled",true)!=checked)
-                    weatherPreferences.edit().putBoolean("enabled",checked).apply()
-            }
+        weatherSwitch=settingSwitch(appearance,"Погода","cloud",weatherPreferences.getBoolean("enabled",true)){ checked ->
+            if(weatherPreferences.getBoolean("enabled",true)!=checked)
+                weatherPreferences.edit().putBoolean("enabled",checked).apply()
         }
-        appearance.addView(requireNotNull(weatherSwitch),LayoutParams(-1,dp(48)))
-        val connections=section("Подключение")
-        option(appearance,"Своё фото","layout-grid"){
+        settingSwitch(appearance,"Производительность","gauge",prefsUi.getBoolean("metrics",true)){ enabled ->
+            prefsUi.edit().putBoolean("metrics",enabled).apply()
+            telemetry.visibility=if(enabled) VISIBLE else GONE
+            sampleTime=0L
+        }
+        val backgroundNames=listOf("Синий","Фиолетовый","Бирюзовый","Графит")
+        val backgroundOptions=vertical().apply{
+            gravity=Gravity.TOP
+            visibility=GONE
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+            background=rounded(0xff101820.toInt(),14)
+        }
+        val backgroundOption=option(appearance,"Фон меню","palette"){
+            backgroundOptions.visibility=if(backgroundOptions.visibility==VISIBLE)GONE else VISIBLE
+            updateBackgroundSelection()
+        }
+        appearance.addView(backgroundOptions,LayoutParams(-1,-2).apply{topMargin=dp(7)})
+        val swatches=LinearLayout(context).apply{gravity=Gravity.CENTER_VERTICAL}
+        backgroundOptions.addView(swatches,LayoutParams(-1,dp(70)))
+        val presets=backgroundNames.mapIndexed{ index,name ->
+            val swatch=label(name,18f).apply {
+                gravity=Gravity.CENTER
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                isFocusable=true
+                contentDescription="Фон меню: "+name
+                setOnClickListener {
+                    if(MenuBackgroundStore.selectPreset(context,index)){
+                        refreshMenuBackground()
+                        backgroundOptions.visibility=GONE
+                        updateBackgroundSelection()
+                    }else Toast.makeText(context,"Не удалось удалить прежний фон",Toast.LENGTH_SHORT).show()
+                }
+            }
+            swatches.addView(swatch,LayoutParams(0,-1,1f).apply{if(index>0)marginStart=dp(7)})
+            swatch
+        }
+        val photoOption=option(backgroundOptions,"Выбрать своё фото","image"){
             launch(Intent(context,MenuPhotoActivity::class.java))
         }
-        option(appearance,"Фон меню","layout-grid"){
-            val prefs=context.getSharedPreferences("appearance",0)
-            prefs.edit().remove("photo").putInt("wallpaper",(prefs.getInt("wallpaper",0)+1)%4).apply()
-            appGrid.background=menuWallpaper()
-            toggleApps()
+        updateBackgroundSelection={
+            val photo=prefsUi.getString("photo","").orEmpty().isNotEmpty()
+            val index=prefsUi.getInt("wallpaper",0).coerceIn(0,backgroundNames.lastIndex)
+            backgroundOption.text="Фон меню · "+if(photo)"Своё фото" else backgroundNames[index]
+            val arrow=Lucide(if(backgroundOptions.visibility==VISIBLE)"chevron-up" else "chevron-down",dp(25)).apply{
+                colorFilter=PorterDuffColorFilter(accent,PorterDuff.Mode.SRC_IN)
+            }
+            backgroundOption.setCompoundDrawablesWithIntrinsicBounds(backgroundOption.compoundDrawables[0],null,arrow,null)
+            presets.forEachIndexed{ position,swatch ->
+                val selected=!photo && index==position
+                swatch.background=menuWallpaper(position).apply{
+                    cornerRadius=dp(12).toFloat()
+                    setStroke(dp(if(selected)3 else 1),if(selected)accent else 0xff405365.toInt())
+                }
+                swatch.isSelected=selected
+            }
+            photoOption.isSelected=photo
+            photoOption.text=if(photo)"Заменить своё фото" else "Выбрать своё фото"
         }
+        updateBackgroundSelection()
+        val connections=section("Подключение")
         option(connections,"Перезапустить 2ГИС","map"){
             val prefs=context.getSharedPreferences("navigation",0)
             home()
@@ -666,16 +717,21 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
-    private var loadedPhoto = ""
-    private fun refresh() {
-        val photo=context.getSharedPreferences("appearance",0).getString("photo","").orEmpty()
-        if(photo!=loadedPhoto){
+    private var loadedPhoto: String? = null
+    private var loadedWallpaper = -1
+    private fun refreshMenuBackground() {
+        val preferences=context.getSharedPreferences("appearance",0)
+        val photo=preferences.getString("photo","").orEmpty()
+        val wallpaper=preferences.getInt("wallpaper",0)
+        if(photo!=loadedPhoto || wallpaper!=loadedWallpaper){
             loadedPhoto=photo
-            appGrid.background=menuWallpaper()
+            loadedWallpaper=wallpaper
+            appGrid.background=menuWallpaper(wallpaper)
+            updateBackgroundSelection()
             if(photo.isNotEmpty()) Thread {
                 val bitmap=android.graphics.BitmapFactory.decodeFile(java.io.File(context.filesDir,"menu.jpg").path)
                 if(bitmap!=null) post {
-                    if(loadedPhoto==photo) appGrid.background=object:android.graphics.drawable.BitmapDrawable(resources,bitmap){
+                    if(loadedPhoto==photo && context.getSharedPreferences("appearance",0).getString("photo","").orEmpty()==photo) appGrid.background=object:android.graphics.drawable.BitmapDrawable(resources,bitmap){
                         override fun draw(canvas:android.graphics.Canvas){
                             val scale=maxOf(bounds.width().toFloat()/bitmap.width,bounds.height().toFloat()/bitmap.height)
                             val x=(bounds.width()-bitmap.width*scale)/2
@@ -687,6 +743,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 }
             }.start()
         }
+    }
+
+    private fun refresh() {
+        refreshMenuBackground()
         refreshAudioWarning()
         updateTelemetry()
         hud.refresh(hostCheck.hasFreshLocation())
@@ -886,6 +946,8 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "umbrella" to "M22 12a10.06 10.06 1 0 0-20 0Z M12 12v8a2 2 0 0 0 4 0 M12 2v1",
             "refresh-cw" to "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5",
             "power" to "M12 2v10 M18.4 6.6a9 9 0 1 1-12.77.04",
+            "image" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
+            "palette" to "M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z M13.5 6.5h.01 M17.5 10.5h.01 M8.5 7.5h.01 M6.5 12.5h.01",
             "thermometer" to "M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z",
             "cloud-off" to "m2 2 20 20 M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193 M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07",
             "chevron-down" to "M6 9l6 6 6-6",
@@ -2785,6 +2847,26 @@ private class MapsCheck(private val ctx:Context){
     }
 }
 
+private object MenuBackgroundStore {
+    @Synchronized
+    fun selectPreset(context: Context, index: Int): Boolean {
+        require(index in 0..3)
+        val previous=java.io.File(context.filesDir,"menu.jpg")
+        if(previous.exists() && !previous.delete()) return false
+        context.getSharedPreferences("appearance",Context.MODE_PRIVATE).edit()
+            .remove("photo").putInt("wallpaper",index).apply()
+        return true
+    }
+
+    @Synchronized
+    fun savePhoto(context: Context, temporary: java.io.File) {
+        val destination=java.io.File(context.filesDir,"menu.jpg")
+        check(temporary.renameTo(destination))
+        context.getSharedPreferences("appearance",Context.MODE_PRIVATE).edit()
+            .remove("wallpaper").putString("photo",java.util.UUID.randomUUID().toString()).apply()
+    }
+}
+
 class MenuPhotoActivity: android.app.Activity(){
     override fun onCreate(state:android.os.Bundle?){
         super.onCreate(state)
@@ -2795,24 +2877,29 @@ class MenuPhotoActivity: android.app.Activity(){
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=71) return
         val uri=data?.data
         if(resultCode!=RESULT_OK || uri==null){ finish(); return }
         Thread {
             val ok=runCatching {
-                val opts=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
-                contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,opts)}
-                require(opts.outWidth>0 && opts.outHeight>0)
-                while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize.coerceAtLeast(1)>2048)
-                    opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
-                opts.inJustDecodeBounds=false
-                val image=requireNotNull(contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,opts)})
-                val temp=java.io.File(filesDir,"menu.tmp")
-                temp.outputStream().use{check(image.compress(android.graphics.Bitmap.CompressFormat.JPEG,92,it))}
-                check(temp.renameTo(java.io.File(filesDir,"menu.jpg")))
-                getSharedPreferences("appearance",0).edit().putString("photo",java.util.UUID.randomUUID().toString()).apply()
+                val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,options)}
+                require(options.outWidth>0 && options.outHeight>0)
+                while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize.coerceAtLeast(1)>2048)
+                    options.inSampleSize=options.inSampleSize.coerceAtLeast(1)*2
+                options.inJustDecodeBounds=false
+                val image=requireNotNull(contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,options)})
+                val temporary=java.io.File.createTempFile("menu-",".tmp",filesDir)
+                try {
+                    temporary.outputStream().use{check(image.compress(android.graphics.Bitmap.CompressFormat.JPEG,92,it))}
+                    MenuBackgroundStore.savePhoto(this,temporary)
+                } finally {
+                    temporary.delete()
+                    image.recycle()
+                }
             }.isSuccess
             runOnUiThread{
-                android.widget.Toast.makeText(this,if(ok)"Фон меню сохранён" else "Не удалось открыть фото",android.widget.Toast.LENGTH_SHORT).show()
+                Toast.makeText(this,if(ok)"Фон меню сохранён" else "Не удалось открыть фото",Toast.LENGTH_SHORT).show()
                 finish()
             }
         }.start()
