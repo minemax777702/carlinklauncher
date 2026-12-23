@@ -1558,6 +1558,19 @@ private class MapsCheck(private val ctx:Context){
         }
         menu.addView(line,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=mp(6)})
     }
+    private fun collapsePlacesMenu() {
+        val button = key(menu, if (historyExpanded) "Свернуть список ▲" else "Избранное и места ▼") {
+            toggleHistory()
+        }
+        menu.removeView(button)
+        menu.addView(button, 0)
+        if (!historyExpanded) {
+            for (index in 1 until menu.childCount) menu.getChildAt(index).visibility = View.GONE
+            visibleLists.clear()
+            mapBadges.clear()
+        }
+    }
+
     private var historyExpanded = false
 
     private fun toggleHistory() {
@@ -1890,21 +1903,17 @@ private class MapsCheck(private val ctx:Context){
         }
         val listsSeen=providerIdentitySet<ItemList>()
         var historyShown = false
+        var hasPlaces = false
         fun renderList(list:ItemList, sectionTitle:Any?=null){
+            if (list.items.any { it is Row && it.texts.isNotEmpty() }) hasPlaces = true
             val heading = listOfNotNull(sectionTitle,read(content,"getTitle"),read(read(content,"getHeader"),"getTitle")).joinToString(" ")
             val history = !routePreview && search==null && !addressOnly && navigate==null &&
                 list.onSelectedDelegate==null && list.items.isNotEmpty() &&
                 list.items.all { it is Row && it.toggle==null } &&
                 (Regex("последн|недавн|история поездок|recent",RegexOption.IGNORE_CASE).containsMatchIn(heading) ||
                     (mapScreen && !hasBack && !activeNavigation && heading.isBlank() && sectionTitle==null))
-            if(history){
-                if(!historyShown) key(menu,if(historyExpanded) "Свернуть маршруты ▲" else "Последние маршруты ▼"){toggleHistory()}
-                historyShown=true
-                if(!historyExpanded){
-                    listsSeen.add(list)
-                    return
-                }
-            }else if(sectionTitle!=null) note(sectionTitle)
+            if(history) historyShown=true
+            if(sectionTitle!=null) note(sectionTitle)
             if(search!=null && searchDispatch.hasPendingChange())return
             if(!listsSeen.add(list))return
             val ordinal=listsSeen.size
@@ -1980,7 +1989,15 @@ private class MapsCheck(private val ctx:Context){
                 renderList(items,read(section,"getHeader"))
             }
         }
-        if(!historyShown) historyExpanded=false
+        val favorites = (0 until menu.childCount).any { index ->
+            val child = menu.getChildAt(index)
+            child.contentDescription?.toString()?.contains("Избранное", true)==true ||
+                (child as? TextView)?.text?.contains("Избранное", true)==true
+        }
+        if (!routePreview && navigate==null && search==null && !addressOnly &&
+            (historyShown || favorites || (hasPlaces && mapScreen && !activeNavigation &&
+                listsSeen.none { it.onSelectedDelegate!=null }))) collapsePlacesMenu()
+        else historyExpanded=false
         scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
         if(!hasBack)key(controls,"‹"){goBack()}
         layoutOverlays()
