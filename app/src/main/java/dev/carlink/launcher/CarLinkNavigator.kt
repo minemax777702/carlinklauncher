@@ -115,6 +115,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (worker.isShutdown) worker = Executors.newSingleThreadExecutor()
+        if (searchWorker.isShutdown) searchWorker = Executors.newSingleThreadExecutor()
         region = NavigatorPackages.active(context)
         online = connected()
         startMap()
@@ -287,16 +288,73 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         }
     }
 
+    private var searchWorker = Executors.newSingleThreadExecutor()
+
     private fun showSearch() {
-        val installed=region
-        val field=EditText(context).apply { hint="Улица, дом или место"; isSingleLine=true }
-        searchDialog=AlertDialog.Builder(context).setTitle("Поиск адреса").setView(field)
-            .setNegativeButton("Отмена",null).setPositiveButton("Найти") { _,_ ->
-                val query=field.text.toString().trim().lowercase(Locale.ROOT)
-                if(query.isBlank()) return@setPositiveButton
-                val terms=query.split(Regex("\\s+")).take(8)
-                val conditions=terms.joinToString(" AND ") { "instr(normalized, ?) > 0" }
-                worker.execute {
+        searchDialog?.dismiss()
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 4, 12, 4) }
+        val field = EditText(context).apply { hint = "Улица, дом или место"; isSingleLine = true; showSoftInputOnFocus = false }
+        val message = TextView(context).apply { text = "Введите адрес" }
+        val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = android.widget.ScrollView(context).apply { addView(rows) }
+        content.addView(field)
+        content.addView(message)
+        content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val keyboard = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(keyboard)
+        val dialog = AlertDialog.Builder(context).setTitle("Поиск адреса").setView(content).setNegativeButton("Закрыть", null).create()
+        searchDialog = dialog
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var revision = 0
+        var pending: java.util.concurrent.Future<*>? = null
+        var alphabet = 0
+        fun insert(value: String) {
+            val from = field.selectionStart.coerceAtLeast(0)
+            val to = field.selectionEnd.coerceAtLeast(0)
+            field.text.replace(minOf(from,to), maxOf(from,to), value)
+        }
+        fun renderKeyboard() {
+            keyboard.removeAllViews()
+            val keys = when (alphabet) {
+                1 -> listOf("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")
+                2 -> listOf("1234567890", "-/,.")
+                else -> listOf("ЙЦУКЕНГШЩЗХ", "ФЫВАПРОЛДЖЭ", "ЯЧСМИТЬБЮЪЁ")
+            }
+            fun row(labels: List<String>, action: (String) -> Unit) {
+                val line = LinearLayout(context)
+                labels.forEach { label ->
+                    line.addView(button(label) { action(label) }.apply { minWidth=0; minimumWidth=0; setPadding(0,0,0,0) }, LinearLayout.LayoutParams(0,-2,1f))
+                }
+                keyboard.addView(line)
+            }
+            keys.forEach { row(it.map(Char::toString)) { key -> insert(key.lowercase(Locale.ROOT)) } }
+            row(listOf("РУС","ENG","123","Пробел","⌫")) { key ->
+                when (key) {
+                    "РУС" -> { alphabet=0; renderKeyboard() }
+                    "ENG" -> { alphabet=1; renderKeyboard() }
+                    "123" -> { alphabet=2; renderKeyboard() }
+                    "Пробел" -> insert(" ")
+                    else -> { val a=field.selectionStart.coerceAtLeast(0); val b=field.selectionEnd.coerceAtLeast(0); if(a!=b) field.text.delete(minOf(a,b),maxOf(a,b)) else if(a>0) field.text.delete(a-1,a) }
+                }
+            }
+        }
+        renderKeyboard()
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val ticket=++revision
+                handler.removeCallbacksAndMessages(null)
+                pending?.cancel(true)
+                rows.removeAllViews()
+                val query=s.toString().trim().lowercase(Locale.ROOT)
+                if(query.length<2) { message.text="Введите минимум два символа"; return }
+                message.text="Поиск…"
+                handler.postDelayed({
+                    val installed=region
+                    val fix=gps?.takeIf(::fresh)
+                    val terms=query.split(Regex("\\s+")).take(8)
+                    val conditions=terms.joinToString(" AND ") { "instr(normalized, ?) > 0" }
+                    pending=searchWorker.submit {
                     val localResults=if (installed == null) emptyList() else runCatching {
                         SQLiteDatabase.openDatabase(File(installed,"addresses.sqlite").path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
                             db.rawQuery("SELECT label,lat,lon FROM addresses WHERE $conditions LIMIT 30",terms.toTypedArray()).use { cursor ->
@@ -307,7 +365,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                     val networkAvailable = connected()
                     val remote: Result<List<Address>>? = if (networkAvailable) runCatching<List<Address>> {
                         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-                        val bias = gps?.takeIf(::fresh)?.let { "&lat=${it.latitude}&lon=${it.longitude}" }.orEmpty()
+                        val bias = fix?.let { "&lat=${it.latitude}&lon=${it.longitude}" }.orEmpty()
                         val features = requestJson("https://photon.komoot.io/api/?q=$encoded&limit=15$bias").getJSONArray("features")
                         buildList<Address> {
                             for (i in 0 until features.length()) {
@@ -319,21 +377,23 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                             }
                         }
                     } else null
-                    val results = remote?.getOrDefault(emptyList()).orEmpty().ifEmpty { localResults }
-                    post {
-                        if (!isAttachedToWindow) return@post
-                        if(results.isEmpty()) status.text=when {
-                            remote?.isFailure == true -> "Ошибка онлайн-поиска: " + (remote.exceptionOrNull()?.message ?: "сервис недоступен")
-                            !networkAvailable && installed == null -> "Нет интернета и скачанного региона"
-                            else -> "Ничего не найдено"
+                    val results = (localResults + remote?.getOrDefault(emptyList()).orEmpty()).distinctBy { it.label.lowercase(Locale.ROOT) }.let { items -> fix?.let { location -> items.sortedBy { distance(LatLng(location.latitude,location.longitude),it.point) } } ?: items }.take(30)
+
+                        post {
+                            if(!dialog.isShowing || ticket!=revision) return@post
+                            message.text=if(results.isNotEmpty()) "Найдено: ${results.size}" else if(remote?.isFailure==true) "Ошибка онлайн-поиска" else "Ничего не найдено"
+                            results.forEach { address ->
+                                rows.addView(button(address.label) { destination=address; cancel.isEnabled=true; dialog.dismiss(); calculate() })
+                            }
                         }
-                        else searchDialog=AlertDialog.Builder(context).setTitle("Выберите адрес")
-                            .setItems(results.map { it.label }.toTypedArray()) { _,i ->
-                                destination=results[i]; cancel.isEnabled=true; calculate()
-                            }.setNegativeButton("Отмена",null).show()
                     }
-                }
-            }.show()
+                },350)
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        dialog.setOnDismissListener { revision++; handler.removeCallbacksAndMessages(null); pending?.cancel(true) }
+        dialog.show()
+        dialog.window?.setLayout((width*0.95).toInt().coerceAtLeast(320), (height*0.95).toInt().coerceAtLeast(240))
     }
 
     private fun calculate() {
@@ -438,6 +498,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         generation++; computing=false
         searchDialog?.dismiss(); searchDialog=null
         worker.shutdownNow()
+        searchWorker.shutdownNow()
         locationManager.removeUpdates(this)
         speaker?.stop(); speaker?.shutdown(); speaker=null; voiceReady=false
         mapView?.let { it.onPause(); it.onStop(); it.onDestroy(); removeView(it) }
