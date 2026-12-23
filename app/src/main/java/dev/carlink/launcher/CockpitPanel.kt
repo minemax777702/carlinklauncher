@@ -158,25 +158,37 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             background=menuWallpaper()
             gravity=Gravity.CENTER
             setPadding(dp(16),dp(32),dp(16),dp(12))
-            fun row():LinearLayout = LinearLayout(context).also { it.gravity=Gravity.CENTER; addView(it,LayoutParams(-1,dp(116))) }
+            fun row():LinearLayout = LinearLayout(context).also { it.gravity=Gravity.CENTER; addView(it,LayoutParams(-1,0,1f)) }
             fun tile(parent:LinearLayout,icon:String,label:String,action:()->Unit){
                 val cell=LinearLayout(context).apply {
                     orientation=VERTICAL
                     gravity=Gravity.CENTER
-                    background=rounded(0x88101c2c.toInt(),18).apply { setStroke(1,0x33ffffff) }
+                    val glass=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0x77283d54,0xaa091421.toInt())).apply{
+                        cornerRadius=dp(24).toFloat()
+                        setStroke(1,0x40ffffff)
+                    }
+                    background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff),glass,null)
                     setOnClickListener { action() }
                     addView(ImageView(context).apply {
-                        setImageDrawable(Lucide(icon,dp(36)))
+                        background=rounded(when(icon){
+                            "map" -> 0x5547ce99
+                            "music" -> 0x55bf82fa
+                            "phone" -> 0x5538c9de
+                            else -> 0x55629cff
+                        },22)
+                        setPadding(dp(13),dp(13),dp(13),dp(13))
+                        setImageDrawable(Lucide(icon,dp(34)))
                         setColorFilter(Color.WHITE)
-                    },LayoutParams(dp(40),dp(40)))
+                    },LayoutParams(dp(60),dp(60)))
                     addView(TextView(context).apply {
                         text=label
-                        textSize=14f
+                        typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                        textSize=17f
                         gravity=Gravity.CENTER
                         setTextColor(Color.WHITE)
                     },LayoutParams(-1,-2).apply{topMargin=dp(8)})
                 }
-                parent.addView(cell,LayoutParams(dp(152),-1).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
+                parent.addView(cell,LayoutParams(0,-1,1f).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
             }
             val top=row()
             tile(top,"columns-2","Разделение"){home()}
@@ -217,6 +229,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private var sampleFrames=0L
 
     private fun updateTelemetry(){
+        if(telemetry.visibility!=VISIBLE)return
         val now=android.os.SystemClock.elapsedRealtime()
         val frames=hostCheck.receivedFrames()
         val elapsed=now-sampleTime
@@ -318,13 +331,28 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 background=android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x33abe0ff),rounded(0xff26333e.toInt(),12),null)
             }
-            column.addView(row,LayoutParams(-1,-2).apply{topMargin=dp(10)})
+            row.minimumHeight=0
+            row.textSize=15f
+            column.addView(row,LayoutParams(-1,0,1f).apply{topMargin=dp(7)})
         }
+        val appearance=section("Оформление")
+        val prefsUi=context.getSharedPreferences("appearance",0)
+        appearance.addView(android.widget.Switch(context).apply {
+            text="Производительность"
+            textSize=14f
+            setTextColor(Color.WHITE)
+            isChecked=prefsUi.getBoolean("metrics",true)
+            setOnCheckedChangeListener { _,enabled ->
+                prefsUi.edit().putBoolean("metrics",enabled).apply()
+                telemetry.visibility=if(enabled) VISIBLE else GONE
+                sampleTime=0L
+            }
+        },LayoutParams(-1,0,1f))
         val connections=section("Подключение")
-        option(connections,"Своё фото","layout-grid"){
+        option(appearance,"Своё фото","layout-grid"){
             launch(Intent(context,MenuPhotoActivity::class.java))
         }
-        option(connections,"Фон меню","layout-grid"){
+        option(appearance,"Фон меню","layout-grid"){
             val prefs=context.getSharedPreferences("appearance",0)
             prefs.edit().remove("photo").putInt("wallpaper",(prefs.getInt("wallpaper",0)+1)%4).apply()
             appGrid.background=menuWallpaper()
@@ -366,6 +394,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
     private fun createShade():FrameLayout{
         val travel=dp(98).toFloat()
+        telemetry.visibility=if(context.getSharedPreferences("appearance",0).getBoolean("metrics",true)) VISIBLE else GONE
         val edgeHeight=dp(22)
         val shade=LinearLayout(context).apply{
             orientation=VERTICAL
@@ -391,6 +420,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         bar.addView(back,LayoutParams(dp(48),dp(48)))
         bar.addView(hud,LayoutParams(0,-1,1f))
+        shade.gravity=Gravity.BOTTOM
         shade.addView(bar,LayoutParams(-1,dp(64)))
         shade.addView(telemetry,LayoutParams(-1,dp(34)))
         var expanded=false
