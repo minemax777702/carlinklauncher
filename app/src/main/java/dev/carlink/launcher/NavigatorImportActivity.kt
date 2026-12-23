@@ -16,14 +16,22 @@ internal object NavigatorPackages {
         return File(context.filesDir, "navigator/" + name).takeIf { it.isDirectory }
     }
 
-    fun install(context: Context, input: java.io.InputStream) {
+    fun saved(context: Context): List<File> = File(context.filesDir, "navigator").listFiles()?.filter { directory ->
+        directory.isDirectory && directory.name.matches(Regex("[a-f0-9-]{36}")) && listOf("graph.bin", "map.geojson", "addresses.sqlite").all { File(directory, it).isFile }
+    }?.sortedBy { it.name }.orEmpty()
+
+    fun select(context: Context, directory: File) {
+        require(directory in saved(context))
+        check(context.getSharedPreferences("navigation", 0).edit().putString("offline_package", directory.name).commit())
+    }
+
+    fun install(context: Context, input: java.io.InputStream, label: String = "Импортированная карта") {
         val directory = File(context.filesDir, "navigator")
         val target = File(directory, UUID.randomUUID().toString())
         check(target.mkdirs())
         val limits = mapOf("graph.bin" to 120L * 1024 * 1024, "map.geojson" to 16L * 1024 * 1024,
             "addresses.sqlite" to 64L * 1024 * 1024)
         val seen = mutableSetOf<String>()
-        val old = active(context)
         try {
             ZipInputStream(input).use { zip ->
                 val buffer = ByteArray(65536)
@@ -54,8 +62,7 @@ internal object NavigatorPackages {
                 db.rawQuery("SELECT label, normalized, lat, lon FROM addresses LIMIT 1",null).use { it.moveToFirst() }
             }
             check(context.getSharedPreferences("navigation", 0).edit().putString("offline_package",target.name).commit())
-            // The currently displayed map may still have the previous files open.
-            directory.listFiles()?.filter { it != old && it != target }?.forEach { it.deleteRecursively() }
+            File(target, "label.txt").writeText(label.take(200))
         } catch (error: Exception) {
             target.deleteRecursively()
             throw error
@@ -66,7 +73,53 @@ internal object NavigatorPackages {
 class NavigatorImportActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (state == null) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        if (state == null) showRegions()
+    }
+
+    private fun showRegions() {
+        val regions = NavigatorPackages.saved(this)
+        val labels = regions.map { runCatching { File(it, "label.txt").readText() }.getOrDefault(it.name) }
+        android.app.AlertDialog.Builder(this).setTitle("Офлайн-регионы")
+            .setItems((labels + listOf("Скачать пакет по ссылке", "Импортировать файл")).toTypedArray()) { _, index ->
+                when {
+                    index < regions.size -> { NavigatorPackages.select(this, regions[index]); finish() }
+                    index == regions.size -> downloadDialog()
+                    else -> importFile()
+                }
+            }.setNegativeButton("Закрыть") { _, _ -> finish() }.setOnCancelListener { finish() }.show()
+    }
+
+    private fun downloadDialog() {
+        val field = android.widget.EditText(this).apply { hint = "https://…/region.carlink.zip"; inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI }
+        android.app.AlertDialog.Builder(this).setTitle("Скачать офлайн-регион").setView(field)
+            .setNegativeButton("Назад") { _, _ -> showRegions() }
+            .setPositiveButton("Скачать") { _, _ ->
+                val url = field.text.toString().trim()
+                if (!url.startsWith("https://")) { Toast.makeText(this, "Требуется HTTPS-ссылка", Toast.LENGTH_LONG).show(); showRegions() }
+                else download(url)
+            }.show()
+    }
+
+    private fun download(url: String) {
+        setContentView(android.widget.TextView(this).apply { text = "Загрузка офлайн-региона…"; gravity = android.view.Gravity.CENTER })
+        Thread {
+            val result = runCatching {
+                val connection = java.net.URL(url).openConnection() as javax.net.ssl.HttpsURLConnection
+                try {
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 30000
+                    connection.inputStream.use { NavigatorPackages.install(applicationContext, it, java.net.URI(url).path.substringAfterLast('/')) }
+                } finally { connection.disconnect() }
+            }
+            runOnUiThread {
+                Toast.makeText(this, if (result.isSuccess) "Регион скачан" else "Ошибка загрузки: " + result.exceptionOrNull()?.message, Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }.start()
+    }
+
+    private fun importFile() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
         }, 42)
