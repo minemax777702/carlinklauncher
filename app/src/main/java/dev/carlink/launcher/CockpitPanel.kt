@@ -780,7 +780,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "locate-fixed" to "M2 12h3 M19 12h3 M12 2v3 M12 19v3 M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
             "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
             "delete" to "M10 5a2 2 0 0 0-1.6.8L3 12l5.4 6.2A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2ZM12 9l6 6M18 9l-6 6",
-            "space" to "M22 12v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2",
+            "space" to "M22 12v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V12",
             "arrow-up" to "M5 12l7-7 7 7M12 19V5",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
