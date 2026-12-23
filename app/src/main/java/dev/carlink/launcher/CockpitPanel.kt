@@ -644,7 +644,6 @@ private class MapsCheck(private val ctx:Context){
     private var manager:IAppManager?=null
     private var refresh:()->Unit={}
     private val picture=ImageView(ctx).apply { scaleType=ImageView.ScaleType.MATRIX }
-    private var rotationDegrees=0f
     private var resizeMap:()->Unit={}
     private var recoverSurface:(Boolean)->Unit={}
     private var frameSerial=0L
@@ -705,34 +704,7 @@ private class MapsCheck(private val ctx:Context){
         return age in 0L..30_000_000_000L
     }
     private var localLocationListener:android.location.LocationListener?=null
-    private val speedBadge = android.widget.TextView(ctx).apply {
-        gravity = Gravity.CENTER
-        setTextColor(Color.WHITE)
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, mp(19).toFloat())
-        typeface = Typeface.DEFAULT_BOLD
-        background = GradientDrawable().apply {
-            setColor(Color.rgb(24, 31, 43))
-            cornerRadius = mp(16).toFloat()
-        }
-        text = "— км/ч"
-    }
-    private var speedTimestamp = -1L
-    private val expireSpeed = Runnable { speedBadge.text = "— км/ч" }
-
-    private fun updateSpeed(location: android.location.Location) {
-        if (!location.hasSpeed() || !location.speed.isFinite() || location.speed < 0f) return
-        val timestamp = location.elapsedRealtimeNanos
-        val age = (android.os.SystemClock.elapsedRealtimeNanos() - timestamp) / 1_000_000L
-        if (timestamp <= speedTimestamp || age !in 0L until 5000L) return
-        speedTimestamp = timestamp
-        val value = "${Math.round(location.speed * 3.6f)} км/ч"
-        if (speedBadge.text != value) speedBadge.text = value
-        handler.removeCallbacks(expireSpeed)
-        handler.postDelayed(expireSpeed, 5000L - age)
-    }
-
     private fun useLocation(location:android.location.Location,fromProvider:Boolean){
-        updateSpeed(location)
         if(fromProvider){
             providerLocation=android.location.Location(location)
             lastGpsAt=android.os.SystemClock.elapsedRealtime()
@@ -764,9 +736,6 @@ private class MapsCheck(private val ctx:Context){
         }.onFailure{android.util.Log.w("CarLinkMaps","GPS смартфона: $provider",it)}
     }
     private fun stopPhoneLocation(){
-        handler.removeCallbacks(expireSpeed)
-        speedTimestamp = -1L
-        expireSpeed.run()
         localLocationListener?.let{listener->
             runCatching{ctx.getSystemService(android.location.LocationManager::class.java).removeUpdates(listener)}
         }
@@ -803,7 +772,7 @@ private class MapsCheck(private val ctx:Context){
         val fingerprint=frameFingerprint
         val scope=lastScreenType
         return actionDone(name,onAccepted={
-            if(locate){rotationDegrees=0f;updateMapMatrix();publishMapAreas()}
+            if(locate){updateMapMatrix();publishMapAreas()}
             requestMapAreas()
             handler.postDelayed({
                 if(connection===owner && lastScreenType==scope){
@@ -856,10 +825,9 @@ private class MapsCheck(private val ctx:Context){
         val sw=drawable.intrinsicWidth.toFloat()
         val sh=drawable.intrinsicHeight.toFloat()
         if(minOf(w,h,sw,sh)<=0f)return
-        val scale=MapViewport.coverScale(w,h,sw,sh,rotationDegrees)
+        val scale=minOf(w/sw,h/sh)
         val matrix=Matrix().apply{
             setTranslate(-sw/2f,-sh/2f)
-            postRotate(rotationDegrees)
             postScale(scale,scale)
             postTranslate(w/2f,h/2f)
         }
@@ -952,8 +920,6 @@ private class MapsCheck(private val ctx:Context){
         if(best<0.69 || best-second<0.09 || !selected.isEnabled || !selected.isAttachedToWindow)return false
         return selected.performClick()
     }
-    private var picturePressed=false
-    private var previousAngle:Double?=null
     private var lastX=0f
     private var lastY=0f
     private var drag=false
@@ -988,21 +954,9 @@ private class MapsCheck(private val ctx:Context){
                 handler.removeCallbacks(flush)
                 android.util.Log.d("CarLinkMaps","Касание карты")
             }
-            if(ev.actionMasked==MotionEvent.ACTION_POINTER_DOWN && ev.pointerCount==2 && picturePressed){
-                previousAngle=kotlin.math.atan2((ev.getY(1)-ev.getY(0)).toDouble(),(ev.getX(1)-ev.getX(0)).toDouble())
-            }
-            if(ev.actionMasked==MotionEvent.ACTION_MOVE && ev.pointerCount==2 && picturePressed){
-                val angle=kotlin.math.atan2((ev.getY(1)-ev.getY(0)).toDouble(),(ev.getX(1)-ev.getX(0)).toDouble())
-                val delta=angle-(previousAngle?:angle)
-                previousAngle=angle
-                rotationDegrees=(rotationDegrees+Math.toDegrees(kotlin.math.atan2(kotlin.math.sin(delta),kotlin.math.cos(delta))).toFloat())%360f
-                updateMapMatrix()
-                requestMapAreas()
-            }
-            if(ev.actionMasked==MotionEvent.ACTION_POINTER_UP || ev.pointerCount!=2)previousAngle=null
             val handled=super.dispatchTouchEvent(ev)
             if(ev.actionMasked==MotionEvent.ACTION_UP || ev.actionMasked==MotionEvent.ACTION_CANCEL){
-                touching=false;picturePressed=false;previousAngle=null
+                touching=false
                 handler.postDelayed(flush,100)
             }
             return handled
@@ -1015,7 +969,7 @@ private class MapsCheck(private val ctx:Context){
         picture.setOnTouchListener{v,event->
             v.parent.requestDisallowInterceptTouchEvent(true)
             when(event.actionMasked){
-                MotionEvent.ACTION_DOWN->{picturePressed=true;lastX=event.x;lastY=event.y;drag=false;multi=false}
+                MotionEvent.ACTION_DOWN->{lastX=event.x;lastY=event.y;drag=false;multi=false}
                 MotionEvent.ACTION_POINTER_DOWN->multi=true
                 MotionEvent.ACTION_MOVE->if(!multi && event.pointerCount==1){
                     val dx=lastX-event.x
@@ -1414,9 +1368,6 @@ private class MapsCheck(private val ctx:Context){
         routeCard.addView(routeEstimate,LinearLayout.LayoutParams(-1,-2))
         panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)})
         routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
-        panel.addView(speedBadge, FrameLayout.LayoutParams(mp(114), mp(46), Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(0, 0, mp(76), mp(12))
-        })
         panel.addView(locationDetails,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
@@ -1993,7 +1944,6 @@ private class MapsCheck(private val ctx:Context){
         receivedLocation=false
         releaseSurface()
         surfaceCallback=null
-        rotationDegrees=0f
         picture.setImageDrawable(null)
         handler.removeCallbacks(timeout)
         connection?.let { runCatching { ctx.unbindService(it) } }
@@ -2270,7 +2220,6 @@ private class MapsCheck(private val ctx:Context){
                                                 if(!activeNavigation){
                                                     activeNavigation=true
                                                     routeTrip=null
-                                                    rotationDegrees=0f
                                                     updateMapMatrix()
                                                     android.util.Log.i("CarLinkMaps","Навигация начата")
                                                     expectRouteFrame("начало навигации")
