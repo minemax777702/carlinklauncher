@@ -72,6 +72,58 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private var spoken = ""
     private var searchOverlay: LinearLayout? = null
     private var closeSearch: (() -> Unit)? = null
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+    private fun hudBackground() = android.graphics.drawable.GradientDrawable().apply {
+        setColor(0xf210191f.toInt())
+        cornerRadius = dp(12).toFloat()
+    }
+    private fun hudText(size: Float) = TextView(context).apply {
+        textSize = size
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val maneuverArrow = hudText(36f)
+    private val maneuverDistance = hudText(24f)
+    private val maneuverInstruction = hudText(14f)
+    private val maneuverCard = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = hudBackground()
+        setPadding(dp(12),dp(8),dp(12),dp(8))
+        addView(maneuverArrow, LinearLayout.LayoutParams(dp(54),-2))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(maneuverDistance)
+            addView(maneuverInstruction)
+        }, LinearLayout.LayoutParams(0,-2,1f))
+        visibility = GONE
+    }
+    private val speedValue = hudText(28f).apply { gravity = Gravity.CENTER; text = "—" }
+    private val speedCard = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = hudBackground()
+        setPadding(dp(8),dp(4),dp(8),dp(4))
+        addView(speedValue)
+        addView(hudText(11f).apply { text="км/ч"; gravity=Gravity.CENTER })
+    }
+    private val remainingValue = hudText(22f)
+    private val routeFooter = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = hudBackground()
+        setPadding(dp(12),dp(6),dp(8),dp(6))
+        addView(remainingValue, LinearLayout.LayoutParams(0,-2,1f))
+        addView(button("Завершить") { stopRoute() })
+        visibility = GONE
+    }
+    private fun updateHudVisibility() {
+        val searching = searchOverlay != null
+        val navigating = destination != null && route.size >= 2
+        maneuverCard.visibility = if (!searching && navigating) VISIBLE else GONE
+        routeFooter.visibility = if (!searching && navigating) VISIBLE else GONE
+        speedCard.visibility = if (!searching) VISIBLE else GONE
+        status.visibility = if (!searching && !navigating) VISIBLE else GONE
+    }
     private val status = TextView(context).apply {
         setTextColor(Color.WHITE)
         textSize = 15f
@@ -109,6 +161,9 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             textSize=10f
             setBackgroundColor(0xa0192733.toInt())
         }, LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
+        addView(maneuverCard, LayoutParams(dp(235),-2,Gravity.TOP or Gravity.START).apply { leftMargin=dp(8); topMargin=dp(24) })
+        addView(speedCard, LayoutParams(dp(64),-2,Gravity.TOP or Gravity.END).apply { rightMargin=dp(8); topMargin=dp(60) })
+        addView(routeFooter, LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(8)) })
         cancel.isEnabled = false
     }
 
@@ -279,6 +334,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         val previous = gps
         if (previous != null && fresh(previous) && location.accuracy > previous.accuracy * 2 && location.elapsedRealtimeNanos - previous.elapsedRealtimeNanos < 5_000_000_000L) return
         gps=location
+        speedValue.text = if(location.hasSpeed()) (location.speed*3.6f).toInt().toString() else "—"
         if (destination == null) status.text = if (online) "CarLink Navigator · онлайн" else "CarLink Navigator · офлайн"
         updatePosition(location)
         if (destination != null && !computing) {
@@ -321,7 +377,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             searchOverlay = null
             closeSearch = null
             panel.visibility = VISIBLE
-            status.visibility = VISIBLE
+            updateHudVisibility()
         }
         fun insert(value: String) {
             val from = field.selectionStart.coerceAtLeast(0)
@@ -407,7 +463,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
         panel.visibility = GONE
-        status.visibility = GONE
+        updateHudVisibility()
         val overlayWidth = if (width >= 640*density) (width*0.58).toInt() else width
         addView(content, LayoutParams(overlayWidth,-1,Gravity.START or Gravity.TOP))
         field.requestFocus()
@@ -493,6 +549,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                 if(ticket!=generation || !isAttachedToWindow) return@post
                 computing=false; route=points; routeIndex=0; spoken=""
                 drawRoute()
+                updateHudVisibility()
                 if(points.isEmpty()) status.text="Маршрут не найден"
                 else { status.text="Маршрут: ${target.label}"; say("Маршрут построен"); gps?.let(::progress) }
             }
@@ -554,6 +611,15 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             remaining+=distance(route[i],route[i+1])
         }
         val left=if(remaining>=1000) String.format(Locale.ROOT,"%.1f км",remaining/1000) else "${remaining.toInt()} м"
+        maneuverArrow.text = when {
+            nextTurn < 0 -> "↑"
+            turnText.contains("Развернитесь") -> "↶"
+            turnText.contains("направо") -> "↱"
+            else -> "↰"
+        }
+        maneuverDistance.text = if(nextTurn>=0) if(turnDistance>=1000) String.format(Locale.ROOT,"%.1f км",turnDistance/1000) else "${turnDistance.toInt()} м" else left
+        maneuverInstruction.text = if(nextTurn>=0) turnText else "Прямо"
+        remainingValue.text = "Осталось $left"
         status.text=if(nextTurn>=0) "$turnText через ${turnDistance.toInt()} м · осталось $left" else "Прямо · осталось $left"
         if(nextTurn>=0 && turnDistance<180) {
             val phase=if(turnDistance<35) "now" else "soon"
@@ -566,6 +632,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     }
     private fun stopRoute() {
         generation++; computing=false; destination=null; route=emptyList(); cancel.isEnabled=false
+        updateHudVisibility()
         speaker?.stop(); drawRoute(); status.text="CarLink Navigator · © OpenStreetMap contributors"
     }
 
