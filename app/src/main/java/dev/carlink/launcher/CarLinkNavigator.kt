@@ -126,6 +126,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         routeFooter.visibility = if (!searching && navigating) VISIBLE else GONE
         speedCard.visibility = if (!searching) VISIBLE else GONE
         status.visibility = if (!searching && !navigating) VISIBLE else GONE
+        cancel.visibility = if (!searching && !navigating && destination != null) VISIBLE else GONE
     }
     private val status = TextView(context).apply {
         setTextColor(Color.WHITE)
@@ -143,20 +144,37 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         isAllCaps = false
         setOnClickListener { action() }
     }
-    private val search = button("Поиск") { showSearch() }
-    private val cancel = button("Стоп") { stopRoute() }
+    private fun mapControl(symbol: String, description: String, action: () -> Unit) = Button(context).apply {
+        text = symbol
+        contentDescription = description
+        textSize = 22f
+        setTextColor(Color.WHITE)
+        isAllCaps = false
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(0,0,0,0)
+        background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x44ffffff),
+            hudBackground(), null)
+        layoutParams = LinearLayout.LayoutParams(dp(42),dp(42)).apply { marginStart = dp(4) }
+        setOnClickListener { action() }
+    }
+    private val search = mapControl("⌕", "Поиск") { showSearch() }
+    private val cancel = mapControl("×", "Остановить маршрут") { stopRoute() }
 
     init {
         setBackgroundColor(0xff15232d.toInt())
         panel.addView(search)
-        panel.addView(button("GPS") { center() })
+        panel.addView(mapControl("◎", "Моё местоположение") { center() })
         panel.addView(cancel)
-        panel.addView(button("Карта") {
+        panel.addView(mapControl("⚙", "Настройки карт") {
             val intent = android.content.Intent(context, NavigatorImportActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(intent) }
         })
-        addView(panel, LayoutParams(-2,-2,Gravity.TOP or Gravity.END))
+        addView(panel, LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply { topMargin=dp(18); rightMargin=dp(8) })
         addView(status, LayoutParams(-1,-2,Gravity.BOTTOM))
         addView(TextView(context).apply {
             text="© OpenStreetMap contributors"
@@ -164,10 +182,11 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             textSize=10f
             setBackgroundColor(0xa0192733.toInt())
         }, LayoutParams(-2,-2,Gravity.TOP or Gravity.START))
-        addView(maneuverCard, LayoutParams(dp(235),-2,Gravity.TOP or Gravity.START).apply { leftMargin=dp(8); topMargin=dp(24) })
-        addView(speedCard, LayoutParams(dp(64),-2,Gravity.TOP or Gravity.END).apply { rightMargin=dp(8); topMargin=dp(60) })
+        addView(maneuverCard, LayoutParams(-1,-2,Gravity.TOP or Gravity.START).apply { leftMargin=dp(8); rightMargin=dp(80); topMargin=dp(68) })
+        addView(speedCard, LayoutParams(dp(64),-2,Gravity.TOP or Gravity.END).apply { rightMargin=dp(8); topMargin=dp(68) })
         addView(routeFooter, LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(8)) })
         cancel.isEnabled = false
+        cancel.visibility = GONE
     }
 
     override fun onAttachedToWindow() {
