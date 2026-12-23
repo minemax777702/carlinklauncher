@@ -140,6 +140,43 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val mediaPermission = control("Разрешить доступ к музыке и навигации") {
         launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
+    private val appGrid by lazy {
+        LinearLayout(context).apply {
+            orientation=VERTICAL
+            visibility=GONE
+            isClickable=true
+            setBackgroundColor(0xff101923.toInt())
+            setPadding(dp(16),dp(32),dp(16),dp(12))
+            fun row():LinearLayout = LinearLayout(context).also { addView(it,LayoutParams(-1,0,1f)) }
+            fun tile(parent:LinearLayout,icon:String,label:String,action:()->Unit){
+                val cell=LinearLayout(context).apply {
+                    orientation=VERTICAL
+                    gravity=Gravity.CENTER
+                    background=rounded(0xff203142.toInt(),20)
+                    setOnClickListener { action() }
+                    addView(ImageView(context).apply {
+                        setImageDrawable(Lucide(icon,dp(36)))
+                        setColorFilter(Color.WHITE)
+                    },LayoutParams(dp(40),dp(40)))
+                    addView(TextView(context).apply {
+                        text=label
+                        textSize=16f
+                        gravity=Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                    },LayoutParams(-1,-2).apply{topMargin=dp(8)})
+                }
+                parent.addView(cell,LayoutParams(0,-1,1f).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
+            }
+            val top=row()
+            tile(top,"house","Карта и музыка"){home()}
+            tile(top,"map","2ГИС"){showPage(1)}
+            tile(top,"music","Музыка"){showPage(2)}
+            val bottom=row()
+            tile(bottom,"phone","Телефон"){toggleApps();launch(Intent(Intent.ACTION_DIAL))}
+            tile(bottom,"settings","Настройки"){showPage(3)}
+        }
+    }
+
     private val tabs = mutableListOf<ImageButton>()
     private val musicCard = vertical()
     private val mediaConnection = YandexMediaConnection(context.applicationContext)
@@ -365,43 +402,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()))
         }
     }
-    private val appGrid by lazy {
-        LinearLayout(context).apply {
-            orientation=VERTICAL
-            visibility=GONE
-            isClickable=true
-            setBackgroundColor(0xff101923.toInt())
-            setPadding(dp(16),dp(32),dp(16),dp(12))
-            fun row():LinearLayout = LinearLayout(context).also { addView(it,LayoutParams(-1,0,1f)) }
-            fun tile(parent:LinearLayout,icon:String,label:String,action:()->Unit){
-                val cell=LinearLayout(context).apply {
-                    orientation=VERTICAL
-                    gravity=Gravity.CENTER
-                    background=rounded(0xff203142.toInt(),20)
-                    setOnClickListener { action() }
-                    addView(ImageView(context).apply {
-                        setImageDrawable(Lucide(icon,dp(36)))
-                        setColorFilter(Color.WHITE)
-                    },LayoutParams(dp(40),dp(40)))
-                    addView(TextView(context).apply {
-                        text=label
-                        textSize=16f
-                        gravity=Gravity.CENTER
-                        setTextColor(Color.WHITE)
-                    },LayoutParams(-1,-2).apply{topMargin=dp(8)})
-                }
-                parent.addView(cell,LayoutParams(0,-1,1f).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
-            }
-            val top=row()
-            tile(top,"house","Карта и музыка"){home()}
-            tile(top,"map","2ГИС"){showPage(1)}
-            tile(top,"music","Музыка"){showPage(2)}
-            val bottom=row()
-            tile(bottom,"phone","Телефон"){toggleApps();launch(Intent(Intent.ACTION_DIAL))}
-            tile(bottom,"settings","Настройки"){showPage(3)}
-        }
-    }
-
     private fun toggleApps(){
         closeShade()
         val open=appGrid.visibility!=VISIBLE
