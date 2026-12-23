@@ -359,7 +359,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             appGrid.background=menuWallpaper()
             toggleApps()
         }
-        option(connections,"Переподключить Навигация","map"){home();hostCheck.start()}
+        option(connections,"Включить 2ГИС","map"){
+            context.getSharedPreferences("navigation",0).edit().putBoolean("yandex",false).apply()
+            home()
+            hostCheck.start()
+        }
+        option(connections,"Переподключить","map"){home();hostCheck.start()}
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(12)})
         val permissions=section("Разрешения")
