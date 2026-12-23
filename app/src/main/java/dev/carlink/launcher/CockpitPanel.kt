@@ -83,6 +83,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         scaleType=ImageView.ScaleType.FIT_CENTER
         setPadding(dp(13),dp(13),dp(13),dp(13))
     }
+    private val shuffleButton=button("shuffle","Перемешать"){runPlaybackMode("shuffle")}.apply{visibility=GONE}
+    private val repeatButton=button("repeat","Повтор"){runPlaybackMode("repeat")}.apply{visibility=GONE}
     private val playbackSpacer=View(context).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
     private val playbackControls = LinearLayout(context).apply {
         gravity=Gravity.CENTER
@@ -92,10 +94,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         play.scaleType=ImageView.ScaleType.FIT_CENTER
         play.setPadding(dp(15),dp(15),dp(15),dp(15))
-        addView(playbackSpacer,LayoutParams(0,1))
+        addView(shuffleButton,LayoutParams(dp(42),dp(42)))
         addView(previous,LayoutParams(dp(52),dp(52)))
         addView(play,LayoutParams(dp(66),dp(66)).apply{marginStart=dp(12);marginEnd=dp(12)})
         addView(next,LayoutParams(dp(52),dp(52)))
+        addView(repeatButton,LayoutParams(dp(42),dp(42)))
 
         addOnLayoutChangeListener { _,left,_,right,_,oldLeft,_,oldRight,_ ->
             if(right-left!=oldRight-oldLeft) sizePlaybackButtons()
@@ -153,7 +156,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private fun sizePlaybackButtons(){
         val available=playbackControls.width
         if(available<=0)return
-        val hasFavorite=false
+        val hasFavorite=shuffleButton.visibility==VISIBLE || repeatButton.visibility==VISIBLE
         val desired=dp(if(hasFavorite)292 else 196).coerceAtLeast(1)
         val factor=minOf(1f,available.toFloat()/desired)
         fun size(view:ImageButton,diameter:Int,padding:Int,margin:Int){
@@ -174,12 +177,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         size(play,60,15,4)
         size(next,52,13,4)
 
-        val spacerWidth=if(hasFavorite)(dp(52)*factor).toInt() else 0
-        val spacerParams=playbackSpacer.layoutParams as LayoutParams
-        if(spacerParams.width!=spacerWidth){
-            spacerParams.width=spacerWidth
-            playbackSpacer.layoutParams=spacerParams
-        }
+        size(shuffleButton,44,10,4)
+        size(repeatButton,44,10,4)
     }
     private fun playerButtonBackground(primary:Boolean):android.graphics.drawable.Drawable {
         val surface=GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -1197,7 +1196,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             mediaRow.addView(label("Яндекс Музыка", 15f, muted), LayoutParams(-2, -2).apply { marginStart = dp(8) })
             mediaRow.addView(View(context),LayoutParams(0,1,1f))
             mediaRow.addView(waveButton,LayoutParams(dp(110),dp(40)).apply{marginEnd=dp(8)})
-            mediaRow.addView(libraryButton,LayoutParams(dp(42),dp(40)).apply{marginEnd=dp(8)})
+            mediaRow.addView(libraryButton,LayoutParams(dp(56),dp(48)).apply{marginEnd=dp(8)})
             mediaRow.addView(queueToggle,LayoutParams(dp(42),dp(40)))
             musicCard.addView(mediaRow)
             artwork.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -1449,6 +1448,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             favorite.setImageDrawable(Lucide("heart",dp(26),selected))
         }
         val wide=dockPage==2
+        refreshPlaybackMode(shuffleButton,"shuffle",state,wide)
+        refreshPlaybackMode(repeatButton,"repeat",state,wide)
+        sizePlaybackButtons()
         waveButton.visibility=if(wide)VISIBLE else GONE
         libraryButton.visibility=if(wide)VISIBLE else GONE
         additionalControls.visibility=GONE
@@ -1456,9 +1458,37 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if(wide && queueExpanded)refreshMediaQueue(session,state)
     }
 
+    private fun playbackModeAction(state:PlaybackState?,mode:String):PlaybackState.CustomAction? =
+        state?.customActions.orEmpty().firstOrNull {
+            val words=actionWords(it.name.toString()+" "+it.action)
+            if(mode=="shuffle")words.contains("shuffle") || words.contains("перемеш")
+            else words.contains("repeat") || words.contains("повтор")
+        }
+
+    private fun refreshPlaybackMode(button:ImageButton,mode:String,state:PlaybackState?,wide:Boolean){
+        val action=playbackModeAction(state,mode)
+        button.visibility=if(wide)VISIBLE else GONE
+        button.isEnabled=action!=null
+        button.alpha=if(action!=null)1f else 0.35f
+        val words=actionWords(action?.name?.toString().orEmpty())
+        val active=(words.contains("выключить") || words.contains("отключить") ||
+            words.contains("disable") || words.contains("turn off")) && !words.contains("не выбрано")
+        button.setColorFilter(if(active)accent else ink)
+        button.contentDescription=action?.name?.toString() ?: if(mode=="shuffle")"Перемешивание недоступно" else "Повтор недоступен"
+    }
+
+    private fun runPlaybackMode(mode:String){
+        val session=controller ?: return
+        val action=playbackModeAction(session.playbackState,mode) ?: return
+        runCatching{session.transportControls.sendCustomAction(action,null)}
+    }
+
     private fun waveAction(state:PlaybackState?):PlaybackState.CustomAction? =
         state?.customActions.orEmpty().firstOrNull {
-            actionWords(it.name.toString()) in setOf("моя волна","запустить мою волну","my wave","start my wave")
+            val name=actionWords(it.name.toString())
+            val id=actionWords(it.action)
+            name in setOf("моя волна","запустить мою волну","my wave","start my wave") ||
+                id in setOf("my wave","mywave","start my wave","play my wave")
         }
 
     private fun startWave(){
@@ -1483,13 +1513,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private fun openMusicForSelection(title:String){
-        val intent=context.packageManager.getLaunchIntentForPackage(MusicAccess.MUSIC)
-        if(intent==null){
-            Toast.makeText(context,"Яндекс Музыка недоступна",Toast.LENGTH_SHORT).show()
-            return
-        }
-        Toast.makeText(context,"Выберите «"+title+"» в Яндекс Музыке",Toast.LENGTH_SHORT).show()
-        launch(intent)
+        Toast.makeText(context,"Яндекс Музыка не предоставляет действие: "+title,Toast.LENGTH_SHORT).show()
     }
 
     private fun showMediaLibrary(){
