@@ -150,6 +150,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         return GradientDrawable(GradientDrawable.Orientation.TL_BR,colors)
     }
 
+    private var weatherTile: View? = null
     private val appGrid by lazy {
         LinearLayout(context).apply {
             orientation=VERTICAL
@@ -159,7 +160,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             gravity=Gravity.CENTER
             setPadding(dp(16),dp(32),dp(16),dp(12))
             fun row():LinearLayout = LinearLayout(context).also { it.gravity=Gravity.CENTER; addView(it,LayoutParams(-1,0,1f)) }
-            fun tile(parent:LinearLayout,icon:String,label:String,action:()->Unit){
+            fun tile(parent:LinearLayout,icon:String,label:String,action:()->Unit):View{
                 val cell=LinearLayout(context).apply {
                     orientation=VERTICAL
                     gravity=Gravity.CENTER
@@ -189,6 +190,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                     },LayoutParams(-1,-2).apply{topMargin=dp(8)})
                 }
                 parent.addView(cell,LayoutParams(0,-1,1f).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
+                return cell
             }
             val top=row()
             tile(top,"columns-2","Разделение"){home()}
@@ -196,7 +198,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             tile(top,"music","Музыка"){showPage(2)}
             val bottom=row()
             tile(bottom,"phone","Телефон"){toggleApps();launch(Intent(Intent.ACTION_DIAL))}
-            tile(bottom,"cloud","Погода"){showPage(4)}
+            weatherTile = tile(bottom,"cloud","Погода"){showPage(4)}.apply {
+                visibility = if (context.getSharedPreferences("weather", Context.MODE_PRIVATE).getBoolean("enabled", true)) VISIBLE else GONE
+            }
             tile(bottom,"settings","Настройки"){showPage(3)}
         }
     }
@@ -243,7 +247,37 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private val hostCheck = MapsCheck(context)
-    private val weather by lazy { WeatherPanel(context) }
+    private val weatherPreferences = context.getSharedPreferences("weather", Context.MODE_PRIVATE)
+    private var weatherSwitch: Switch? = null
+    private val dockWeatherIcon = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setColorFilter(accent)
+    }
+    private val dockTemperature = label("—", 17f, ink).apply {
+        gravity = Gravity.CENTER
+        setSingleLine()
+        includeFontPadding = false
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val dockWeather = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        orientation = HORIZONTAL
+        addView(dockWeatherIcon, LayoutParams(dp(18), dp(18)))
+        addView(dockTemperature, LayoutParams(-2, -2).apply { marginStart = dp(4) })
+        contentDescription = "Открыть погоду"
+        visibility = if (weatherPreferences.getBoolean("enabled", true)) VISIBLE else GONE
+        setOnClickListener { showPage(4) }
+    }
+    private val weather by lazy { WeatherPanel(context, uiScale, ::updateWeatherUi) }
+
+    private fun updateWeatherUi(allowed: Boolean, temperature: String, icon: String) {
+        dockWeather.visibility = if (allowed) VISIBLE else GONE
+        dockTemperature.text = temperature
+        dockWeatherIcon.setImageDrawable(Lucide(icon, dp(18)))
+        weatherTile?.visibility = if (allowed) VISIBLE else GONE
+        weatherSwitch?.let { if (it.isChecked != allowed) it.isChecked = allowed }
+        if (!allowed && dockPage == 4) showPage(0)
+    }
     private val settings = vertical()
     private val body = LinearLayout(context)
     private val details = vertical()
@@ -268,10 +302,16 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         dock.addView(vertical().apply{
             gravity=Gravity.CENTER
-            addView(dockClock("HH:mm",21f,ink),LayoutParams(-1,-2))
-            addView(dockClock("dd.MM",14f,muted),LayoutParams(-1,-2).apply{topMargin=dp(2)})
-            setOnClickListener{toggleShade()}
-        },LayoutParams(-1,dp(60)))
+            background=rounded(0xff141e27.toInt(),14)
+            setPadding(dp(3),dp(9),dp(3),dp(8))
+            addView(vertical().apply {
+                gravity=Gravity.CENTER
+                addView(dockClock("HH:mm",22f,ink),LayoutParams(-1,-2))
+                addView(dockClock("dd.MM",13f,muted),LayoutParams(-1,-2).apply{topMargin=dp(3)})
+                setOnClickListener{toggleShade()}
+            },LayoutParams(-1,-2))
+            addView(dockWeather,LayoutParams(-1,dp(32)).apply{topMargin=dp(6)})
+        },LayoutParams(-1,-2).apply{setMargins(dp(4),dp(2),dp(4),dp(2))})
         fun item(icon:String,name:String,action:()->Unit) {
             val b=button(icon,name,action)
 
@@ -305,16 +345,39 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         settings.addView(label("Настройки",26f).apply{
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         })
+        val settingsTabs = LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
+        val sections = mutableListOf<LinearLayout>()
+        val tabButtons = mutableListOf<TextView>()
+        settings.addView(settingsTabs,LayoutParams(-1,dp(44)).apply{topMargin=dp(12)})
         val groups=LinearLayout(context).apply{isBaselineAligned=false}
-        settings.addView(groups,LayoutParams(-1,0,1f).apply{topMargin=dp(20)})
+        settings.addView(ScrollView(context).apply {
+            isFillViewport=true
+            isVerticalScrollBarEnabled=false
+            addView(groups,FrameLayout.LayoutParams(-1,-2))
+        },LayoutParams(-1,0,1f).apply{topMargin=dp(8)})
+        fun selectSettingsTab(selected:Int) {
+            sections.forEachIndexed { index, section -> section.visibility=if(index==selected)VISIBLE else GONE }
+            tabButtons.forEachIndexed { index, tab ->
+                tab.background=rounded(if(index==selected)0xff2b455b.toInt() else 0xff171f26.toInt(),12)
+                tab.setTextColor(if(index==selected)accent else muted)
+                tab.isSelected=index==selected
+            }
+        }
         fun section(title:String):LinearLayout{
+            val index=sections.size
             val column=vertical().apply{
                 gravity=Gravity.TOP
-                setPadding(dp(14),dp(15),dp(14),dp(14))
+                setPadding(dp(12),dp(8),dp(12),dp(8))
                 background=rounded(0xff171f26.toInt(),18)
-                addView(label(title,18f,0xffabe0ff.toInt()),LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
             }
-            groups.addView(column,LayoutParams(0,-1,1f).apply{if(groups.childCount>0)marginStart=dp(14)})
+            sections.add(column)
+            groups.addView(column,LayoutParams(0,-2,1f))
+            val tab=control(title){selectSettingsTab(index)}.apply {
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,15f*uiScale)
+            }
+            tabButtons.add(tab)
+            settingsTabs.addView(tab,LayoutParams(0,-1,1f).apply{if(index>0)marginStart=dp(6)})
+            selectSettingsTab(0)
             return column
         }
         fun option(column:LinearLayout,title:String,glyph:String,action:()->Unit){
@@ -333,8 +396,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                     android.content.res.ColorStateList.valueOf(0x33abe0ff),rounded(0xff26333e.toInt(),12),null)
             }
             row.minimumHeight=0
-            row.textSize=15f
-            column.addView(row,LayoutParams(-1,0,1f).apply{topMargin=dp(7)})
+            row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,15f*uiScale)
+            column.addView(row,LayoutParams(-1,dp(50)).apply{topMargin=dp(5)})
         }
         val appearance=section("Оформление")
         val prefsUi=context.getSharedPreferences("appearance",0)
@@ -348,7 +411,19 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 telemetry.visibility=if(enabled) VISIBLE else GONE
                 sampleTime=0L
             }
-        },LayoutParams(-1,0,1f))
+        },LayoutParams(-1,dp(48)))
+        weatherSwitch=Switch(context).apply {
+            text="Погода"
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,15f*uiScale)
+            setTextColor(ink)
+            isChecked=weatherPreferences.getBoolean("enabled",true)
+            setPadding(dp(10),0,dp(10),0)
+            setOnCheckedChangeListener { _, checked ->
+                if(weatherPreferences.getBoolean("enabled",true)!=checked)
+                    weatherPreferences.edit().putBoolean("enabled",checked).apply()
+            }
+        }
+        appearance.addView(requireNotNull(weatherSwitch),LayoutParams(-1,dp(48)))
         val connections=section("Подключение")
         option(appearance,"Своё фото","layout-grid"){
             launch(Intent(context,MenuPhotoActivity::class.java))
@@ -359,15 +434,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             appGrid.background=menuWallpaper()
             toggleApps()
         }
-        option(connections,"Включить 2ГИС","map"){
+        option(connections,"Перезапустить 2ГИС","map"){
             val prefs=context.getSharedPreferences("navigation",0)
             home()
             if(prefs.getBoolean("yandex",false))prefs.edit().putBoolean("yandex",false).apply()
             else hostCheck.start()
         }
-        option(connections,"Переподключить","map"){home();hostCheck.start()}
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
-        connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val permissions=section("Разрешения")
         fun appSettings(pkg:String){
             launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
@@ -503,6 +577,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     fun home(){showPage(0);refresh()}
     private fun showPage(value:Int){
+        if(value==4 && !weatherPreferences.getBoolean("enabled",true)) return
         appGrid.visibility=GONE
         closeShade()
         
@@ -722,10 +797,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         DisplayPanels.attach(this)
         mediaConnection.connect()
         updatePanels()
+        weather.start()
         post(tick)
     }
 
     override fun onDetachedFromWindow() {
+        weather.stop()
         removeCallbacks(tick)
         DisplayPanels.detach(this)
         hostCheck.close()
@@ -793,7 +870,24 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "delete" to "M10 5a2 2 0 0 0-1.6.8L3 12l5.4 6.2A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2ZM12 9l6 6M18 9l-6 6",
             "space" to "M22 12v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V12",
             "arrow-up" to "M5 12l7-7 7 7M12 19V5",
-            "cloud" to "M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 2-3.42",
+            "sun" to "M12 2v2 M12 20v2 m4.93 4.93 1.41 1.41 m17.66 17.66 1.41 1.41 M2 12h2 M20 12h2 m6.34 17.66-1.41 1.41 m19.07 4.93-1.41 1.41 M8 12 a4 4 0 1 0 8 0 a4 4 0 1 0 -8 0",
+            "moon" to "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z",
+            "cloud-sun" to "M12 2v2 m4.93 4.93 1.41 1.41 M20 12h2 m19.07 4.93-1.41 1.41 M15.947 12.65a4 4 0 0 0-5.925-4.128 M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z",
+            "cloud-moon" to "M10.188 8.5A6 6 0 0 1 16 4a1 1 0 0 0 6 6 6 6 0 0 1-3 5.197 M13 16a3 3 0 1 1 0 6H7a5 5 0 1 1 4.9-6Z",
+            "cloud" to "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z",
+            "cloud-fog" to "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242 M16 17H7 M17 21H9",
+            "cloud-drizzle" to "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242 M8 19v1 M8 14v1 M16 19v1 M16 14v1 M12 21v1 M12 16v1",
+            "cloud-rain" to "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242 M16 14v6 M8 14v6 M12 16v6",
+            "cloud-snow" to "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242 M8 15h.01 M8 19h.01 M12 17h.01 M12 21h.01 M16 15h.01 M16 19h.01",
+            "cloud-lightning" to "M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973 m13 12-3 5h4l-3 5",
+            "wind" to "M12.8 19.6A2 2 0 1 0 14 16H2 M17.5 8a2.5 2.5 0 1 1 2 4H2 M9.8 4.4A2 2 0 1 1 11 8H2",
+            "droplet" to "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z",
+            "gauge" to "m12 14 4-4 M3.34 19a10 10 0 1 1 17.32 0",
+            "umbrella" to "M22 12a10.06 10.06 1 0 0-20 0Z M12 12v8a2 2 0 0 0 4 0 M12 2v1",
+            "refresh-cw" to "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16 M8 16H3v5",
+            "power" to "M12 2v10 M18.4 6.6a9 9 0 1 1-12.77.04",
+            "thermometer" to "M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z",
+            "cloud-off" to "m2 2 20 20 M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193 M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
             "columns-2" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M12 3v18",
@@ -2726,14 +2820,17 @@ class MenuPhotoActivity: android.app.Activity(){
 }
 
 
-private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
-    private val scale = minOf(resources.displayMetrics.widthPixels / 960f, resources.displayMetrics.heightPixels / 540f).coerceIn(0.7f, 3f)
+private class WeatherPanel(
+    ctx: Context,
+    private val scale: Float,
+    private val onWeatherChanged: (Boolean, String, String) -> Unit
+) : LinearLayout(ctx) {
     private val preferences = context.getSharedPreferences("weather", Context.MODE_PRIVATE)
     private val white = 0xfff1f7ff.toInt()
     private val muted = 0xffa3bbd8.toInt()
     private val blue = 0xff73baff.toInt()
     private val content = LinearLayout(context).apply { orientation = VERTICAL }
-    private var forecastAllowed = preferences.getBoolean("enabled", false)
+    @Volatile private var forecastAllowed = preferences.getBoolean("enabled", true)
     private var loading = false
     @Volatile private var requestId = 0
     private var lastLoadedAt = 0L
@@ -2741,6 +2838,23 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
     private var place = "По местоположению"
     private var status = ""
     private var expanded = false
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var running = false
+    private var lastAttemptAt = -60_000L
+    private var locationListener: android.location.LocationListener? = null
+    private var locationTimeout: Runnable? = null
+    private val requestLock = Any()
+    private var activeConnection: java.net.HttpURLConnection? = null
+    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "enabled") applyPreference()
+    }
+    private val autoUpdate = object : Runnable {
+        override fun run() {
+            if (!running) return
+            maybeRefresh()
+            main.postDelayed(this, 30_000L)
+        }
+    }
 
     init {
         orientation = VERTICAL
@@ -2752,8 +2866,58 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         render()
     }
 
-    fun onShown() {
-        if (forecastAllowed && !loading && (data == null || android.os.SystemClock.elapsedRealtime() - lastLoadedAt > 900000L)) loadForecast()
+    fun start() {
+        if (running) return
+        running = true
+        preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+        applyPreference()
+        autoUpdate.run()
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        main.removeCallbacks(autoUpdate)
+        cancelWork()
+    }
+
+    fun onShown() = maybeRefresh()
+
+    private fun maybeRefresh() {
+        if (!running || !forecastAllowed || loading) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastAttemptAt < 60_000L) return
+        if (data == null || status.isNotEmpty() || now - lastLoadedAt >= 900_000L) loadForecast()
+    }
+
+    private fun cancelWork() {
+        synchronized(requestLock) {
+            requestId++
+            activeConnection?.disconnect()
+            activeConnection = null
+        }
+        stopLocationRequest()
+        loading = false
+    }
+
+    private fun applyPreference() {
+        val allowed = preferences.getBoolean("enabled", true)
+        if (forecastAllowed != allowed) {
+            forecastAllowed = allowed
+            if (!allowed) {
+                cancelWork()
+                data = null
+                place = "По местоположению"
+                status = ""
+                expanded = false
+                lastLoadedAt = 0L
+            } else {
+                lastAttemptAt = -60_000L
+            }
+        }
+        render()
+        maybeRefresh()
     }
 
     private fun px(value: Int) = (value * scale + 0.5f).toInt().coerceAtLeast(if (value == 0) 0 else 1)
@@ -2784,44 +2948,39 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         setPadding(px(8), px(8), px(8), px(8))
     }
 
-    private fun action(title: String, highlighted: Boolean = false, callback: () -> Unit) =
-        text(title, 14, white, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(px(12), px(10), px(12), px(10))
-            background = if (highlighted) shape(0xff216ee5.toInt(), 0xff12499c.toInt(), 0xff519cff.toInt(), 10)
-            else shape(0xff1c3455.toInt(), 0xff10243d.toInt(), 0xff395777.toInt(), 10)
+    private fun action(icon: String, title: String, callback: () -> Unit) =
+        ImageButton(context).apply {
+            contentDescription = title
+            setImageDrawable(Lucide(icon, px(30)))
+            setColorFilter(white)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(px(12), px(12), px(12), px(12))
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33ffffff),
+                GradientDrawable().apply {
+                    setColor(0xff273542.toInt())
+                    cornerRadius = px(15).toFloat()
+                }, null
+            )
             isFocusable = true
             setOnClickListener { callback() }
         }
 
-    private fun setForecastEnabled(value: Boolean) {
-        forecastAllowed = value
-        preferences.edit().putBoolean("enabled", value).apply()
-        if (!value) {
-            requestId++
-            loading = false
-            data = null
-            place = "По местоположению"
-            status = ""
-            expanded = false
-            render()
-        } else loadForecast()
-    }
-
     private fun render() {
         content.removeAllViews()
-        content.setPadding(px(12), px(12), px(12), px(12))
+        content.setPadding(0, 0, 0, 0)
         val root = column().apply {
             background = shape(0xff183c68.toInt(), 0xff09182c.toInt(), 0xff548bca.toInt(), 20)
             setPadding(px(12), px(12), px(12), px(10))
         }
-        content.addView(root, LayoutParams(-1, -2))
+        content.addView(root, LayoutParams(-1, -2, 1f))
         val heading = row()
         root.addView(heading, LayoutParams(-1, -2))
         val titles = column()
         titles.addView(text(if (forecastAllowed && data != null) place else "Погода", 24, white, true))
         val json = data
         val current = json?.optJSONObject("current")
+        onWeatherChanged(forecastAllowed, degrees(current?.optDouble("temperature_2m") ?: Double.NaN), weatherIcon(current?.optInt("weather_code", -1) ?: -1, current?.optInt("is_day", 1) != 0))
         val subtitle = when {
             loading -> "Обновление…"
             status.isNotEmpty() -> status
@@ -2832,11 +2991,10 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         titles.addView(text(subtitle, 13, muted).apply { setPadding(0, px(4), 0, 0) })
         heading.addView(titles, LayoutParams(0, -2, 1f))
         if (forecastAllowed) {
-            heading.addView(action("↻ Обновить") { loadForecast() }.apply {
+            heading.addView(action("refresh-cw", "Обновить погоду") { loadForecast() }.apply {
                 isEnabled = !loading
                 alpha = if (loading) 0.55f else 1f
-            }, LayoutParams(-2, -2))
-            heading.addView(action("Отключить") { setForecastEnabled(false) }, LayoutParams(-2, -2).apply { marginStart = px(6) })
+            }, LayoutParams(px(56), px(56)))
         }
         if (!forecastAllowed || current == null) {
             val empty = column().apply {
@@ -2848,15 +3006,12 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
                     setPadding(0, px(12), 0, px(8))
                 })
                 if (!forecastAllowed) {
-                    addView(text("При включении округлённые координаты передаются Open-Meteo и службе геокодирования Android.", 15, muted).apply {
-                        gravity = Gravity.CENTER
-                    })
-                    addView(action("Включить прогноз", true) { setForecastEnabled(true) }, LayoutParams(-2, -2).apply { topMargin = px(16) })
+                    addView(text("Погода отключена в настройках", 15, muted).apply { gravity = Gravity.CENTER })
                 } else if (loading) {
                     addView(ProgressBar(context), LayoutParams(px(28), px(28)).apply { topMargin = px(8) })
                 }
             }
-            root.addView(empty, LayoutParams(-1, -2))
+            root.addView(empty, LayoutParams(-1, -2, 1f))
             return
         }
 
@@ -2869,8 +3024,8 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
 
         fun hourlyValue(key: String) = valueAt(hourly, key, index)
         val hero = row()
-        root.addView(hero, LayoutParams(-1, -2).apply { topMargin = px(8); bottomMargin = px(12) })
-        hero.addView(WeatherSymbol(context, current.optInt("weather_code", -1), current.optInt("is_day", 1) == 1), LayoutParams(0, px(136), 1.05f))
+        root.addView(hero, LayoutParams(-1, -2, 1f).apply { topMargin = px(8); bottomMargin = px(12) })
+        hero.addView(WeatherSymbol(context, current.optInt("weather_code", -1), current.optInt("is_day", 1) == 1), LayoutParams(0, px(148), 1.05f))
         val temperatures = column().apply { gravity = Gravity.CENTER_VERTICAL }
         temperatures.addView(text(degrees(current.optDouble("temperature_2m")), 74, white, true))
         temperatures.addView(text(description(current.optInt("weather_code", -1)), 20, white, true))
@@ -2914,7 +3069,8 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         forecast.addView(daysCard, LayoutParams(0, -2, 1f))
         val bottom = row()
         bottom.addView(text("Open-Meteo", 12, muted), LayoutParams(0, -2, 1f))
-        bottom.addView(action(if (expanded) "Свернуть подробности ↑" else "Подробнее ↓") { expanded = !expanded; render() }, LayoutParams(-2, -2))
+        bottom.addView(text(if (expanded) "Свернуть" else "Подробнее", 15, muted).apply { setOnClickListener { expanded = !expanded; render() } }, LayoutParams(-2, -2))
+        bottom.addView(action(if (expanded) "chevron-up" else "chevron-down", if (expanded) "Свернуть подробности" else "Подробнее") { expanded = !expanded; render() }, LayoutParams(px(56), px(56)).apply { marginStart = px(8) })
         root.addView(bottom, LayoutParams(-1, -2).apply { topMargin = px(8) })
 
         if (expanded) {
@@ -2976,7 +3132,16 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
 
     private fun metric(parent: LinearLayout, title: String, value: String) {
         val line = row().apply { setPadding(0, px(7), 0, px(7)) }
-        line.addView(WeatherMetricIcon(context, title), LayoutParams(px(22), px(22)).apply { marginEnd = px(8) })
+        line.addView(ImageView(context).apply {
+            setImageDrawable(Lucide(when(title) {
+                "Ветер" -> "wind"
+                "Влажность" -> "droplet"
+                "Давление" -> "gauge"
+                else -> "umbrella"
+            }, px(24)))
+            setColorFilter(white)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LayoutParams(px(24), px(24)).apply { marginEnd = px(8) })
         line.addView(text(title, 15, muted), LayoutParams(0, -2, 1f))
         line.addView(text(value.trim(), 17, white, true).apply { gravity = Gravity.END }, LayoutParams(-2, -2))
         parent.addView(line, LayoutParams(-1, -2))
@@ -3023,18 +3188,77 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         return directions[((value + 22.5) / 45).toInt().mod(8)]
     }
 
+    private fun stopLocationRequest() {
+        locationTimeout?.let(main::removeCallbacks)
+        locationTimeout = null
+        locationListener?.let { listener ->
+            runCatching { context.getSystemService(android.location.LocationManager::class.java).removeUpdates(listener) }
+        }
+        locationListener = null
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
-    private fun loadForecast() {
-        if (!forecastAllowed || loading) return
+    private fun requestLocation(manager: android.location.LocationManager) {
+        val fine = context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val coarse = context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            status = "Нет доступа к геолокации"
+            render()
+            return
+        }
+        val providers = if (fine) listOf(android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.GPS_PROVIDER)
+            else listOf(android.location.LocationManager.NETWORK_PROVIDER)
+        val listener = object : android.location.LocationListener {
+            override fun onLocationChanged(location: android.location.Location) {
+                if (locationListener !== this || !running || !forecastAllowed) return
+                stopLocationRequest()
+                loading = false
+                loadForecast(location)
+            }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+        }
+        locationListener = listener
+        loading = true
+        status = ""
+        var registered = false
+        for (provider in providers) runCatching {
+            if (manager.isProviderEnabled(provider)) {
+                manager.requestLocationUpdates(provider, 1000L, 0f, listener, main.looper)
+                registered = true
+            }
+        }
+        if (!registered) {
+            stopLocationRequest()
+            loading = false
+            status = "Включите геолокацию"
+        } else {
+            val timeout = Runnable {
+                if (locationListener !== listener) return@Runnable
+                stopLocationRequest()
+                loading = false
+                status = "Ожидаем местоположение"
+                render()
+            }
+            locationTimeout = timeout
+            main.postDelayed(timeout, 20_000L)
+        }
+        render()
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun loadForecast(freshPoint: android.location.Location? = null) {
+        if (!running || !forecastAllowed || loading) return
+        lastAttemptAt = android.os.SystemClock.elapsedRealtime()
         val manager = context.getSystemService(android.location.LocationManager::class.java)
-        val point = runCatching {
+        val point = freshPoint ?: runCatching {
             manager.getProviders(true).mapNotNull { provider ->
                 runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
             }.maxByOrNull { it.elapsedRealtimeNanos }
         }.getOrNull()
-        if (point == null || android.os.SystemClock.elapsedRealtimeNanos() - point.elapsedRealtimeNanos > 3600000000000L) {
-            status = "Нет свежего местоположения. Проверьте геолокацию."
-            render()
+        if (point == null || android.os.SystemClock.elapsedRealtimeNanos() - point.elapsedRealtimeNanos > 900_000_000_000L) {
+            requestLocation(manager)
             return
         }
         val latitude = String.format(java.util.Locale.US, "%.2f", point.latitude)
@@ -3051,18 +3275,26 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
                 val url = java.net.URL("https://api.open-meteo.com/v1/forecast?latitude=" + latitude + "&longitude=" + longitude + "&current=" + current + "&hourly=" + hourly + "&daily=" + daily + "&wind_speed_unit=ms&forecast_days=7&timezone=auto")
                 val connection = url.openConnection() as java.net.HttpURLConnection
                 try {
+                    synchronized(requestLock) {
+                        check(serial == requestId && forecastAllowed)
+                        activeConnection = connection
+                    }
                     connection.connectTimeout = 6000
                     connection.readTimeout = 8000
+                    check(serial == requestId && forecastAllowed)
                     check(connection.responseCode == 200)
                     org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).apply {
                         check(optJSONObject("current") != null)
                     }
                 } finally {
                     connection.disconnect()
+                    synchronized(requestLock) {
+                        if (activeConnection === connection) activeConnection = null
+                    }
                 }
             }
-            post {
-                if (serial != requestId || !forecastAllowed) return@post
+            main.post {
+                if (serial != requestId || !forecastAllowed || !running) return@post
                 loading = false
                 result.onSuccess {
                     data = it
@@ -3081,8 +3313,8 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
                         .getFromLocation(latitude.toDouble(), longitude.toDouble(), 1)
                         ?.firstOrNull()?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
                 }.getOrNull()
-                if (!city.isNullOrBlank()) post {
-                    if (serial == requestId && forecastAllowed) { place = city; render() }
+                if (!city.isNullOrBlank()) main.post {
+                    if (serial == requestId && forecastAllowed && running) { place = city; render() }
                 }
             }
         }.start()
@@ -3107,155 +3339,23 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
     }
 }
 
-private class WeatherSymbol(context: Context, private val code: Int, private val day: Boolean) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val size = minOf(width / 120f, height / 96f)
-        if (size <= 0f) return
-        canvas.save()
-        canvas.translate((width - 120 * size) / 2f, (height - 96 * size) / 2f)
-        canvas.scale(size, size)
-        if (code < 0) {
-            paint.color = 0xff9aafca.toInt()
-            paint.textSize = 34f
-            paint.textAlign = Paint.Align.CENTER
-            canvas.drawText("—", 60f, 58f, paint)
-        } else {
-            if (code in 0..2) drawCelestial(canvas, if (code == 0) 60f else 79f, if (code == 0) 47f else 31f)
-            if (code != 0) {
-                if (code == 2 || code == 3) cloud(canvas, 13f, 26f, 0.95f, true)
-                cloud(canvas, if (code == 2) 28f else 18f, if (code in 0..3) 34f else 20f, 0.92f, false)
-            }
-            paint.shader = null
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeWidth = 2.8f
-            when (code) {
-                45, 48 -> {
-                    paint.color = 0xffc7d8ec.toInt()
-                    canvas.drawLine(18f, 70f, 102f, 70f, paint)
-                    canvas.drawLine(28f, 79f, 92f, 79f, paint)
-                    canvas.drawLine(40f, 88f, 80f, 88f, paint)
-                }
-                in 51..67, in 80..82 -> {
-                    paint.color = 0xff75bcff.toInt()
-                    for (i in 0..2) {
-                        val x = 35f + 24f * i
-                        canvas.drawLine(x, 70f, x - 5f, 83f, paint)
-                    }
-                }
-                in 71..77, 85, 86 -> {
-                    paint.color = 0xffd9efff.toInt()
-                    for (i in 0..2) {
-                        val x = 34f + i * 25f
-                        val y = if (i == 1) 84f else 74f
-                        for (angle in 0..2) {
-                            canvas.save()
-                            canvas.rotate(angle * 60f, x, y)
-                            canvas.drawLine(x - 5f, y, x + 5f, y, paint)
-                            canvas.restore()
-                        }
-                    }
-                }
-                95, 96, 99 -> {
-                    paint.color = 0xffffce54.toInt()
-                    val bolt = Path().apply {
-                        moveTo(58f, 61f); lineTo(76f, 61f); lineTo(65f, 74f)
-                        lineTo(79f, 74f); lineTo(52f, 94f); lineTo(60f, 78f)
-                        lineTo(48f, 78f); close()
-                    }
-                    canvas.drawPath(bolt, paint)
-                }
-            }
-        }
-        paint.shader = null
-        canvas.restore()
-    }
-
-    private fun drawCelestial(canvas: Canvas, x: Float, y: Float) {
-        if (day) {
-            paint.shader = RadialGradient(x, y, 37f, intArrayOf(0x66ffcf46, 0x00ffcf46), null, Shader.TileMode.CLAMP)
-            canvas.drawCircle(x, y, 37f, paint)
-            paint.shader = LinearGradient(x, y - 25f, x, y + 25f, 0xffffe66b.toInt(), 0xffffa000.toInt(), Shader.TileMode.CLAMP)
-            canvas.drawCircle(x, y, 25f, paint)
-        } else {
-            paint.shader = LinearGradient(x, y - 24f, x, y + 24f, 0xfff6f7ff.toInt(), 0xffa5c1e6.toInt(), Shader.TileMode.CLAMP)
-            val moon = Path().apply {
-                addCircle(x, y, 24f, Path.Direction.CW)
-                op(Path().apply { addCircle(x + 12f, y - 8f, 22f, Path.Direction.CW) }, Path.Op.DIFFERENCE)
-            }
-            canvas.drawPath(moon, paint)
-        }
-        paint.shader = null
-    }
-
-    private fun cloud(canvas: Canvas, x: Float, y: Float, factor: Float, dark: Boolean) {
-        canvas.save()
-        canvas.translate(x, y)
-        canvas.scale(factor, factor)
-        val body = Path().apply {
-            moveTo(17f, 47f)
-            cubicTo(-4f, 47f, -4f, 23f, 15f, 19f)
-            cubicTo(17f, 1f, 40f, -4f, 53f, 12f)
-            cubicTo(67f, 5f, 80f, 14f, 81f, 24f)
-            cubicTo(104f, 26f, 102f, 47f, 83f, 47f)
-            close()
-        }
-        paint.shader = LinearGradient(0f, 2f, 0f, 49f,
-            if (dark) 0xffb5cce7.toInt() else 0xfff8fbff.toInt(),
-            if (dark) 0xff5078a9.toInt() else 0xff7da7d9.toInt(), Shader.TileMode.CLAMP)
-        canvas.drawPath(body, paint)
-        paint.shader = null
-        canvas.restore()
-    }
+private fun weatherIcon(code: Int, day: Boolean): String = when(code) {
+    0 -> if(day) "sun" else "moon"
+    1, 2 -> if(day) "cloud-sun" else "cloud-moon"
+    3 -> "cloud"
+    45, 48 -> "cloud-fog"
+    51, 53, 55, 56, 57 -> "cloud-drizzle"
+    61, 63, 65, 66, 67, 80, 81, 82 -> "cloud-rain"
+    71, 73, 75, 77, 85, 86 -> "cloud-snow"
+    95, 96, 99 -> "cloud-lightning"
+    else -> "cloud-off"
 }
 
-private class WeatherMetricIcon(context: Context, private val kind: String) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xffc7e1ff.toInt()
-        style = Paint.Style.STROKE
-        strokeWidth = 1.8f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        canvas.save()
-        canvas.scale(width / 24f, height / 24f)
-        val path = Path()
-        when (kind) {
-            "Ветер" -> {
-                path.moveTo(2f, 8f); path.lineTo(15f, 8f)
-                path.cubicTo(22f, 8f, 20f, 0f, 16f, 3f)
-                path.moveTo(2f, 12f); path.lineTo(20f, 12f)
-                path.moveTo(5f, 16f); path.lineTo(13f, 16f)
-                path.cubicTo(21f, 16f, 18f, 24f, 14f, 20f)
-            }
-            "Влажность" -> {
-                path.moveTo(12f, 2f)
-                path.cubicTo(8f, 8f, 4f, 12f, 5f, 16f)
-                path.cubicTo(6f, 24f, 18f, 24f, 19f, 16f)
-                path.cubicTo(20f, 12f, 16f, 8f, 12f, 2f)
-                path.close()
-            }
-            "Давление" -> {
-                path.addArc(RectF(3f, 3f, 21f, 21f), 180f, 180f)
-                path.moveTo(12f, 12f); path.lineTo(17f, 7f)
-                path.moveTo(4f, 13f); path.lineTo(7f, 13f)
-                path.moveTo(17f, 13f); path.lineTo(20f, 13f)
-                path.addCircle(12f, 13f, 1.5f, Path.Direction.CW)
-            }
-            "Осадки" -> {
-                path.moveTo(2f, 12f)
-                path.cubicTo(3f, 1f, 21f, 1f, 22f, 12f)
-                path.lineTo(2f, 12f)
-                path.moveTo(12f, 2f); path.lineTo(12f, 19f)
-                path.cubicTo(12f, 23f, 18f, 23f, 18f, 19f)
-            }
-        }
-        canvas.drawPath(path, paint)
-        canvas.restore()
+private class WeatherSymbol(context: Context, code: Int, day: Boolean) : ImageView(context) {
+    init {
+        scaleType = ScaleType.FIT_CENTER
+        setImageDrawable(Lucide(weatherIcon(code, day), 24))
+        setColorFilter(0xffd5ecff.toInt())
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 }
