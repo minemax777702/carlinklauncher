@@ -2725,110 +2725,62 @@ class MenuPhotoActivity: android.app.Activity(){
 }
 
 
-private const val WEATHER_HOST=7702
-private const val WEATHER_PREF="weather_widget"
-class WeatherPicker:android.app.Activity(){
-    private val host by lazy{android.appwidget.AppWidgetHost(this,WEATHER_HOST)}
-    private var pending=-1
-    override fun onCreate(state:android.os.Bundle?){
-        super.onCreate(state)
-        pending=state?.getInt("pending",-1) ?: -1
-        if(pending>=0)return
-        val manager=android.appwidget.AppWidgetManager.getInstance(this)
-        val items=manager.installedProviders.filter{
-            it.provider.packageName=="com.sec.android.daemonapp" &&
-                it.widgetCategory and android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0
-        }
-        val prefs=getSharedPreferences(WEATHER_PREF,0)
-        val current=prefs.getInt("id",-1)
-        if(items.isEmpty() && current<0){cancelPick("Виджеты Samsung Weather не найдены");return}
-        val names=items.map{"${it.loadLabel(packageManager)} · ${it.minWidth} × ${it.minHeight} px"}.toTypedArray()
-        val dialog=android.app.AlertDialog.Builder(this).setTitle("Погода Samsung")
-            .setItems(names){_,index->
-                val component=items[index].provider
-                pending=host.allocateAppWidgetId()
-                if(manager.bindAppWidgetIdIfAllowed(pending,component)){
-                    onActivityResult(1,RESULT_OK,null)
-                }else{
-                    request(Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_BIND)
-                        .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,component),1)
-                }
-            }.setOnCancelListener{finish()}
-        if(current>=0)dialog.setNegativeButton("Отключить прогноз"){_,_->
-            prefs.edit().remove("id").apply()
-            host.deleteAppWidgetId(current)
-            finish()
-        }
-        dialog.show()
+private class WeatherPanel(ctx:Context):LinearLayout(ctx){
+    private val output=TextView(ctx).apply{
+        gravity=Gravity.CENTER
+        setTextColor(Color.WHITE)
+        textSize=21f
     }
-    override fun onSaveInstanceState(out:android.os.Bundle){
-        out.putInt("pending",pending)
-        super.onSaveInstanceState(out)
+    private val refresh=Button(ctx).apply{
+        text="Получить прогноз"
+        setOnClickListener{loadForecast()}
     }
-    private fun request(intent:Intent,code:Int){
-        try{
-            startActivityForResult(intent.putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID,pending),code)
-        }catch(e:RuntimeException){cancelPick("Система не открыла выбор или настройки виджета")}
+    init{
+        orientation=VERTICAL
+        gravity=Gravity.CENTER
+        output.text="Погода по местоположению\nПри запросе округлённые координаты передаются Open-Meteo"
+        addView(output,LinearLayout.LayoutParams(-1,0,1f))
+        addView(refresh)
     }
-    private fun cancelPick(message:String?=null){
-        if(pending>=0)host.deleteAppWidgetId(pending)
-        if(message!=null)Toast.makeText(this,message,Toast.LENGTH_LONG).show()
-        finish()
-    }
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
-        super.onActivityResult(requestCode,resultCode,data)
-        if(resultCode!=RESULT_OK){cancelPick();return}
-        val info=android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(pending)
-        if(info==null || info.provider.packageName!="com.sec.android.daemonapp"){
-            cancelPick("Выберите виджет Погода Samsung");return
-        }
-        val config=info.configure
-        if(requestCode==1 && config!=null){
-            request(Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(config),2)
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun loadForecast(){
+        val manager=context.getSystemService(android.location.LocationManager::class.java)
+        val point=manager.getProviders(true).mapNotNull{provider->
+            runCatching{manager.getLastKnownLocation(provider)}.getOrNull()
+        }.maxByOrNull{it.elapsedRealtimeNanos}
+        if(point==null || android.os.SystemClock.elapsedRealtimeNanos()-point.elapsedRealtimeNanos>3600000000000L){
+            output.text="Нет свежего местоположения. Проверьте геолокацию и разрешения."
             return
         }
-        val prefs=getSharedPreferences(WEATHER_PREF,0)
-        val old=prefs.getInt("id",-1)
-        prefs.edit().putInt("id",pending).apply()
-        if(old>=0 && old!=pending)host.deleteAppWidgetId(old)
-        Toast.makeText(this,"Погода подключена",Toast.LENGTH_SHORT).show()
-        finish()
-    }
-}
-private class WeatherPanel(ctx:Context):FrameLayout(ctx){
-    private val host=android.appwidget.AppWidgetHost(ctx,WEATHER_HOST)
-    private val prefs=ctx.getSharedPreferences(WEATHER_PREF,0)
-    private val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,_->renderWeather()}
-    override fun onAttachedToWindow(){
-        super.onAttachedToWindow()
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        renderWeather()
-    }
-    override fun onDetachedFromWindow(){
-        prefs.unregisterOnSharedPreferenceChangeListener(listener)
-        host.stopListening()
-        super.onDetachedFromWindow()
-    }
-    private fun renderWeather(){
-        removeAllViews()
-        val id=prefs.getInt("id",-1)
-        if(id<0)host.stopListening()
-        val info=if(id<0)null else android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(id)
-        if(info!=null && runCatching{
-            host.startListening()
-            val widget=host.createView(context,id,info)
-            addView(widget,FrameLayout.LayoutParams(-1,-1))
-            widget.addOnLayoutChangeListener{_,l,t,r,b,_,_,_,_->
-                val d=resources.displayMetrics.density
-                val w=((r-l)/d).toInt()
-                val h=((b-t)/d).toInt()
-                if(w>0 && h>0)widget.updateAppWidgetSize(null,w,h,w,h)
+        val coords=String.format(java.util.Locale.US,"latitude=%.2f&longitude=%.2f",point.latitude,point.longitude)
+        refresh.isEnabled=false
+        output.text="Загрузка прогноза…"
+        Thread{
+            val result=runCatching{
+                val url=java.net.URL("https://api.open-meteo.com/v1/forecast?$coords&current=temperature_2m,apparent_temperature,wind_speed_10m&wind_speed_unit=ms&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto")
+                val conn=url.openConnection() as java.net.HttpURLConnection
+                val json=try{
+                    conn.connectTimeout=6000
+                    conn.readTimeout=8000
+                    org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
+                }finally{conn.disconnect()}
+                val now=json.getJSONObject("current")
+                val daily=json.getJSONObject("daily")
+                val days=listOf("Сегодня","Завтра","Послезавтра")
+                buildString{
+                    append("Сейчас "+now.getDouble("temperature_2m")+" °C   ·   Ощущается как "+now.getDouble("apparent_temperature")+" °C\n")
+                    append("Ветер "+now.getDouble("wind_speed_10m")+" м/с\n\n")
+                    days.forEachIndexed{i,name->
+                        append(name+"    "+daily.getJSONArray("temperature_2m_min").getDouble(i)+" … "+daily.getJSONArray("temperature_2m_max").getDouble(i)+" °C    Осадки "+daily.getJSONArray("precipitation_probability_max").optString(i,"—")+"%\n")
+                    }
+                    append("Open-Meteo · "+now.getString("time").replace('T',' '))
+                }
+            }.getOrElse{"Не удалось получить прогноз. Проверьте интернет."}
+            post{
+                output.text=result
+                refresh.text="Обновить"
+                refresh.isEnabled=true
             }
-        }.isSuccess)return
-        addView(TextView(context).apply{
-            text="На смартфоне откройте CarLink → Виджеты · Погода Samsung"
-            gravity=Gravity.CENTER
-            setTextColor(Color.WHITE)
-        },FrameLayout.LayoutParams(-1,-1))
+        }.start()
     }
 }
