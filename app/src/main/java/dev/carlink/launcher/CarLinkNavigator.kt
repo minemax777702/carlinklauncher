@@ -61,6 +61,9 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     }
     private var gps: Location? = null
     private var destination: Address? = null
+    private data class Maneuver(val index: Int, val instruction: String, val type: Int)
+    private data class NavigationRoute(val points: List<LatLng>, val maneuvers: List<Maneuver> = emptyList(), val seconds: Double? = null, val meters: Double? = null)
+    private var navigationRoute: NavigationRoute? = null
     private var route = emptyList<LatLng>()
     private var routeIndex = 0
     private var generation = 0
@@ -494,20 +497,32 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         }
     }
 
-    private fun valhallaRoute(fix: Location, target: LatLng): List<LatLng> {
+    private fun valhallaRoute(fix: Location, target: LatLng): NavigationRoute {
         val origin = JSONObject().put("lat",fix.latitude).put("lon",fix.longitude)
         if (fix.hasBearing() && fix.speed > 2f) origin.put("heading",fix.bearing.toDouble()).put("heading_tolerance",60)
         val payload = JSONObject().put("locations",JSONArray().put(origin)
             .put(JSONObject().put("lat",target.latitude).put("lon",target.longitude)))
             .put("costing","auto").put("units","kilometers").put("language","ru-RU")
         val encoded = java.net.URLEncoder.encode(payload.toString(),"UTF-8")
-        val legs = requestJson("https://valhalla1.openstreetmap.de/route?json=$encoded").getJSONObject("trip").getJSONArray("legs")
-        return buildList {
-            for (i in 0 until legs.length()) {
-                val points = decodeShape(legs.getJSONObject(i).getString("shape"))
-                addAll(if (isEmpty()) points else points.drop(1))
+        val trip = requestJson("https://valhalla1.openstreetmap.de/route?json=$encoded").getJSONObject("trip")
+        val legs = trip.getJSONArray("legs")
+        val geometry = mutableListOf<LatLng>()
+        val maneuvers = mutableListOf<Maneuver>()
+        for (i in 0 until legs.length()) {
+            val leg = legs.getJSONObject(i)
+            val points = decodeShape(leg.getString("shape"))
+            val offset = if (geometry.isEmpty()) 0 else geometry.size - 1
+            geometry.addAll(if (geometry.isEmpty()) points else points.drop(1))
+            val instructions = leg.optJSONArray("maneuvers") ?: continue
+            for (j in 0 until instructions.length()) {
+                val item = instructions.getJSONObject(j)
+                val index = offset + item.getInt("begin_shape_index")
+                if (index in geometry.indices) maneuvers.add(Maneuver(index,item.optString("instruction"),item.optInt("type")))
             }
         }
+        val summary = trip.getJSONObject("summary")
+        return NavigationRoute(geometry,maneuvers,summary.getDouble("time"),summary.getDouble("length")*1000)
+
     }
 
     private fun snappedPosition(fix: Location): LatLng {
@@ -538,16 +553,17 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         lastRebuild=SystemClock.elapsedRealtime()
         status.text="Построение маршрута…"
         worker.execute {
-            val remote = if (connected()) runCatching { valhallaRoute(fix, target.point) }.getOrDefault(emptyList()) else emptyList()
-            val points = remote.ifEmpty {
+            val remote = if (connected()) runCatching { valhallaRoute(fix, target.point) }.getOrNull() else null
+            val result = remote?.takeIf { it.points.size >= 2 } ?: run {
                 val data = if (installed == null) null else runCatching {
                     NavigatorNative.route(File(installed,"graph.bin").path,fix.latitude,fix.longitude,target.point.latitude,target.point.longitude)
                 }.getOrNull()
-                data?.asList()?.chunked(2)?.filter { it.size==2 }?.map { LatLng(it[0],it[1]) }.orEmpty()
-            }.takeIf { it.size >= 2 }.orEmpty()
+                NavigationRoute(data?.asList()?.chunked(2)?.filter { it.size==2 }?.map { LatLng(it[0],it[1]) }.orEmpty())
+            }
+            val points = result.points.takeIf { it.size >= 2 }.orEmpty()
             post {
                 if(ticket!=generation || !isAttachedToWindow) return@post
-                computing=false; route=points; routeIndex=0; spoken=""
+                computing=false; navigationRoute=result; route=points; routeIndex=0; spoken=""
                 drawRoute()
                 updateHudVisibility()
                 if(points.isEmpty()) status.text="Маршрут не найден"
@@ -610,6 +626,13 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
             }
             remaining+=distance(route[i],route[i+1])
         }
+        val official = navigationRoute?.maneuvers?.firstOrNull { it.index > routeIndex }
+        if (navigationRoute?.maneuvers?.isNotEmpty() == true) {
+            nextTurn = official?.index ?: -1
+            turnText = official?.instruction.orEmpty()
+            turnDistance = distance(point,route[routeIndex+1]).toDouble()
+            if (official != null) for (i in routeIndex+1 until official.index) turnDistance += distance(route[i],route[i+1])
+        }
         val left=if(remaining>=1000) String.format(Locale.ROOT,"%.1f км",remaining/1000) else "${remaining.toInt()} м"
         maneuverArrow.text = when {
             nextTurn < 0 -> "↑"
@@ -619,7 +642,16 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         }
         maneuverDistance.text = if(nextTurn>=0) if(turnDistance>=1000) String.format(Locale.ROOT,"%.1f км",turnDistance/1000) else "${turnDistance.toInt()} м" else left
         maneuverInstruction.text = if(nextTurn>=0) turnText else "Прямо"
-        remainingValue.text = "Осталось $left"
+        val estimate = navigationRoute?.let { result ->
+            val seconds = result.seconds
+            val meters = result.meters
+            if (seconds != null && meters != null && meters > 0) {
+                val minutes = kotlin.math.ceil(seconds * (remaining/meters).coerceIn(0.0,1.0)/60).toLong()
+                val arrival = java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(java.util.Date(System.currentTimeMillis()+minutes*60000))
+                " · $minutes мин · $arrival"
+            } else ""
+        }.orEmpty()
+        remainingValue.text = "Осталось $left$estimate"
         status.text=if(nextTurn>=0) "$turnText через ${turnDistance.toInt()} м · осталось $left" else "Прямо · осталось $left"
         if(nextTurn>=0 && turnDistance<180) {
             val phase=if(turnDistance<35) "now" else "soon"
@@ -631,7 +663,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         if(voiceReady) speaker?.speak(text,TextToSpeech.QUEUE_FLUSH,null,"carlink-navigation")
     }
     private fun stopRoute() {
-        generation++; computing=false; destination=null; route=emptyList(); cancel.isEnabled=false
+        generation++; computing=false; destination=null; navigationRoute=null; route=emptyList(); cancel.isEnabled=false
         updateHudVisibility()
         speaker?.stop(); drawRoute(); status.text="CarLink Navigator · © OpenStreetMap contributors"
     }
