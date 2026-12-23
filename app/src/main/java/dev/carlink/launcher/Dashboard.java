@@ -184,17 +184,26 @@ public final class Dashboard extends Activity {
     private void showStartScreen(boolean emulator) {
         LinearLayout layout = new LinearLayout(this);
         layout.setBackgroundColor(0xff09131c);
-        layout.setPadding(0, dp(8), dp(14), dp(8));
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 650
+                && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        layout.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        layout.setPadding(wide ? 0 : dp(12), dp(8), dp(14), dp(12));
         layout.setBaselineAligned(false);
         connectionHome = new ConnectionHome(this, false);
-        layout.addView(connectionHome, new LinearLayout.LayoutParams(0, -1, 1.32f));
+        layout.addView(connectionHome, wide ? new LinearLayout.LayoutParams(0, -1, 1.32f)
+                : new LinearLayout.LayoutParams(-1, -2));
+        if (!wide) connectionHome.setFillViewport(false);
         android.widget.ScrollView controls = new android.widget.ScrollView(this);
         controls.setFillViewport(true);
         controls.setBackground(surface(0xff13232f, 20));
-        layout.addView(controls, new LinearLayout.LayoutParams(0, -1, 1f));
+        LinearLayout.LayoutParams controlParams = wide ? new LinearLayout.LayoutParams(0, -1, 1f)
+                : new LinearLayout.LayoutParams(-1, -2);
+        if (!wide) controlParams.topMargin = dp(12);
+        layout.addView(controls, controlParams);
+        controls.setNestedScrollingEnabled(wide);
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.VERTICAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.TOP);
         actions.setPadding(dp(14), dp(14), dp(14), dp(14));
         controls.addView(actions);
         actions.addView(caption("Управление и доступ", 18, 0xffabe0ff, true));
@@ -233,7 +242,15 @@ public final class Dashboard extends Activity {
             finish();
         });
         refreshNotificationAccess();
-        setContentView(layout);
+        if (wide) {
+            setContentView(layout);
+        } else {
+            android.widget.ScrollView page = new android.widget.ScrollView(this);
+            page.setFillViewport(true);
+            page.setBackgroundColor(0xff09131c);
+            page.addView(layout, new android.widget.ScrollView.LayoutParams(-1, -2));
+            setContentView(page);
+        }
         Updates.INSTANCE.check(this, false);
     }
 
