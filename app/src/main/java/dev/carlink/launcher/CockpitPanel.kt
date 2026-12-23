@@ -280,6 +280,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if (!allowed && dockPage == 4) showPage(0)
     }
     private val bannerQueue = java.util.ArrayDeque<NowPlayingService.Banner>()
+    private var notificationTestSwitch: Switch? = null
     private var activeBanner: NowPlayingService.Banner? = null
     private val bannerApp = label("",13f,accent).apply { setSingleLine() }
     private val bannerTitle = label("",19f,ink).apply {
@@ -330,6 +331,61 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun deviceLocked() =
         context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    private fun clearTestNotifications() {
+        bannerQueue.removeIf { it.key.startsWith("carlink:test:") }
+        if(activeBanner?.key?.startsWith("carlink:test:")==true) dismissNotificationBanner()
+    }
+
+    private fun setNotificationTest(value:Boolean) {
+        val allowed=value && notificationBannersEnabled()
+        if(DisplayPanels.notificationTestEnabled!=allowed){
+            DisplayPanels.notificationTestEnabled=allowed
+            DisplayPanels.nextNotificationTestAt=0L
+        }
+        refreshNotificationTest()
+    }
+
+    private fun refreshNotificationTest() {
+        val enabled=notificationBannersEnabled()
+        if(!enabled) {
+            DisplayPanels.notificationTestEnabled=false
+            DisplayPanels.nextNotificationTestAt=0L
+        }
+        val testing=DisplayPanels.notificationTestEnabled && enabled
+        notificationTestSwitch?.let{ control ->
+            control.isEnabled=enabled
+            control.alpha=if(enabled)1f else 0.45f
+            if(control.isChecked!=testing) control.isChecked=testing
+        }
+        if(!testing){
+            clearTestNotifications()
+            return
+        }
+        if(!isAttachedToWindow || DisplayPanels.owner!==this) return
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(now<DisplayPanels.nextNotificationTestAt) return
+        DisplayPanels.nextNotificationTestAt=now+7000L
+        // Real notifications always take priority over generated test banners.
+        if(activeBanner!=null || bannerQueue.isNotEmpty()) return
+        val sequence=DisplayPanels.notificationTestSequence++
+        val samples=listOf(
+            "Тестовое уведомление" to "Проверка отображения на экране автомобиля.",
+            "Новое сообщение · тест" to "Пример длинного текста для проверки переноса строки и размеров баннера уведомления.",
+            "Уведомление без текста · тест" to ""
+        )
+        val sample=samples[sequence.mod(samples.size)]
+        enqueueNotificationBanner(NowPlayingService.Banner(
+            key="carlink:test:"+sequence,
+            packageName=context.packageName,
+            app="CarLink · Тест",
+            title=sample.first,
+            detail=sample.second,
+            sensitive=false,
+            secret=false,
+            createdAt=now
+        ))
+    }
 
     private fun enqueueNotificationBanner(banner: NowPlayingService.Banner) {
         if (banner.secret && deviceLocked()) return
@@ -565,7 +621,16 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         settingSwitch(appearance,"Уведомления","bell",notificationBannersEnabled()){ enabled ->
             prefsUi.edit().putBoolean("notification_banners",enabled).apply()
-            if(!enabled) clearNotificationBanners()
+            if(!enabled){
+                clearNotificationBanners()
+                setNotificationTest(false)
+            }else refreshNotificationTest()
+        }
+        notificationTestSwitch=settingSwitch(appearance,"Тест уведомлений · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
+            setNotificationTest(enabled)
+        }.apply {
+            isEnabled=notificationBannersEnabled()
+            alpha=if(isEnabled)1f else 0.45f
         }
         val backgroundNames=listOf("Синий","Фиолетовый","Бирюзовый","Графит")
         val backgroundOptions=vertical().apply{
@@ -890,6 +955,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if(!notificationBannersEnabled() || DisplayPanels.owner !== this){
             if(activeBanner!=null || bannerQueue.isNotEmpty()) clearNotificationBanners()
         }else updateNotificationContent()
+        refreshNotificationTest()
         refreshAudioWarning()
         updateTelemetry()
         hud.refresh(hostCheck.hasFreshLocation())
@@ -1023,10 +1089,20 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 /** The independent display takes priority over a phone preview. */
 private object DisplayPanels {
     private val panels = linkedSetOf<CockpitPanel>()
+    var notificationTestEnabled=false
+    var nextNotificationTestAt=0L
+    var notificationTestSequence=0
     val owner: CockpitPanel?
         get() = panels.lastOrNull { it.display?.displayId != Display.DEFAULT_DISPLAY } ?: panels.lastOrNull()
     fun attach(panel: CockpitPanel) { panels.add(panel) }
-    fun detach(panel: CockpitPanel) { panels.remove(panel) }
+    fun detach(panel: CockpitPanel) {
+        panels.remove(panel)
+        if(panels.isEmpty()){
+            notificationTestEnabled=false
+            nextNotificationTestAt=0L
+            notificationTestSequence=0
+        }
+    }
 }
 
 /* Lucide 0.468.0
