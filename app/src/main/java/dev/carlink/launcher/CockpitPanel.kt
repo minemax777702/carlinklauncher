@@ -2739,9 +2739,11 @@ class WeatherPicker:android.app.Activity(){
             it.provider.packageName=="com.sec.android.daemonapp" &&
                 it.widgetCategory and android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0
         }
-        if(items.isEmpty()){cancelPick("Виджеты Samsung Weather не найдены");return}
+        val prefs=getSharedPreferences(WEATHER_PREF,0)
+        val current=prefs.getInt("id",-1)
+        if(items.isEmpty() && current<0){cancelPick("Виджеты Samsung Weather не найдены");return}
         val names=items.map{"${it.loadLabel(packageManager)} · ${it.minWidth} × ${it.minHeight} px"}.toTypedArray()
-        android.app.AlertDialog.Builder(this).setTitle("Погода Samsung")
+        val dialog=android.app.AlertDialog.Builder(this).setTitle("Погода Samsung")
             .setItems(names){_,index->
                 val component=items[index].provider
                 pending=host.allocateAppWidgetId()
@@ -2751,7 +2753,13 @@ class WeatherPicker:android.app.Activity(){
                     request(Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_BIND)
                         .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,component),1)
                 }
-            }.setOnCancelListener{finish()}.show()
+            }.setOnCancelListener{finish()}
+        if(current>=0)dialog.setNegativeButton("Отключить прогноз"){_,_->
+            prefs.edit().remove("id").apply()
+            host.deleteAppWidgetId(current)
+            finish()
+        }
+        dialog.show()
     }
     override fun onSaveInstanceState(out:android.os.Bundle){
         out.putInt("pending",pending)
@@ -2804,7 +2812,8 @@ private class WeatherPanel(ctx:Context):FrameLayout(ctx){
     private fun renderWeather(){
         removeAllViews()
         val id=prefs.getInt("id",-1)
-        val info=android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(id)
+        if(id<0)host.stopListening()
+        val info=if(id<0)null else android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(id)
         if(info!=null && runCatching{
             host.startListening()
             val widget=host.createView(context,id,info)
