@@ -57,10 +57,24 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val hud = PhoneHud(context,uiScale)
     private val pages = LinearLayout(context).apply { orientation=HORIZONTAL }
     private val linkState = label("", 13f, muted)
-    private val musicTitle = label("Яндекс Музыка", 22f)
-    private val artist = label("", 16f, muted)
-    private val elapsed = label("", 13f, muted)
-    private val durationLabel = label("", 13f, muted)
+    private val musicTitle = label("Яндекс Музыка", 22f).apply {
+        typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        includeFontPadding=false
+        maxLines=2
+    }
+    private val artist = label("", 17f, muted).apply {
+        includeFontPadding=false
+        setSingleLine()
+        ellipsize=android.text.TextUtils.TruncateAt.END
+    }
+    private val elapsed = label("0:00", 14f, ink).apply {
+        includeFontPadding=false
+        fontFeatureSettings="tnum"
+    }
+    private val durationLabel = label("0:00", 14f, muted).apply {
+        includeFontPadding=false
+        fontFeatureSettings="tnum"
+    }
     private val timing = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
         addView(elapsed, LayoutParams(0, -2, 1f))
@@ -71,14 +85,81 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         setImageDrawable(Lucide(icon,dp(30))); contentDescription=title; background=null
         setColorFilter(Color.WHITE); setOnClickListener { action() }
     }
+    private var playerWide=false
     private val play = button("play","Играть") { mediaAction(1) }
     private val previous = button("skip-back","Назад") { mediaAction(0) }
     private val next = button("skip-forward","Далее") { mediaAction(2) }
     private val playbackControls = LinearLayout(context).apply {
         gravity=Gravity.CENTER
-        addView(previous,LayoutParams(0,-1,1f))
-        addView(play,LayoutParams(dp(58),dp(58)))
-        addView(next,LayoutParams(0,-1,1f))
+        addView(previous,LayoutParams(dp(52),dp(52)))
+        addView(play,LayoutParams(dp(72),dp(72)).apply{marginStart=dp(12);marginEnd=dp(12)})
+        addView(next,LayoutParams(dp(52),dp(52)))
+    }
+
+    private fun playerButtonBackground(primary:Boolean):android.graphics.drawable.Drawable {
+        val surface=GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            if(primary)intArrayOf(0xffc7ebff.toInt(),0xff83c9f3.toInt())
+            else intArrayOf(0x55ffffff,0x263c526a)).apply{
+            shape=GradientDrawable.OVAL
+            setStroke(dp(1).coerceAtLeast(1),if(primary)0xffd7efff.toInt() else 0x66ffffff)
+        }
+        val mask=GradientDrawable().apply{
+            shape=GradientDrawable.OVAL
+            setColor(Color.WHITE)
+        }
+        return android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(if(primary)0x44091a26 else 0x44ffffff),
+            surface,mask
+        )
+    }
+
+    private fun configurePlayerLayout(wide:Boolean){
+        playerWide=wide
+        body.orientation=if(wide)HORIZONTAL else VERTICAL
+        cover.layoutParams=if(wide)LayoutParams(0,-1,0.46f) else LayoutParams(-1,0,1f)
+        details.layoutParams=if(wide)LayoutParams(0,-1,0.54f).apply{marginStart=dp(24)}
+            else LayoutParams(-1,-2).apply{topMargin=dp(10)}
+        details.gravity=if(wide)Gravity.CENTER_VERTICAL else Gravity.TOP
+        details.setPadding(0,0,if(wide)dp(12) else 0,0)
+        musicCard.setPadding(dp(if(wide)22 else 14),dp(12),dp(if(wide)22 else 14),dp(12))
+        musicTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,(if(wide)32f else 22f)*uiScale)
+        artist.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,(if(wide)21f else 17f)*uiScale)
+        musicTitle.gravity=if(wide)Gravity.START else Gravity.CENTER
+        artist.gravity=musicTitle.gravity
+        musicTitle.layoutParams=LayoutParams(-1,-2)
+        artist.layoutParams=LayoutParams(-1,-2).apply{topMargin=dp(if(wide)7 else 5)}
+        val side=dp(if(wide)62 else 52)
+        val center=dp(if(wide)88 else 72)
+        val spacing=dp(if(wide)24 else 12)
+        for(control in listOf(previous,next)){
+            control.layoutParams=LayoutParams(side,side)
+            control.scaleType=ImageView.ScaleType.FIT_CENTER
+            control.setPadding(dp(if(wide)15 else 13),dp(if(wide)15 else 13),dp(if(wide)15 else 13),dp(if(wide)15 else 13))
+        }
+        play.layoutParams=LayoutParams(center,center).apply{marginStart=spacing;marginEnd=spacing}
+        play.scaleType=ImageView.ScaleType.FIT_CENTER
+        val inset=dp(if(wide)23 else 19)
+        play.setPadding(inset,inset,inset,inset)
+        playbackControls.layoutParams=LayoutParams(-1,center).apply{topMargin=dp(if(wide)24 else 12)}
+        progress.layoutParams=LayoutParams(-1,dp(38)).apply{topMargin=dp(if(wide)24 else 10)}
+        timing.layoutParams=LayoutParams(-1,-2).apply{topMargin=dp(1)}
+        elapsed.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,(if(wide)16f else 14f)*uiScale)
+        durationLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,(if(wide)16f else 14f)*uiScale)
+    }
+
+    private fun playerProgressTrack():android.graphics.drawable.Drawable {
+        val base=rounded(0x55ffffff,5)
+        val fill=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(0xff77bcf2.toInt(),0xffc8edff.toInt())).apply{cornerRadius=dp(5).toFloat()}
+        val clipped=android.graphics.drawable.ClipDrawable(fill,Gravity.START,android.graphics.drawable.ClipDrawable.HORIZONTAL)
+        return android.graphics.drawable.LayerDrawable(arrayOf(base,clipped)).apply{
+            setId(0,android.R.id.background)
+            setId(1,android.R.id.progress)
+            for(index in 0..1){
+                setLayerHeight(index,dp(7).coerceAtLeast(1))
+                setLayerGravity(index,Gravity.CENTER_VERTICAL or Gravity.FILL_HORIZONTAL)
+            }
+        }
     }
     private data class MediaTrack(
         val token:android.media.session.MediaSession.Token,
@@ -93,12 +174,23 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private var pendingSeek:PendingSeek?=null
     private val progress=SeekBar(context).apply{
         max=1000
-        thumbTintList=android.content.res.ColorStateList.valueOf(accent)
-        progressTintList=android.content.res.ColorStateList.valueOf(accent)
-        progressBackgroundTintList=android.content.res.ColorStateList.valueOf(0x66ffffff)
+        progressTintList=null
+        progressBackgroundTintList=null
+        secondaryProgressTintList=null
+        thumbTintList=null
+        progressDrawable=playerProgressTrack()
+        thumb=GradientDrawable().apply{
+            shape=GradientDrawable.OVAL
+            setSize(dp(19),dp(19))
+            setColor(0xffd8f1ff.toInt())
+            setStroke(dp(2).coerceAtLeast(1),0xff8bcdf3.toInt())
+        }
+        thumbOffset=dp(9)
+        splitTrack=false
+        background=null
         contentDescription="Перемотка трека"
         isEnabled=false
-        setPadding(dp(7),0,dp(7),0)
+        setPadding(dp(10),0,dp(10),0)
         setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
             override fun onStartTrackingTouch(bar:SeekBar){
                 draggingTrack=currentTrack
@@ -983,10 +1075,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         mapCard.visibility=if(value>=3 || wide) GONE else VISIBLE
         musicCard.layoutParams=LayoutParams(0,-1,if(wide)68f else 32f).apply{marginEnd=if(wide) 0 else dp(5)}
         mapCard.layoutParams=LayoutParams(0,-1,if(wide)32f else 68f)
-        body.orientation=if(wide) HORIZONTAL else VERTICAL
-        cover.layoutParams=if(wide) LayoutParams(0,-1,0.44f) else LayoutParams(-1,0,1f)
-        details.layoutParams=if(wide) LayoutParams(0,-1,0.56f).apply{marginStart=dp(18)} else LayoutParams(-1,-2).apply{topMargin=dp(8)}
-        for(t in listOf(musicTitle,artist)) t.gravity=if(wide) Gravity.START else Gravity.CENTER
+        configurePlayerLayout(wide)
         dockPage = value
         updateDock()
     }
@@ -1036,11 +1125,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         if (!playerBuilt) {
             playerBuilt = true
-            play.background = rounded(accent, 29)
-            play.setColorFilter(0xff09121c.toInt())
-            previous.background = null
-            next.background = null
-            progress.progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            play.background=playerButtonBackground(true)
+            play.setColorFilter(0xff091822.toInt())
+            previous.background=playerButtonBackground(false)
+            next.background=playerButtonBackground(false)
             val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             mediaRow.addView(appIcon(MusicAccess.MUSIC), LayoutParams(dp(32), dp(32)))
             mediaRow.addView(label("Яндекс Музыка", 15f, muted), LayoutParams(-2, -2).apply { marginStart = dp(8) })
@@ -1052,10 +1140,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 override fun getOutline(v:View,o:Outline){o.setRoundRect(0,0,v.width,v.height,dp(14).toFloat())}
             }
             musicCard.addView(body,LayoutParams(-1,0,1f).apply{topMargin=dp(8)})
-            musicCard.addView(progress, LayoutParams(-1, dp(34)).apply { topMargin = dp(4) })
-            musicCard.addView(timing, LayoutParams(-1, -2))
-            musicCard.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-            musicCard.addView(playbackControls, LayoutParams(-1, dp(58)).apply { topMargin = dp(12) })
+            details.addView(progress)
+            details.addView(timing)
+            details.addView(playbackControls)
+            details.addView(mediaPermission,LayoutParams(-1,dp(44)).apply{topMargin=dp(8)})
+            configurePlayerLayout(playerWide)
         }
     }
 
@@ -1137,7 +1226,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val glyph=if(playing) "pause" else "play"
         if(play.tag!=glyph){play.tag=glyph;play.setImageDrawable(Lucide(glyph,dp(30)))} 
         play.contentDescription=if(playing) "Пауза" else "Играть"
-        play.contentDescription=if(playing) "Пауза" else "Играть"
         val actions = state?.actions ?: 0L
         setControlEnabled(previous, actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L)
         setControlEnabled(next, actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L)
@@ -1170,7 +1258,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
             if(draggingTrack==null){
                 val shown=pendingSeek?.position ?: current
-                progress.progress=(shown.toDouble()/duration*1000).toInt()
+                val target=(shown.toDouble()/duration*1000).toInt()
+                progress.setProgress(target,playing && kotlin.math.abs(target-progress.progress)<50 && pendingSeek==null)
                 elapsed.text=formatTime(shown)
             }
             durationLabel.text=formatTime(duration)
