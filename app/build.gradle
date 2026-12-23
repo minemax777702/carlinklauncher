@@ -10,8 +10,8 @@ android {
   applicationId 'dev.carlink.launcher'
   minSdk 29
   targetSdk 35
-  versionCode 1
-  versionName '0.1'
+  versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+  versionName "0.1.${versionCode}"
  }
 }
 
