@@ -196,6 +196,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             tile(top,"music","Музыка"){showPage(2)}
             val bottom=row()
             tile(bottom,"phone","Телефон"){toggleApps();launch(Intent(Intent.ACTION_DIAL))}
+            tile(bottom,"cloud","Погода"){showPage(4)}
             tile(bottom,"settings","Настройки"){showPage(3)}
         }
     }
@@ -242,6 +243,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private val hostCheck = MapsCheck(context)
+    private val weather by lazy { WeatherPanel(context) }
     private val settings = vertical()
     private val body = LinearLayout(context)
     private val details = vertical()
@@ -501,7 +503,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val wide=value==2
         settings.visibility=if(value==3) VISIBLE else GONE
         musicCard.visibility=if(value==0 || wide) VISIBLE else GONE
-        mapCard.visibility=if(value==3 || wide) GONE else VISIBLE
+        if(value==4 && weather.parent==null)pages.addView(weather,LayoutParams(0,-1,1f))
+        if(pages.childCount>3)weather.visibility=if(value==4)VISIBLE else GONE
+        mapCard.visibility=if(value>=3 || wide) GONE else VISIBLE
         musicCard.layoutParams=LayoutParams(0,-1,if(wide)68f else 32f).apply{marginEnd=if(wide) 0 else dp(5)}
         mapCard.layoutParams=LayoutParams(0,-1,if(wide)32f else 68f)
         body.orientation=if(wide) HORIZONTAL else VERTICAL
@@ -782,6 +786,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "delete" to "M10 5a2 2 0 0 0-1.6.8L3 12l5.4 6.2A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2ZM12 9l6 6M18 9l-6 6",
             "space" to "M22 12v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V12",
             "arrow-up" to "M5 12l7-7 7 7M12 19V5",
+            "cloud" to "M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 2-3.42",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
             "columns-2" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M12 3v18",
@@ -2702,5 +2707,88 @@ class MenuPhotoActivity: android.app.Activity(){
                 finish()
             }
         }.start()
+    }
+}
+
+
+private const val WEATHER_HOST=7702
+private const val WEATHER_PREF="weather_widget"
+class WeatherPicker:android.app.Activity(){
+    private val host by lazy{android.appwidget.AppWidgetHost(this,WEATHER_HOST)}
+    private var pending=-1
+    override fun onCreate(state:android.os.Bundle?){
+        super.onCreate(state)
+        if(state!=null){pending=state.getInt("pending",-1);return}
+        pending=host.allocateAppWidgetId()
+        request(Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_PICK),1)
+    }
+    override fun onSaveInstanceState(out:android.os.Bundle){
+        out.putInt("pending",pending)
+        super.onSaveInstanceState(out)
+    }
+    private fun request(intent:Intent,code:Int){
+        try{
+            startActivityForResult(intent.putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID,pending),code)
+        }catch(e:RuntimeException){cancelPick("Система не открыла выбор или настройки виджета")}
+    }
+    private fun cancelPick(message:String?=null){
+        if(pending>=0)host.deleteAppWidgetId(pending)
+        if(message!=null)Toast.makeText(this,message,Toast.LENGTH_LONG).show()
+        finish()
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(resultCode!=RESULT_OK){cancelPick();return}
+        val info=android.appwidget.AppWidgetManager.getInstance(this).getAppWidgetInfo(pending)
+        if(info==null || info.provider.packageName!="com.sec.android.daemonapp"){
+            cancelPick("Выберите виджет Погода Samsung");return
+        }
+        val config=info.configure
+        if(requestCode==1 && config!=null){
+            request(Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(config),2)
+            return
+        }
+        val prefs=getSharedPreferences(WEATHER_PREF,0)
+        val old=prefs.getInt("id",-1)
+        prefs.edit().putInt("id",pending).apply()
+        if(old>=0 && old!=pending)host.deleteAppWidgetId(old)
+        Toast.makeText(this,"Погода подключена",Toast.LENGTH_SHORT).show()
+        finish()
+    }
+}
+private class WeatherPanel(ctx:Context):FrameLayout(ctx){
+    private val host=android.appwidget.AppWidgetHost(ctx,WEATHER_HOST)
+    private val prefs=ctx.getSharedPreferences(WEATHER_PREF,0)
+    private val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,_->renderWeather()}
+    override fun onAttachedToWindow(){
+        super.onAttachedToWindow()
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        renderWeather()
+    }
+    override fun onDetachedFromWindow(){
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        host.stopListening()
+        super.onDetachedFromWindow()
+    }
+    private fun renderWeather(){
+        removeAllViews()
+        val id=prefs.getInt("id",-1)
+        val info=android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(id)
+        if(info!=null && runCatching{
+            host.startListening()
+            val widget=host.createView(context,id,info)
+            addView(widget,FrameLayout.LayoutParams(-1,-1))
+            widget.addOnLayoutChangeListener{_,l,t,r,b,_,_,_,_->
+                val d=resources.displayMetrics.density
+                val w=((r-l)/d).toInt()
+                val h=((b-t)/d).toInt()
+                if(w>0 && h>0)widget.updateAppWidgetSize(null,w,h,w,h)
+            }
+        }.isSuccess)return
+        addView(TextView(context).apply{
+            text="На смартфоне откройте CarLink → Виджеты · Погода Samsung"
+            gravity=Gravity.CENTER
+            setTextColor(Color.WHITE)
+        },FrameLayout.LayoutParams(-1,-1))
     }
 }
