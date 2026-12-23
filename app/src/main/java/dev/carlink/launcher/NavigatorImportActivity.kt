@@ -20,6 +20,51 @@ internal object NavigatorPackages {
         directory.isDirectory && directory.name.matches(Regex("[a-f0-9-]{36}")) && listOf("graph.bin", "map.geojson", "addresses.sqlite").all { File(directory, it).isFile }
     }?.sortedBy { it.name }.orEmpty()
 
+    private data class Bounds(val south: Double, val west: Double, val north: Double, val east: Double) {
+        fun contains(latitude: Double, longitude: Double) = latitude in south..north && longitude in west..east
+        val area get() = (north - south) * (east - west)
+    }
+
+    private fun bounds(directory: File): Bounds {
+        val cache = File(directory, "bounds.txt")
+        if (cache.isFile) {
+            val values = cache.readText().split(',').map { it.toDouble() }
+            if (values.size == 4 && values.all { it.isFinite() }) return Bounds(values[0], values[1], values[2], values[3])
+        }
+        val result = java.io.DataInputStream(File(directory, "graph.bin").inputStream().buffered()).use { input ->
+            val header = ByteArray(8)
+            input.readFully(header)
+            require(String(header, Charsets.US_ASCII) == "CLNAV001")
+            val count = Integer.reverseBytes(input.readInt())
+            require(count in 1..1000000)
+            input.readInt()
+            input.readInt()
+            var south = 90.0
+            var north = -90.0
+            var west = 180.0
+            var east = -180.0
+            repeat(count) {
+                val latitude = Integer.reverseBytes(input.readInt()) / 1e7
+                val longitude = Integer.reverseBytes(input.readInt()) / 1e7
+                require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
+                south = minOf(south, latitude)
+                north = maxOf(north, latitude)
+                west = minOf(west, longitude)
+                east = maxOf(east, longitude)
+            }
+            Bounds(south, west, north, east)
+        }
+        cache.writeText(listOf(result.south, result.west, result.north, result.east).joinToString(","))
+        return result
+    }
+
+    fun forLocation(context: Context, latitude: Double, longitude: Double, current: File?): File? {
+        val candidates = saved(context).mapNotNull { directory ->
+            runCatching { directory to bounds(directory) }.getOrNull()
+        }.filter { (_, bounds) -> bounds.contains(latitude, longitude) }
+        return candidates.firstOrNull { it.first == current }?.first ?: candidates.minByOrNull { it.second.area }?.first
+    }
+
     fun select(context: Context, directory: File) {
         require(directory in saved(context))
         check(context.getSharedPreferences("navigation", 0).edit().putString("offline_package", directory.name).commit())
@@ -61,8 +106,9 @@ internal object NavigatorPackages {
                 android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
                 db.rawQuery("SELECT label, normalized, lat, lon FROM addresses LIMIT 1",null).use { it.moveToFirst() }
             }
-            check(context.getSharedPreferences("navigation", 0).edit().putString("offline_package",target.name).commit())
+            bounds(target)
             File(target, "label.txt").writeText(label.take(200))
+            check(context.getSharedPreferences("navigation", 0).edit().putString("offline_package",target.name).commit())
         } catch (error: Exception) {
             target.deleteRecursively()
             throw error
