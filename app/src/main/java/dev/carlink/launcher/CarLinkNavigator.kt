@@ -138,6 +138,31 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         postDelayed(checkPackage, 1000)
     }
 
+    private var selectingRegion = false
+    private var lastRegionCheck = 0L
+
+    private fun selectRegionForLocation(fix: Location) {
+        val now = SystemClock.elapsedRealtime()
+        if (selectingRegion || now - lastRegionCheck < 5000L) return
+        lastRegionCheck = now
+        selectingRegion = true
+        val current = region
+        worker.execute {
+            val selected = runCatching { NavigatorPackages.forLocation(context, fix.latitude, fix.longitude, current) }.getOrNull()
+            post {
+                selectingRegion = false
+                if (!isAttachedToWindow || selected == null || selected == region) return@post
+                NavigatorPackages.select(context, selected)
+                region = selected
+                if (!online) {
+                    updateStyle()
+                    if (destination != null) calculate()
+                    else status.text = "CarLink Navigator · офлайн"
+                }
+            }
+        }
+    }
+
     private val checkPackage = object : Runnable {
         override fun run() {
             if (!isAttachedToWindow) return
@@ -149,6 +174,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                 updateStyle()
                 if (destination == null) status.text = if (online) "CarLink Navigator · онлайн" else if (installed != null) "CarLink Navigator · офлайн" else "Нет сети и сохранённой карты"
             }
+            gps?.takeIf(::fresh)?.let(::selectRegionForLocation)
             postDelayed(this, 1000)
         }
     }
@@ -177,7 +203,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private fun collection() = "{\"type\":\"FeatureCollection\",\"features\":[]}"
     private fun updateStyle() {
         val installed = region
-        if (online || installed == null) {
+        if (online) {
             map?.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/liberty")) { loaded ->
                 loaded.addSource(GeoJsonSource("route", collection()))
                 loaded.addSource(GeoJsonSource("gps", collection()))
