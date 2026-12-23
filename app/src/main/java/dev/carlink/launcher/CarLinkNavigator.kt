@@ -45,6 +45,21 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private var mapView: MapView? = null
     private var map: MapLibreMap? = null
     private var region: File? = null
+    private var online = false
+    private fun connected(): Boolean {
+        val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+    private fun requestJson(url: String): JSONObject {
+        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        try {
+            connection.connectTimeout = 8000
+            connection.readTimeout = 12000
+            connection.setRequestProperty("User-Agent", "CarLinkNavigator/1.0 (https://github.com/minemax777702/carlinklauncher)")
+            return connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally { connection.disconnect() }
+    }
     private var gps: Location? = null
     private var destination: Address? = null
     private var route = emptyList<LatLng>()
@@ -101,6 +116,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         super.onAttachedToWindow()
         if (worker.isShutdown) worker = Executors.newSingleThreadExecutor()
         region = NavigatorPackages.active(context)
+        online = connected()
         startMap()
         if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             runCatching { locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,2f,this) }
@@ -126,11 +142,12 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         override fun run() {
             if (!isAttachedToWindow) return
             val installed = NavigatorPackages.active(context)
-            if (installed != region) {
-                stopRoute()
+            val available = connected()
+            if (installed != region || available != online) {
                 region = installed
+                online = available
                 updateStyle()
-                status.text = if (installed == null) "CarLink Navigator · онлайн-карта" else "Офлайн-карта установлена"
+                if (destination == null) status.text = if (online) "CarLink Navigator · онлайн" else if (installed != null) "CarLink Navigator · офлайн" else "Нет сети и сохранённой карты"
             }
             postDelayed(this, 1000)
         }
@@ -160,7 +177,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private fun collection() = "{\"type\":\"FeatureCollection\",\"features\":[]}"
     private fun updateStyle() {
         val installed = region
-        if (installed == null) {
+        if (online || installed == null) {
             map?.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/liberty")) { loaded ->
                 loaded.addSource(GeoJsonSource("route", collection()))
                 loaded.addSource(GeoJsonSource("gps", collection()))
@@ -236,22 +253,35 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     }
 
     private fun showSearch() {
-        val installed=region ?: run { status.text="Сначала импортируйте карту"; return }
+        val installed=region
         val field=EditText(context).apply { hint="Улица, дом или место"; isSingleLine=true }
-        searchDialog=AlertDialog.Builder(context).setTitle("Офлайн-поиск").setView(field)
+        searchDialog=AlertDialog.Builder(context).setTitle("Поиск адреса").setView(field)
             .setNegativeButton("Отмена",null).setPositiveButton("Найти") { _,_ ->
                 val query=field.text.toString().trim().lowercase(Locale.ROOT)
                 if(query.isBlank()) return@setPositiveButton
                 val terms=query.split(Regex("\\s+")).take(8)
                 val conditions=terms.joinToString(" AND ") { "instr(normalized, ?) > 0" }
                 worker.execute {
-                    val results=runCatching {
+                    val localResults=if (installed == null) emptyList() else runCatching {
                         SQLiteDatabase.openDatabase(File(installed,"addresses.sqlite").path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
                             db.rawQuery("SELECT label,lat,lon FROM addresses WHERE $conditions LIMIT 30",terms.toTypedArray()).use { cursor ->
                                 buildList { while(cursor.moveToNext()) add(Address(cursor.getString(0),LatLng(cursor.getDouble(1),cursor.getDouble(2)))) }
                             }
                         }
                     }.getOrDefault(emptyList())
+                    val results = if (connected()) runCatching {
+                        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+                        val features = requestJson("https://photon.komoot.io/api/?q=$encoded&limit=15&lang=ru").getJSONArray("features")
+                        buildList {
+                            for (i in 0 until features.length()) {
+                                val feature = features.getJSONObject(i)
+                                val properties = feature.getJSONObject("properties")
+                                val coordinates = feature.getJSONObject("geometry").getJSONArray("coordinates")
+                                val label = listOf("name", "street", "housenumber", "city", "country").map { properties.optString(it) }.filter { it.isNotBlank() }.distinct().joinToString(", ")
+                                if (label.isNotBlank()) add(Address(label, LatLng(coordinates.getDouble(1), coordinates.getDouble(0))))
+                            }
+                        }
+                    }.getOrDefault(emptyList()).ifEmpty { localResults } else localResults
                     post {
                         if (!isAttachedToWindow || region != installed) return@post
                         if(results.isEmpty()) status.text="Ничего не найдено"
@@ -267,20 +297,25 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private fun calculate() {
         val target=destination ?: return
         val fix=gps?.takeIf(::fresh) ?: run { status.text="Ожидание GPS"; return }
-        val installed=region ?: return
+        val installed=region
         val ticket=++generation
         computing=true
         lastRebuild=SystemClock.elapsedRealtime()
         status.text="Построение маршрута…"
         worker.execute {
-            val data=runCatching { NavigatorNative.route(File(installed,"graph.bin").path,fix.latitude,fix.longitude,
+            val data=if (installed == null) null else runCatching { NavigatorNative.route(File(installed,"graph.bin").path,fix.latitude,fix.longitude,
                 target.point.latitude,target.point.longitude) }.getOrNull()
-            val points=data?.asList()?.chunked(2)?.filter { it.size==2 }?.map { LatLng(it[0],it[1]) }.orEmpty()
+            val localPoints=data?.asList()?.chunked(2)?.filter { it.size==2 }?.map { LatLng(it[0],it[1]) }.orEmpty()
+            val points = if (connected()) runCatching {
+                val url = "https://routing.openstreetmap.de/routed-car/route/v1/driving/${fix.longitude},${fix.latitude};${target.point.longitude},${target.point.latitude}?overview=full&geometries=geojson&steps=false"
+                val coordinates = requestJson(url).getJSONArray("routes").getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates")
+                List(coordinates.length()) { i -> coordinates.getJSONArray(i).let { LatLng(it.getDouble(1), it.getDouble(0)) } }
+            }.getOrDefault(emptyList()).ifEmpty { localPoints } else localPoints
             post {
                 if(ticket!=generation || !isAttachedToWindow) return@post
                 computing=false; route=points; routeIndex=0; spoken=""
                 drawRoute()
-                if(points.isEmpty()) status.text="Маршрут не найден в офлайн-регионе"
+                if(points.isEmpty()) status.text="Маршрут не найден"
                 else { status.text="Маршрут: ${target.label}"; say("Маршрут построен"); gps?.let(::progress) }
             }
         }
