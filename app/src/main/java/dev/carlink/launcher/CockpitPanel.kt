@@ -58,8 +58,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val hud = PhoneHud(context,uiScale)
     private val pages = LinearLayout(context).apply { orientation=HORIZONTAL }
     private val linkState = label("", 13f, muted)
-    private val musicTitle = label("Яндекс Музыка", 22f)
-    private val artist = label("", 16f, muted)
+    private val musicTitle = label("Яндекс Музыка", 23f).apply {
+        typeface=Typeface.DEFAULT_BOLD
+        maxLines=1
+    }
+    private val artist = label("", 16f, muted).apply { maxLines=1 }
     private val elapsed = label("", 13f, muted)
     private val durationLabel = label("", 13f, muted)
     private val timing = LinearLayout(context).apply {
@@ -97,33 +100,46 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
     private val additionalButtons = LinearLayout(context).apply {
-        gravity=Gravity.CENTER_VERTICAL
+        gravity=Gravity.CENTER
     }
     private val additionalControls = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled=false
+        isFillViewport=true
         visibility=GONE
         addView(additionalButtons,FrameLayout.LayoutParams(-2,-1))
     }
-    private val queueHeading=label("Следующие треки",17f).apply {
+    private val queueHeading=label("Очередь треков",20f).apply {
         typeface=Typeface.DEFAULT_BOLD
         maxLines=1
     }
+    private val queueCount=label("",13f,muted).apply { maxLines=1 }
     private val queueRows=vertical().apply { gravity=Gravity.TOP }
     private val queueScroll=ScrollView(context).apply {
         isFillViewport=false
+        isVerticalScrollBarEnabled=false
         addView(queueRows,FrameLayout.LayoutParams(-1,-2))
     }
     private val queuePanel=vertical().apply {
         gravity=Gravity.TOP
         visibility=GONE
-        addView(queueHeading,LayoutParams(-1,-2))
-        addView(queueScroll,LayoutParams(-1,0,1f).apply{topMargin=dp(6)})
+        setPadding(dp(14),dp(12),dp(14),dp(8))
+        background=rounded(0x66070c14,18)
+        addView(LinearLayout(context).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            addView(ImageView(context).apply {
+                setImageDrawable(Lucide("list",dp(22)))
+                setColorFilter(accent)
+            },LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(8)})
+            addView(queueHeading,LayoutParams(0,-2,1f))
+            addView(queueCount,LayoutParams(-2,-2))
+        },LayoutParams(-1,-2))
+        addView(queueScroll,LayoutParams(-1,0,1f).apply{topMargin=dp(12)})
     }
     private fun sizePlaybackButtons(){
         val available=playbackControls.width
         if(available<=0)return
         val hasFavorite=favorite.visibility==VISIBLE
-        val desired=dp(if(hasFavorite)256 else 194).coerceAtLeast(1)
+        val desired=dp(if(hasFavorite)254 else 200).coerceAtLeast(1)
         val factor=minOf(1f,available.toFloat()/desired)
         fun size(view:ImageButton,diameter:Int,padding:Int,margin:Int){
             val target=(dp(diameter)*factor).toInt().coerceAtLeast(1)
@@ -139,28 +155,48 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val inset=(dp(padding)*factor).toInt()
             view.setPadding(inset,inset,inset,inset)
         }
-        size(previous,52,13,0)
-        size(play,66,15,12)
-        size(next,52,13,0)
-        size(favorite,52,13,5)
+        size(previous,54,14,0)
+        size(play,68,17,10)
+        size(next,54,14,0)
+        size(favorite,48,13,5)
     }
     private fun playerButtonBackground(primary:Boolean):android.graphics.drawable.Drawable {
         val surface=GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            if(primary)intArrayOf(0xffc7ebff.toInt(),0xff83c9f3.toInt())
-            else intArrayOf(0x55ffffff,0x263c526a)).apply{
-            shape=GradientDrawable.OVAL
-            setStroke(dp(1).coerceAtLeast(1),if(primary)0xffd7efff.toInt() else 0x66ffffff)
+            if(primary)intArrayOf(0xffd5efff.toInt(),0xff8acdf5.toInt())
+            else intArrayOf(0x32ffffff,0x12ffffff)).apply{
+            cornerRadius=dp(if(primary)24 else 18).toFloat()
+            setStroke(dp(1).coerceAtLeast(1),if(primary)0xffd7efff.toInt() else 0x24ffffff)
         }
-        val mask=GradientDrawable().apply{
-            shape=GradientDrawable.OVAL
-            setColor(Color.WHITE)
-        }
+        val mask=rounded(Color.WHITE,if(primary)24 else 18)
         return android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(if(primary)0x44091a26 else 0x44ffffff),
             surface,mask
         )
     }
 
+    private fun configurePlayerProgress(){
+        fun track(color:Int)=rounded(color,4).apply{setSize(dp(1),dp(6))}
+        val layers=android.graphics.drawable.LayerDrawable(arrayOf(
+            track(0x40ffffff),
+            android.graphics.drawable.ClipDrawable(track(accent),Gravity.START,
+                android.graphics.drawable.ClipDrawable.HORIZONTAL)
+        )).apply {
+            setId(0,android.R.id.background)
+            setId(1,android.R.id.progress)
+            for(index in 0..1){
+                setLayerHeight(index,dp(6))
+                setLayerGravity(index,Gravity.CENTER_VERTICAL or Gravity.FILL_HORIZONTAL)
+            }
+        }
+        progress.progressDrawable=layers
+        progress.thumb=GradientDrawable().apply {
+            shape=GradientDrawable.OVAL
+            setColor(accent)
+            setSize(dp(15),dp(15))
+        }
+        progress.thumbOffset=dp(7)
+        progress.splitTrack=false
+    }
 
     private data class MediaTrack(
         val token:android.media.session.MediaSession.Token,
@@ -630,6 +666,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private val settings = vertical()
     private val body = LinearLayout(context)
+    private val playerColumn = vertical().apply { gravity=Gravity.TOP }
     private val details = vertical()
     private val cover = FrameLayout(context)
     
@@ -935,15 +972,16 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         musicCard.setPadding(dp(15),dp(12),dp(15),dp(12))
         body.gravity=Gravity.CENTER
-        body.addView(cover)
-        body.addView(details)
+        body.addView(playerColumn)
+        body.addView(queuePanel)
+        playerColumn.addView(cover,LayoutParams(-1,0,1f))
+        playerColumn.addView(details,LayoutParams(-1,-2).apply{topMargin=dp(6)})
         cover.addView(artwork,FrameLayout.LayoutParams(1,1,Gravity.CENTER))
         cover.addOnLayoutChangeListener { v,_,_,_,_,_,_,_,_ ->
             val size=minOf(v.width,v.height)
             if(size>0 && artwork.layoutParams.width!=size) artwork.layoutParams=FrameLayout.LayoutParams(size,size,Gravity.CENTER)
         }
         details.addView(musicTitle); details.addView(artist)
-        details.addView(queuePanel,LayoutParams(-1,0,1f).apply{topMargin=dp(16)})
         showPage(0)
     }
     private fun createShade():FrameLayout{
@@ -1066,10 +1104,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         mapCard.visibility=if(value>=3 || wide) GONE else VISIBLE
         musicCard.layoutParams=LayoutParams(0,-1,if(wide)68f else 32f).apply{marginEnd=if(wide) 0 else dp(5)}
         mapCard.layoutParams=LayoutParams(0,-1,if(wide)32f else 68f)
-        body.orientation=if(wide) HORIZONTAL else VERTICAL
-        cover.layoutParams=if(wide) LayoutParams(0,-1,0.44f) else LayoutParams(-1,0,1f)
-        details.layoutParams=if(wide) LayoutParams(0,-1,0.56f).apply{marginStart=dp(18)} else LayoutParams(-1,-2).apply{topMargin=dp(8)}
-        for(t in listOf(musicTitle,artist)) t.gravity=if(wide) Gravity.START else Gravity.CENTER
+        body.orientation=HORIZONTAL
+        body.gravity=Gravity.TOP
+        playerColumn.layoutParams=LayoutParams(0,-1,if(wide)0.51f else 1f)
+        queuePanel.layoutParams=LayoutParams(0,-1,0.49f).apply{marginStart=dp(18)}
+        queuePanel.visibility=if(wide)VISIBLE else GONE
+        for(t in listOf(musicTitle,artist)) t.gravity=Gravity.CENTER
         dockPage = value
         updateDock()
         refreshAdditionalMedia(controller,controller?.playbackState)
@@ -1125,7 +1165,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             previous.background=playerButtonBackground(false)
             next.background=playerButtonBackground(false)
             favorite.background=playerButtonBackground(false)
-            progress.progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            configurePlayerProgress()
             val mediaRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             mediaRow.addView(appIcon(MusicAccess.MUSIC), LayoutParams(dp(32), dp(32)))
             mediaRow.addView(label("Яндекс Музыка", 15f, muted), LayoutParams(-2, -2).apply { marginStart = dp(8) })
@@ -1137,11 +1177,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 override fun getOutline(v:View,o:Outline){o.setRoundRect(0,0,v.width,v.height,dp(14).toFloat())}
             }
             musicCard.addView(body,LayoutParams(-1,0,1f).apply{topMargin=dp(8)})
-            musicCard.addView(progress, LayoutParams(-1, dp(34)).apply { topMargin = dp(4) })
-            musicCard.addView(timing, LayoutParams(-1, -2))
-            musicCard.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-            musicCard.addView(playbackControls, LayoutParams(-1, dp(66)).apply { topMargin = dp(10) })
-            musicCard.addView(additionalControls,LayoutParams(-1,dp(54)).apply{topMargin=dp(8)})
+            playerColumn.addView(progress, LayoutParams(-1, dp(30)).apply { topMargin = dp(4) })
+            playerColumn.addView(timing, LayoutParams(-1, -2))
+            playerColumn.addView(mediaPermission, LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
+            playerColumn.addView(playbackControls, LayoutParams(-1, dp(68)).apply { topMargin = dp(6) })
+            playerColumn.addView(additionalControls,LayoutParams(-1,dp(43)).apply{topMargin=dp(6)})
         }
     }
 
@@ -1264,7 +1304,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private data class ExtraMediaCommand(val id:String,val title:String,val icon:String)
-    private data class QueueTrack(val id:Long,val title:String,val artist:String,val current:Boolean)
+    private data class QueueTrack(val id:Long?,val mediaId:String,val title:String,val artist:String,
+        val current:Boolean,val previous:Boolean,val browsed:Boolean=false)
     private var extraCommandSnapshot:List<ExtraMediaCommand> = emptyList()
     private var queueSnapshot:List<QueueTrack> = emptyList()
     private var queueSession:android.media.session.MediaSession.Token?=null
@@ -1283,7 +1324,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 name.contains("dislike") || name.contains("thumb down") ||
                 words.any{it in setOf("dislike","disliked","ban")} ||
                 id.contains("thumb down") || id.contains("thumbs down") || id.contains("dislike")
-            !negative && (name in setOf("лайк","нравится","мне нравится","убрать лайк",
+            !negative && (name.startsWith("нравится ") || name.startsWith("лайк ") ||
+                name.startsWith("like ") || name in setOf("лайк","нравится","мне нравится","убрать лайк",
                 "в избранное","добавить в избранное","удалить из избранного","убрать из избранного",
                 "like","liked","unlike","favorite","favourite","add to favorites","remove from favorites",
                 "thumbs up","thumb up") ||
@@ -1295,7 +1337,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private fun favoriteSelected(action:PlaybackState.CustomAction):Boolean {
         val name=actionWords(action.name.toString())
         val id=actionWords(action.action)
-        return name.startsWith("убрать") || name.startsWith("удалить") ||
+        if(name.contains("не выбрано") || name.contains("not selected") || name.contains("unselected"))return false
+        return name.endsWith(" выбрано") || name.endsWith(" selected") ||
+            name.startsWith("убрать") || name.startsWith("удалить") ||
             name.startsWith("remove") || name=="unlike" || name=="liked" ||
             id.split(' ').contains("unlike") || id.contains("remove favorite") ||
             id.contains("remove from favorites")
@@ -1357,7 +1401,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             favorite.visibility=visibility
             sizePlaybackButtons()
         }
-        favorite.contentDescription=customFavorite?.name ?: if(selected)"Убрать лайк" else "Нравится"
+        favorite.contentDescription=if(selected)"Убрать лайк" else "Нравится"
         favorite.setColorFilter(if(selected)0xffff7799.toInt() else Color.WHITE)
         val wide=dockPage==2
         if(!wide){
@@ -1387,20 +1431,25 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             extraCommandSnapshot=commands.toList()
             additionalButtons.removeAllViews()
             for(command in commands){
-                val item=LinearLayout(context).apply{
-                    gravity=Gravity.CENTER_VERTICAL
-                    background=rounded(0x33ffffff,14)
-                    setPadding(dp(12),0,dp(12),0)
-                    addView(ImageView(context).apply{
-                        setImageDrawable(Lucide(command.icon,dp(22)))
-                        contentDescription=null
-                    },LayoutParams(dp(24),dp(24)))
-                    addView(label(command.title,15f).apply{maxLines=1},LayoutParams(-2,-2).apply{marginStart=dp(8)})
-                    contentDescription=command.title
+                val title=when(command.id){
+                    "rewind" -> "Назад по треку"
+                    "forward" -> "Вперёд по треку"
+                    else -> command.title
+                }
+                val item=ImageButton(context).apply{
+                    setImageDrawable(Lucide(command.icon,dp(23)))
+                    scaleType=ImageView.ScaleType.FIT_CENTER
+                    setColorFilter(ink)
+                    background=playerButtonBackground(false)
+                    setPadding(dp(10),dp(9),dp(10),dp(9))
+                    contentDescription=title
+                    if(android.os.Build.VERSION.SDK_INT>=26)tooltipText=title
                     isFocusable=true
                     setOnClickListener{executeExtraMedia(command.id,this)}
                 }
-                additionalButtons.addView(item,LayoutParams(-2,-1).apply{marginEnd=dp(8)})
+                additionalButtons.addView(item,LayoutParams(dp(45),-1).apply{
+                    marginStart=dp(3);marginEnd=dp(3)
+                })
             }
         }
         additionalControls.visibility=if(commands.isEmpty())GONE else VISIBLE
@@ -1469,63 +1518,139 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun refreshMediaQueue(session:MediaController?,state:PlaybackState?){
         val queue=runCatching{session?.queue.orEmpty()}.getOrDefault(emptyList())
-        val activeIndex=queue.indexOfFirst{state!=null && it.queueId==state.activeQueueItemId}
-        val upcoming=if(activeIndex>=0)queue.drop(activeIndex+1) else queue
-        val tracks=upcoming.mapNotNull { item ->
-            val description=item.description
-            val title=description.title?.toString()?.takeIf{it.isNotBlank()} ?: return@mapNotNull null
-            QueueTrack(item.queueId,title,description.subtitle?.toString().orEmpty(),state?.activeQueueItemId==item.queueId)
+        val metadata=session?.metadata
+        val currentId=metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty()
+        val currentTitle=metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        val currentArtist=metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+        fun artistOf(description:android.media.MediaDescription)=
+            description.subtitle?.toString()?.takeIf{it.isNotBlank()}
+                ?: description.description?.toString().orEmpty()
+        fun findCurrent(descriptions:List<android.media.MediaDescription>):Int{
+            if(currentId.isNotBlank()){
+                val matches=descriptions.indices.filter{descriptions[it].mediaId==currentId}
+                if(matches.size==1)return matches.first()
+            }
+            if(currentTitle.isBlank())return -1
+            val matches=descriptions.indices.filter{
+                val description=descriptions[it]
+                description.title?.toString()==currentTitle &&
+                    (currentArtist.isBlank() || artistOf(description)==currentArtist)
+            }
+            return matches.singleOrNull() ?: -1
+        }
+        val nativeIndex=queue.indexOfFirst{state!=null && state.activeQueueItemId!=-1L && it.queueId==state.activeQueueItemId}
+            .takeIf{it>=0} ?: findCurrent(queue.map{it.description})
+        val token=session?.sessionToken
+        val browserQueue=if(token!=null && mediaConnection.controller?.sessionToken==token)
+            mediaConnection.queueItems else emptyList()
+        val browserIndex=findCurrent(browserQueue.map{it.description})
+        // Only use an explicitly exposed playback queue, never a library or unrelated playlist.
+        val nativeUpcoming=if(nativeIndex>=0)queue.size-nativeIndex-1 else queue.size
+        val useBrowser=browserQueue.isNotEmpty() &&
+            (queue.isEmpty() || (nativeUpcoming==0 && browserIndex>=0 && browserIndex<browserQueue.lastIndex))
+        val activeIndex=if(useBrowser)browserIndex else nativeIndex
+        val descriptions=if(useBrowser)browserQueue.map{it.description} else queue.map{it.description}
+        val trackArt=mutableMapOf<Int,Bitmap>()
+        val tracks=descriptions.mapIndexed { index,description ->
+            description.iconBitmap?.let{trackArt[index]=it}
+            QueueTrack(if(useBrowser)null else queue[index].queueId,description.mediaId.orEmpty(),
+                description.title?.toString()?.takeIf{it.isNotBlank()} ?: if(index==activeIndex && currentTitle.isNotBlank())currentTitle else "Трек ${index+1}",
+                artistOf(description),index==activeIndex,activeIndex>=0 && index<activeIndex,useBrowser)
+        }.toMutableList()
+        val sourceCount=tracks.size
+        if(tracks.isEmpty() && currentTitle.isNotBlank()){
+            tracks.add(QueueTrack(null,currentId,currentTitle,currentArtist,true,false))
+            shownArt?.let{trackArt[0]=it}
         }
         val status=when{
             session==null -> "Нет активного плеера"
-            queue.isEmpty() -> "Плеер не передаёт очередь"
-            upcoming.isEmpty() -> "Следующих треков нет"
-            tracks.isEmpty() -> "Названия треков недоступны"
+            sourceCount==0 -> "Яндекс Музыка не передаёт очередь"
+            activeIndex==descriptions.lastIndex -> "Следующие треки пока не переданы"
+            activeIndex<0 -> "Текущий трек в очереди не определён"
             else -> ""
         }
-        val canSkip=state!=null && state.actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
-        val token=session?.sessionToken
+        val flags=state?.actions ?: 0L
+        val canSkip=if(useBrowser)flags and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID!=0L
+            else flags and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
         queuePanel.visibility=VISIBLE
-        queueHeading.text=if(activeIndex>=0 || queue.isEmpty())"Следующие треки" else "Очередь треков"
+        queueCount.text=if(sourceCount>0)sourceCount.toString() else ""
         if(tracks==queueSnapshot && status==queueStatus && token==queueSession && canSkip==queueCanSkip)return
         val sameSession=queueSession==token
         val oldScroll=if(sameSession)queueScroll.scrollY else 0
-        queueSnapshot=tracks
+        val activeChanged=queueSnapshot.firstOrNull{it.current}!=tracks.firstOrNull{it.current}
+        queueSnapshot=tracks.toList()
         queueSession=token
         queueStatus=status
         queueCanSkip=canSkip
         queueRows.removeAllViews()
-        if(status.isNotEmpty()){
-            queueRows.addView(label(status,15f,muted),LayoutParams(-1,-2))
-        }else{
-            for((index,track) in tracks.withIndex()){
-                val row=LinearLayout(context).apply{
-                    gravity=Gravity.CENTER_VERTICAL
-                    setPadding(dp(8),dp(4),dp(8),dp(4))
-                    background=rounded(if(track.current)0x33a5ddff else 0x18ffffff,10)
-                    addView(label((index+1).toString(),14f,muted),LayoutParams(dp(28),-2))
-                    addView(vertical().apply{
-                        addView(label(track.title,16f).apply{maxLines=1})
-                        if(track.artist.isNotBlank())addView(label(track.artist,13f,muted).apply{maxLines=1})
-                    },LayoutParams(0,-2,1f))
-                    if(canSkip && track.id!=-1L){
-                        addView(ImageView(context).apply{
-                            setImageDrawable(Lucide("play",dp(20)))
-                        },LayoutParams(dp(22),dp(22)))
-                        isFocusable=true
-                        setOnClickListener{
-                            val current=controller ?: return@setOnClickListener
-                            if(current.sessionToken==token &&
-                                (current.playbackState?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L &&
-                                current.queue.orEmpty().any{it.queueId==track.id})
-                                runCatching{current.transportControls.skipToQueueItem(track.id)}
-                        }
+        var activeRow:View?=null
+        for((index,track) in tracks.withIndex()){
+            val clickable=canSkip && !track.current &&
+                (if(track.browsed)track.mediaId.isNotBlank() else track.id!=null && track.id!=-1L)
+            val row=LinearLayout(context).apply{
+                gravity=Gravity.CENTER_VERTICAL
+                setPadding(dp(8),dp(5),dp(9),dp(5))
+                background=rounded(if(track.current)0x32a5ddff else 0x13ffffff,12)
+                addView(ImageView(context).apply{
+                    background=rounded(0x24ffffff,8)
+                    clipToOutline=true
+                    val art=trackArt[index]
+                    if(art!=null){
+                        scaleType=ImageView.ScaleType.CENTER_CROP
+                        setImageBitmap(art)
+                    }else{
+                        scaleType=ImageView.ScaleType.CENTER_INSIDE
+                        setImageDrawable(Lucide(if(track.current)"play" else "music",dp(21)))
+                        setColorFilter(if(track.current)accent else muted)
+                    }
+                },LayoutParams(dp(42),dp(42)))
+                addView(vertical().apply{
+                    addView(label(track.title,16f,if(track.current)accent else ink).apply{
+                        maxLines=1
+                        if(track.current)typeface=Typeface.DEFAULT_BOLD
+                    })
+                    val subtitle=listOfNotNull(
+                        if(track.current)"Сейчас играет" else null,
+                        track.artist.takeIf{it.isNotBlank()}
+                    ).joinToString(" · ")
+                    if(subtitle.isNotBlank())addView(label(subtitle,13f,muted).apply{maxLines=1})
+                },LayoutParams(0,-2,1f).apply{marginStart=dp(10)})
+                addView(label(if(track.current)"●" else (index+1).toString(),13f,
+                    if(track.current)accent else muted).apply{gravity=Gravity.END},LayoutParams(dp(30),-2))
+                if(clickable){
+                    isFocusable=true
+                    contentDescription="Воспроизвести ${track.title}"
+                    setOnClickListener{
+                        val current=controller ?: return@setOnClickListener
+                        if(current.sessionToken!=token)return@setOnClickListener
+                        val actions=current.playbackState?.actions ?: 0L
+                        if(track.browsed){
+                            if(actions and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID!=0L &&
+                                mediaConnection.controller?.sessionToken==token &&
+                                mediaConnection.queueItems.any{it.mediaId==track.mediaId})
+                                runCatching{current.transportControls.playFromMediaId(track.mediaId,null)}
+                        }else if(track.id!=null && actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L &&
+                            current.queue.orEmpty().any{it.queueId==track.id})
+                            runCatching{current.transportControls.skipToQueueItem(track.id)}
                     }
                 }
-                queueRows.addView(row,LayoutParams(-1,dp(50)).apply{bottomMargin=dp(4)})
+            }
+            queueRows.addView(row,LayoutParams(-1,dp(56)).apply{bottomMargin=dp(5)})
+            if(track.current)activeRow=row
+        }
+        if(status.isNotEmpty()){
+            queueRows.addView(label(status,14f,muted).apply{
+                setPadding(dp(5),dp(8),dp(5),dp(8))
+            },LayoutParams(-1,-2))
+        }
+        val target=activeRow
+        queueScroll.post{
+            if(queueSnapshot==tracks && queueSession==token){
+                if((!sameSession || activeChanged) && target!=null)
+                    queueScroll.scrollTo(0,target.top)
+                else queueScroll.scrollTo(0,oldScroll)
             }
         }
-        queueScroll.post{queueScroll.scrollTo(0,oldScroll)}
     }
 
     private fun formatTime(millis: Long): String {
