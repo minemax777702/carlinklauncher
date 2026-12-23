@@ -195,11 +195,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 addView(b,FrameLayout.LayoutParams(dp(62),dp(62),Gravity.CENTER))
             },LayoutParams(-1,0,1f))
         }
-        item("house","Главная"){home()}
+        item("house","Разделённый экран"){home()}
         item("map","Карты"){showPage(1)}
         item("music","Музыка"){showPage(2)}
         item("settings","Настройки"){showPage(3)}
-        item("phone","Телефон"){launch(Intent(Intent.ACTION_DIAL))}
+        item("layout-grid","Приложения"){toggleApps()}
         addView(createShade(),LayoutParams(0,-1,1f))
         pages.addView(musicCard,LayoutParams(0,-1,32f))
         pages.addView(mapCard,LayoutParams(0,-1,68f))
@@ -360,12 +360,58 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
         }.apply{
             addView(pages,FrameLayout.LayoutParams(-1,-1))
+            addView(appGrid,FrameLayout.LayoutParams(-1,-1))
             addView(audioWarning, FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin=dp(8) })
             addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()))
         }
     }
+    private val appGrid by lazy {
+        LinearLayout(context).apply {
+            orientation=VERTICAL
+            visibility=GONE
+            isClickable=true
+            setBackgroundColor(0xff101923.toInt())
+            setPadding(dp(16),dp(32),dp(16),dp(12))
+            fun row():LinearLayout = LinearLayout(context).also { addView(it,LayoutParams(-1,0,1f)) }
+            fun tile(parent:LinearLayout,icon:String,label:String,action:()->Unit){
+                val cell=LinearLayout(context).apply {
+                    orientation=VERTICAL
+                    gravity=Gravity.CENTER
+                    background=rounded(0xff203142.toInt(),20)
+                    setOnClickListener { action() }
+                    addView(ImageView(context).apply {
+                        setImageDrawable(Lucide(icon,dp(36)))
+                        setColorFilter(Color.WHITE)
+                    },LayoutParams(dp(40),dp(40)))
+                    addView(TextView(context).apply {
+                        text=label
+                        textSize=16f
+                        gravity=Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                    },LayoutParams(-1,-2).apply{topMargin=dp(8)})
+                }
+                parent.addView(cell,LayoutParams(0,-1,1f).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
+            }
+            val top=row()
+            tile(top,"house","Карта и музыка"){home()}
+            tile(top,"map","2ГИС"){showPage(1)}
+            tile(top,"music","Музыка"){showPage(2)}
+            val bottom=row()
+            tile(bottom,"phone","Телефон"){toggleApps();launch(Intent(Intent.ACTION_DIAL))}
+            tile(bottom,"settings","Настройки"){showPage(3)}
+        }
+    }
+
+    private fun toggleApps(){
+        closeShade()
+        val open=appGrid.visibility!=VISIBLE
+        appGrid.visibility=if(open) VISIBLE else GONE
+        tabs.last().background=if(open) rounded(0xff273542.toInt(),31) else null
+    }
+
     fun home(){showPage(0);refresh()}
     private fun showPage(value:Int){
+        appGrid.visibility=GONE
         closeShade()
         
         val wide=value==2
@@ -629,6 +675,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
+            "layout-grid" to "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
             "chevron-left" to "M15 18l-6-6 6-6",
             "plus" to "M12 5v14 M5 12h14",
             "minus" to "M5 12h14",
