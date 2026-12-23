@@ -45,4 +45,7 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk CarLink.apk
           gh release view preview >/dev/null 2>&1 || gh release create preview --prerelease --title "CarLink Preview" --notes "Android debug build"
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$GITHUB_SHA" || exit 0
+          jq -n --argjson code "$GITHUB_RUN_NUMBER" --arg sha256 "$(sha256sum CarLink.apk | cut -d' ' -f1)" --arg notes "$(git log -1 --format=%s)" '{code:$code,sha256:$sha256,notes:$notes}' > update.json
           gh release upload preview CarLink.apk --clobber
+          gh release upload preview update.json --clobber
