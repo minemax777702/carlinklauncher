@@ -1699,7 +1699,14 @@ private class MapsCheck(private val ctx:Context){
         fun choose(key:String,value:Int,action:(OnDoneCallback)->Unit){
             val change=providerChoices.begin(key,value)
             val callback=actionDone("Настройка",onAccepted={
-                if(providerChoices.complete(key,change.token,true))redrawChoices()
+                if(providerChoices.complete(key,change.token,true)){
+                    redrawChoices()
+                    if(key.contains("мини",true) && key.contains("карт",true)){
+                        recoverSurface(false)
+                        publishMapAreas()
+                        expectRouteFrame("Мини-карта")
+                    }
+                }
                 refreshResults()
             },onRejected={
                 if(providerChoices.complete(key,change.token,false))redrawChoices()
