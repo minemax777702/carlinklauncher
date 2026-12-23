@@ -170,6 +170,7 @@ public final class Dashboard extends Activity {
         actions.addView(caption("Управление и доступ", 18, 0xffabe0ff, true));
         signalPermission = action(actions, "Разрешить доступ к SIM-картам", false,
                 view -> startActivity(new Intent(this, SignalPermission.class)));
+        action(actions, "Проверить обновления", false, view -> Updates.INSTANCE.check(this, true));
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
         action(actions, "Разрешения 2ГИС", false, view -> permissions("ru.dublgis.dgismobile"));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -183,6 +184,7 @@ public final class Dashboard extends Activity {
             finish();
         });
         setContentView(layout);
+        Updates.INSTANCE.check(this, false);
     }
 
     @Override protected void onResume() {
