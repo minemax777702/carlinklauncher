@@ -2747,7 +2747,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         addView(ScrollView(context).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
-            addView(content, ScrollView.LayoutParams(-1, -2))
+            addView(content, FrameLayout.LayoutParams(-1, -2))
         }, LayoutParams(-1, -1))
         render()
     }
@@ -2985,7 +2985,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
     private fun horizontalScroll(child: View) = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
-        addView(child, HorizontalScrollView.LayoutParams(-2, -2))
+        addView(child, FrameLayout.LayoutParams(-2, -2))
     }
 
     private fun forecastCell(title: String, code: Int, day: Boolean, temperature: String, active: Boolean = false) =
