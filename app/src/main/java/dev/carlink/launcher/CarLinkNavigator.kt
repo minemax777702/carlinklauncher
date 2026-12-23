@@ -49,7 +49,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     private fun connected(): Boolean {
         val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
         val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
-        return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
     private fun requestJson(url: String): JSONObject {
         val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
@@ -119,11 +119,17 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         online = connected()
         startMap()
         if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-            runCatching { locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000L,2f,this) }
-            runCatching { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
-                ?.takeIf { fresh(it) }?.let(::onLocationChanged)
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            for (provider in providers) {
+                if (runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)) {
+                    runCatching { locationManager.requestLocationUpdates(provider, 1000L, 0f, this) }
+                }
+            }
+            providers.mapNotNull { provider ->
+                runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+            }.filter(::fresh).maxByOrNull { it.elapsedRealtimeNanos }?.let(::onLocationChanged)
         } else status.text = "Разрешите точную геолокацию CarLink"
-        if (region == null) status.text = "CarLink Navigator · онлайн-карта"
+        if (region == null && gps == null && context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) status.text = "Ожидание местоположения"
         speaker = TextToSpeech(context.applicationContext) { code ->
             post {
                 if (isAttachedToWindow && code == TextToSpeech.SUCCESS) {
@@ -250,7 +256,7 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
     }
 
     private fun fresh(fix: Location) = SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos in 0..15_000_000_000L &&
-        fix.hasAccuracy() && fix.accuracy <= 80
+        fix.hasAccuracy() && fix.accuracy <= 200
     fun hasFreshLocation() = gps?.let(::fresh) == true
     fun center() {
         follow=true
@@ -269,7 +275,10 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
 
     override fun onLocationChanged(location: Location) {
         if (!fresh(location)) return
+        val previous = gps
+        if (previous != null && fresh(previous) && location.accuracy > previous.accuracy * 2 && location.elapsedRealtimeNanos - previous.elapsedRealtimeNanos < 5_000_000_000L) return
         gps=location
+        if (destination == null) status.text = if (online) "CarLink Navigator · онлайн" else "CarLink Navigator · офлайн"
         updatePosition(location)
         if (destination != null && !computing) {
             if (route.isEmpty()) {
@@ -295,9 +304,11 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                             }
                         }
                     }.getOrDefault(emptyList())
-                    val results = if (connected()) runCatching {
+                    val networkAvailable = connected()
+                    val remote = if (networkAvailable) runCatching {
                         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-                        val features = requestJson("https://photon.komoot.io/api/?q=$encoded&limit=15&lang=ru").getJSONArray("features")
+                        val bias = gps?.takeIf(::fresh)?.let { "&lat=${it.latitude}&lon=${it.longitude}" }.orEmpty()
+                        val features = requestJson("https://photon.komoot.io/api/?q=$encoded&limit=15$bias").getJSONArray("features")
                         buildList {
                             for (i in 0 until features.length()) {
                                 val feature = features.getJSONObject(i)
@@ -307,10 +318,15 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                                 if (label.isNotBlank()) add(Address(label, LatLng(coordinates.getDouble(1), coordinates.getDouble(0))))
                             }
                         }
-                    }.getOrDefault(emptyList()).ifEmpty { localResults } else localResults
+                    } else null
+                    val results = remote?.getOrDefault(emptyList()).orEmpty().ifEmpty { localResults }
                     post {
-                        if (!isAttachedToWindow || region != installed) return@post
-                        if(results.isEmpty()) status.text="Ничего не найдено"
+                        if (!isAttachedToWindow) return@post
+                        if(results.isEmpty()) status.text=when {
+                            remote?.isFailure == true -> "Ошибка онлайн-поиска: " + (remote.exceptionOrNull()?.message ?: "сервис недоступен")
+                            !networkAvailable && installed == null -> "Нет интернета и скачанного региона"
+                            else -> "Ничего не найдено"
+                        }
                         else searchDialog=AlertDialog.Builder(context).setTitle("Выберите адрес")
                             .setItems(results.map { it.label }.toTypedArray()) { _,i ->
                                 destination=results[i]; cancel.isEnabled=true; calculate()
