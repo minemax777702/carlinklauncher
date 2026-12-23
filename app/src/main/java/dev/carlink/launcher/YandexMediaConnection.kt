@@ -13,6 +13,73 @@ internal class YandexMediaConnection(private val context: Context) {
     var controller: MediaController? = null
         private set
     private var generation = 0
+    var queueItems: List<MediaBrowser.MediaItem> = emptyList()
+        private set
+    private var queueParent: String? = null
+
+    private fun isQueue(value: String): Boolean {
+        val normalized = value.trim().lowercase(java.util.Locale.ROOT)
+            .replace('_', ' ').replace('-', ' ')
+        return normalized in setOf("queue", "play queue", "playback queue", "current queue",
+            "now playing queue", "очередь", "очередь треков", "очередь воспроизведения")
+    }
+
+    private fun observeQueue(candidate: MediaBrowser, token: Int) {
+        fun valid() = generation == token && browser === candidate
+        fun subscribeQueue(parent: String) {
+            if (!valid() || queueParent == parent) return
+            queueParent?.let { runCatching { candidate.unsubscribe(it) } }
+            queueParent = parent
+            queueItems = emptyList()
+            runCatching {
+                candidate.subscribe(parent, object : MediaBrowser.SubscriptionCallback() {
+                    override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
+                        if (valid() && queueParent == parentId)
+                            queueItems = children.filter { it.isPlayable }
+                    }
+
+                    override fun onError(parentId: String) {
+                        if (valid() && queueParent == parentId) queueItems = emptyList()
+                    }
+                })
+            }
+        }
+        runCatching {
+            val root = candidate.root
+            if (isQueue(root)) {
+                subscribeQueue(root)
+            } else {
+                candidate.subscribe(root, object : MediaBrowser.SubscriptionCallback() {
+                    override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
+                        if (!valid()) return
+                        val queue = children.firstOrNull {
+                            it.isBrowsable && (isQueue(it.mediaId) ||
+                                isQueue(it.description.title?.toString().orEmpty()))
+                        }
+                        if (queue != null) {
+                            subscribeQueue(queue.mediaId)
+                        } else {
+                            queueParent?.let { runCatching { candidate.unsubscribe(it) } }
+                            queueParent = null
+                            queueItems = emptyList()
+                        }
+                    }
+
+                    override fun onError(parentId: String) {
+                        if (!valid()) return
+                        queueParent?.let { runCatching { candidate.unsubscribe(it) } }
+                        queueParent = null
+                        queueItems = emptyList()
+                    }
+                })
+            }
+        }
+    }
+
+    private fun clearQueue() {
+        queueItems = emptyList()
+        queueParent = null
+    }
 
     fun connect() {
         if (browser != null) return
@@ -33,12 +100,15 @@ internal class YandexMediaConnection(private val context: Context) {
             override fun onConnected() {
                 if (generation != token) return
                 controller = runCatching { MediaController(context, candidate.sessionToken) }.getOrNull()
+                clearQueue()
+                observeQueue(candidate, token)
             }
 
             override fun onConnectionFailed() {
                 if (generation != token) return
                 browser = null
                 controller = null
+                clearQueue()
                 runCatching { candidate.disconnect() }
                 connectNext(remaining, token)
             }
@@ -46,6 +116,7 @@ internal class YandexMediaConnection(private val context: Context) {
             override fun onConnectionSuspended() {
                 if (generation != token) return
                 controller = null
+                clearQueue()
             }
         }
         try {
@@ -61,6 +132,7 @@ internal class YandexMediaConnection(private val context: Context) {
     fun close() {
         generation++
         controller = null
+        clearQueue()
         runCatching { browser?.disconnect() }
         browser = null
     }
