@@ -305,11 +305,11 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
                         }
                     }.getOrDefault(emptyList())
                     val networkAvailable = connected()
-                    val remote = if (networkAvailable) runCatching {
+                    val remote: Result<List<Address>>? = if (networkAvailable) runCatching<List<Address>> {
                         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
                         val bias = gps?.takeIf(::fresh)?.let { "&lat=${it.latitude}&lon=${it.longitude}" }.orEmpty()
                         val features = requestJson("https://photon.komoot.io/api/?q=$encoded&limit=15$bias").getJSONArray("features")
-                        buildList {
+                        buildList<Address> {
                             for (i in 0 until features.length()) {
                                 val feature = features.getJSONObject(i)
                                 val properties = feature.getJSONObject("properties")
