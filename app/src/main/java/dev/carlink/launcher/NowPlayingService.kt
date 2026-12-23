@@ -1,38 +1,78 @@
 package dev.carlink.launcher
 
+import android.app.KeyguardManager
 import android.app.Notification
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 
-/** Only navigation notifications published by Yandex are used; no notification history is stored. */
+/** Navigation hints and transient notifications; no notification history is persisted. */
 class NowPlayingService : NotificationListenerService() {
     private val navigation = linkedMapOf<String, NavigationHint>()
+    private val activeFingerprints = mutableMapOf<String, Int>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         navigation.clear()
-        activeNotifications.orEmpty().forEach(::update)
+        activeFingerprints.clear()
+        activeNotifications.orEmpty().forEach { sbn ->
+            update(sbn)
+            activeFingerprints[sbn.key] = fingerprint(sbn.notification)
+        }
         publish()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         update(sbn)
         publish()
+
+        val notification = sbn.notification
+        val signature = fingerprint(notification)
+        val previous = activeFingerprints.put(sbn.key, signature)
+        if (previous == signature || (previous != null && sbn.isOngoing)) return
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        if (!getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("notification_banners", true)) return
+        if (bannerListeners.isEmpty()) return
+        val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (locked && notification.visibility == Notification.VISIBILITY_SECRET) return
+        val app = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
+        }.getOrDefault(sbn.packageName)
+        val sensitive = notification.visibility != Notification.VISIBILITY_PUBLIC
+        val visible = if (locked && sensitive) notification.publicVersion else notification
+        val text = visible?.let(::notificationText)
+        val banner = Banner(
+            key = sbn.key,
+            packageName = sbn.packageName,
+            app = app,
+            title = text?.title?.ifBlank { "Новое уведомление" } ?: "Новое уведомление",
+            detail = text?.detail.orEmpty(),
+            sensitive = sensitive,
+            secret = notification.visibility == Notification.VISIBILITY_SECRET,
+            createdAt = SystemClock.elapsedRealtime()
+        )
+        bannerListeners.toList().forEach { it(banner) }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        activeFingerprints.remove(sbn.key)
         if (navigation.remove(sbn.key) != null) publish()
     }
 
     override fun onListenerDisconnected() {
         navigation.clear()
+        activeFingerprints.clear()
         hint = null
+        bannerListeners.toList().forEach { it(null) }
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
         navigation.clear()
+        activeFingerprints.clear()
         hint = null
+        bannerListeners.toList().forEach { it(null) }
         super.onDestroy()
     }
 
@@ -50,12 +90,46 @@ class NowPlayingService : NotificationListenerService() {
         else navigation[sbn.key] = NavigationHint(title, detail, sbn.postTime)
     }
 
+    private fun notificationText(notification: Notification): BannerText {
+        val extras = notification.extras
+        val message = runCatching {
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)?.messages?.lastOrNull()
+        }.getOrNull()
+        val title = message?.person?.name?.toString()?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val detail = message?.text?.toString()?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString(" · ").orEmpty()
+        return BannerText(title.take(160), detail.take(400), message?.timestamp ?: 0L)
+    }
+
+    private fun fingerprint(notification: Notification): Int {
+        val text = notificationText(notification)
+        return text.hashCode()
+    }
+
     private fun publish() { hint = navigation.values.maxByOrNull { it.time } }
 
+    private data class BannerText(val title: String, val detail: String, val messageTime: Long)
     data class NavigationHint(val title: String, val detail: String, val time: Long)
+    data class Banner(
+        val key: String,
+        val packageName: String,
+        val app: String,
+        val title: String,
+        val detail: String,
+        val sensitive: Boolean,
+        val secret: Boolean,
+        val createdAt: Long
+    )
 
     companion object {
         @Volatile var hint: NavigationHint? = null
             private set
+        private val bannerListeners = linkedSetOf<(Banner?) -> Unit>()
+
+        fun addBannerListener(listener: (Banner?) -> Unit) { bannerListeners.add(listener) }
+        fun removeBannerListener(listener: (Banner?) -> Unit) { bannerListeners.remove(listener) }
     }
 }

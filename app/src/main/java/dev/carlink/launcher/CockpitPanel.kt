@@ -254,7 +254,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         scaleType = ImageView.ScaleType.FIT_CENTER
         setColorFilter(accent)
     }
-    private val dockTemperature = label("—", 17f, ink).apply {
+    private val dockTemperature = label("—", 18f, accent).apply {
         gravity = Gravity.CENTER
         setSingleLine()
         includeFontPadding = false
@@ -263,7 +263,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val dockWeather = LinearLayout(context).apply {
         gravity = Gravity.CENTER
         orientation = HORIZONTAL
-        addView(dockWeatherIcon, LayoutParams(dp(18), dp(18)))
+        addView(dockWeatherIcon, LayoutParams(dp(17), dp(17)))
         addView(dockTemperature, LayoutParams(-2, -2).apply { marginStart = dp(4) })
         contentDescription = "Открыть погоду"
         visibility = if (weatherPreferences.getBoolean("enabled", true)) VISIBLE else GONE
@@ -279,6 +279,139 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         weatherSwitch?.let { if (it.isChecked != allowed) it.isChecked = allowed }
         if (!allowed && dockPage == 4) showPage(0)
     }
+    private val bannerQueue = java.util.ArrayDeque<NowPlayingService.Banner>()
+    private var activeBanner: NowPlayingService.Banner? = null
+    private val bannerApp = label("",13f,accent).apply { setSingleLine() }
+    private val bannerTitle = label("",19f,ink).apply {
+        typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        setSingleLine()
+        ellipsize=android.text.TextUtils.TruncateAt.END
+    }
+    private val bannerDetail = label("",16f,muted).apply {
+        maxLines=2
+        ellipsize=android.text.TextUtils.TruncateAt.END
+    }
+    private val bannerIcon = ImageView(context).apply { scaleType=ImageView.ScaleType.FIT_CENTER }
+    private val bannerTimeout = Runnable { dismissNotificationBanner() }
+    private val bannerListener: (NowPlayingService.Banner?)->Unit = { banner ->
+        if (banner==null) clearNotificationBanners()
+        else if (DisplayPanels.owner === this && notificationBannersEnabled() && isAttachedToWindow) {
+            enqueueNotificationBanner(banner)
+        }
+    }
+    private val notificationBanner = LinearLayout(context).apply {
+        orientation=HORIZONTAL
+        gravity=Gravity.CENTER_VERTICAL
+        visibility=GONE
+        elevation=dp(12).toFloat()
+        background=GradientDrawable().apply {
+            setColor(0xff182530.toInt())
+            cornerRadius=dp(18).toFloat()
+            setStroke(dp(1).coerceAtLeast(1),0xff385268.toInt())
+        }
+        setPadding(dp(14),dp(11),dp(8),dp(11))
+        isClickable=true
+        addView(bannerIcon,LayoutParams(dp(44),dp(44)).apply { marginEnd=dp(12) })
+        addView(vertical().apply {
+            gravity=Gravity.CENTER_VERTICAL
+            addView(bannerApp,LayoutParams(-1,-2))
+            addView(bannerTitle,LayoutParams(-1,-2).apply { topMargin=dp(3) })
+            addView(bannerDetail,LayoutParams(-1,-2).apply { topMargin=dp(3) })
+        },LayoutParams(0,-2,1f))
+        addView(button("circle-x","Закрыть уведомление"){dismissNotificationBanner()}.apply{
+            scaleType=ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+            background=rounded(0xff263746.toInt(),14)
+        },LayoutParams(dp(48),dp(48)).apply { marginStart=dp(8) })
+    }
+
+    private fun notificationBannersEnabled() =
+        context.getSharedPreferences("appearance",Context.MODE_PRIVATE).getBoolean("notification_banners",true)
+
+    private fun deviceLocked() =
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    private fun enqueueNotificationBanner(banner: NowPlayingService.Banner) {
+        if (banner.secret && deviceLocked()) return
+        if (activeBanner?.key == banner.key) {
+            showNotificationBanner(banner)
+            return
+        }
+        bannerQueue.removeIf { it.key == banner.key }
+        while(bannerQueue.size>=16) bannerQueue.removeFirst()
+        bannerQueue.addLast(banner)
+        if(activeBanner==null) showNextNotificationBanner()
+    }
+
+    private fun showNextNotificationBanner() {
+        if (!isAttachedToWindow || DisplayPanels.owner !== this || !notificationBannersEnabled()) {
+            clearNotificationBanners()
+            return
+        }
+        val now=android.os.SystemClock.elapsedRealtime()
+        while(bannerQueue.isNotEmpty()){
+            val next=bannerQueue.removeFirst()
+            if(now-next.createdAt>60_000L || (next.secret && deviceLocked())) continue
+            showNotificationBanner(next)
+            return
+        }
+    }
+
+    private fun showNotificationBanner(banner: NowPlayingService.Banner) {
+        activeBanner=banner
+        bannerApp.text=banner.app
+        bannerIcon.setImageDrawable(runCatching{context.packageManager.getApplicationIcon(banner.packageName)}
+            .getOrElse{Lucide("bell",dp(32))})
+        updateNotificationContent()
+        if(activeBanner !== banner) return
+        notificationBanner.animate().cancel()
+        notificationBanner.alpha=0f
+        notificationBanner.translationY=-dp(12).toFloat()
+        notificationBanner.visibility=VISIBLE
+        notificationBanner.animate().alpha(1f).translationY(0f).setDuration(160L).start()
+        removeCallbacks(bannerTimeout)
+        postDelayed(bannerTimeout,4000L)
+    }
+
+    private fun updateNotificationContent() {
+        val banner=activeBanner ?: return
+        val locked=deviceLocked()
+        if(locked && banner.secret){
+            dismissNotificationBanner()
+            return
+        }
+        val redact=locked && banner.sensitive
+        val title=if(redact)"Новое уведомление" else banner.title
+        val detail=if(redact)"Содержимое скрыто" else banner.detail
+        bannerTitle.text=title
+        bannerDetail.text=detail
+        bannerDetail.visibility=if(detail.isBlank())GONE else VISIBLE
+    }
+
+    private fun dismissNotificationBanner() {
+        removeCallbacks(bannerTimeout)
+        notificationBanner.animate().cancel()
+        notificationBanner.visibility=GONE
+        activeBanner=null
+        bannerApp.text=""
+        bannerTitle.text=""
+        bannerDetail.text=""
+        bannerIcon.setImageDrawable(null)
+        showNextNotificationBanner()
+    }
+
+    private fun clearNotificationBanners() {
+        bannerQueue.clear()
+        removeCallbacks(bannerTimeout)
+        notificationBanner.animate().cancel()
+        notificationBanner.visibility=GONE
+        activeBanner=null
+        bannerApp.text=""
+        bannerTitle.text=""
+        bannerDetail.text=""
+        bannerIcon.setImageDrawable(null)
+    }
+
     private val settings = vertical()
     private val body = LinearLayout(context)
     private val details = vertical()
@@ -303,15 +436,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         dock.addView(vertical().apply{
             gravity=Gravity.CENTER
-            background=rounded(0xff141e27.toInt(),14)
-            setPadding(dp(3),dp(9),dp(3),dp(8))
-            addView(vertical().apply {
-                gravity=Gravity.CENTER
-                addView(dockClock("HH:mm",22f,ink),LayoutParams(-1,-2))
-                addView(dockClock("dd.MM",13f,muted),LayoutParams(-1,-2).apply{topMargin=dp(3)})
+            background=rounded(0xff141e27.toInt(),16)
+            setPadding(dp(2),dp(12),dp(2),dp(7))
+            addView(dockClock("HH:mm",24f,ink).apply {
+                setAutoSizeTextTypeUniformWithConfiguration(dp(18),dp(24),1,android.util.TypedValue.COMPLEX_UNIT_PX)
+                fontFeatureSettings="tnum"
+                contentDescription="Время. Открыть шторку"
                 setOnClickListener{toggleShade()}
-            },LayoutParams(-1,-2))
-            addView(dockWeather,LayoutParams(-1,dp(32)).apply{topMargin=dp(6)})
+            },LayoutParams(-1,dp(30)))
+            addView(dockWeather,LayoutParams(-1,dp(27)).apply{topMargin=dp(4)})
         },LayoutParams(-1,-2).apply{setMargins(dp(4),dp(2),dp(4),dp(2))})
         fun item(icon:String,name:String,action:()->Unit) {
             val b=button(icon,name,action)
@@ -429,6 +562,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             prefsUi.edit().putBoolean("metrics",enabled).apply()
             telemetry.visibility=if(enabled) VISIBLE else GONE
             sampleTime=0L
+        }
+        settingSwitch(appearance,"Уведомления","bell",notificationBannersEnabled()){ enabled ->
+            prefsUi.edit().putBoolean("notification_banners",enabled).apply()
+            if(!enabled) clearNotificationBanners()
         }
         val backgroundNames=listOf("Синий","Фиолетовый","Бирюзовый","Графит")
         val backgroundOptions=vertical().apply{
@@ -607,6 +744,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             addView(appGrid,FrameLayout.LayoutParams(-1,-1))
             addView(audioWarning, FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin=dp(8) })
             addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()))
+            addView(notificationBanner,FrameLayout.LayoutParams(-1,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                setMargins(dp(10),dp(8),dp(10),0)
+            })
         }
     }
     private var dockPage = 0
@@ -747,6 +887,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun refresh() {
         refreshMenuBackground()
+        if(!notificationBannersEnabled() || DisplayPanels.owner !== this){
+            if(activeBanner!=null || bannerQueue.isNotEmpty()) clearNotificationBanners()
+        }else updateNotificationContent()
         refreshAudioWarning()
         updateTelemetry()
         hud.refresh(hostCheck.hasFreshLocation())
@@ -858,10 +1001,13 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         mediaConnection.connect()
         updatePanels()
         weather.start()
+        NowPlayingService.addBannerListener(bannerListener)
         post(tick)
     }
 
     override fun onDetachedFromWindow() {
+        NowPlayingService.removeBannerListener(bannerListener)
+        clearNotificationBanners()
         weather.stop()
         removeCallbacks(tick)
         DisplayPanels.detach(this)
@@ -949,6 +1095,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "image" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
             "palette" to "M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z M13.5 6.5h.01 M17.5 10.5h.01 M8.5 7.5h.01 M6.5 12.5h.01",
             "thermometer" to "M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z",
+            "bell" to "M10.268 21a2 2 0 0 0 3.464 0 M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326",
             "cloud-off" to "m2 2 20 20 M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193 M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
