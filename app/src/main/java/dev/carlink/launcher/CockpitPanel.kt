@@ -2732,9 +2732,26 @@ class WeatherPicker:android.app.Activity(){
     private var pending=-1
     override fun onCreate(state:android.os.Bundle?){
         super.onCreate(state)
-        if(state!=null){pending=state.getInt("pending",-1);return}
-        pending=host.allocateAppWidgetId()
-        request(Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_PICK),1)
+        pending=state?.getInt("pending",-1) ?: -1
+        if(pending>=0)return
+        val manager=android.appwidget.AppWidgetManager.getInstance(this)
+        val items=manager.installedProviders.filter{
+            it.provider.packageName=="com.sec.android.daemonapp" &&
+                it.widgetCategory and android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN != 0
+        }
+        if(items.isEmpty()){cancelPick("Виджеты Samsung Weather не найдены");return}
+        val names=items.map{"${it.loadLabel(packageManager)} · ${it.minWidth} × ${it.minHeight} px"}.toTypedArray()
+        android.app.AlertDialog.Builder(this).setTitle("Погода Samsung")
+            .setItems(names){_,index->
+                val component=items[index].provider
+                pending=host.allocateAppWidgetId()
+                if(manager.bindAppWidgetIdIfAllowed(pending,component)){
+                    onActivityResult(1,RESULT_OK,null)
+                }else{
+                    request(Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_BIND)
+                        .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,component),1)
+                }
+            }.setOnCancelListener{finish()}.show()
     }
     override fun onSaveInstanceState(out:android.os.Bundle){
         out.putInt("pending",pending)
