@@ -2733,7 +2733,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
     private val muted = 0xffa3bbd8.toInt()
     private val blue = 0xff73baff.toInt()
     private val content = LinearLayout(context).apply { orientation = VERTICAL }
-    private var enabled = preferences.getBoolean("enabled", false)
+    private var forecastAllowed = preferences.getBoolean("enabled", false)
     private var loading = false
     @Volatile private var requestId = 0
     private var lastLoadedAt = 0L
@@ -2753,7 +2753,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
     }
 
     fun onShown() {
-        if (enabled && !loading && (data == null || android.os.SystemClock.elapsedRealtime() - lastLoadedAt > 900000L)) loadForecast()
+        if (forecastAllowed && !loading && (data == null || android.os.SystemClock.elapsedRealtime() - lastLoadedAt > 900000L)) loadForecast()
     }
 
     private fun px(value: Int) = (value * scale + 0.5f).toInt().coerceAtLeast(if (value == 0) 0 else 1)
@@ -2795,7 +2795,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         }
 
     private fun setForecastEnabled(value: Boolean) {
-        enabled = value
+        forecastAllowed = value
         preferences.edit().putBoolean("enabled", value).apply()
         if (!value) {
             requestId++
@@ -2819,35 +2819,35 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
         val heading = row()
         root.addView(heading, LayoutParams(-1, -2))
         val titles = column()
-        titles.addView(text(if (enabled && data != null) place else "Погода", 24, white, true))
+        titles.addView(text(if (forecastAllowed && data != null) place else "Погода", 24, white, true))
         val json = data
         val current = json?.optJSONObject("current")
         val subtitle = when {
             loading -> "Обновление…"
             status.isNotEmpty() -> status
             current != null -> "Данные на " + current.optString("time").takeLast(5)
-            enabled -> "Нет данных"
+            forecastAllowed -> "Нет данных"
             else -> "Прогноз отключён"
         }
         titles.addView(text(subtitle, 13, muted).apply { setPadding(0, px(4), 0, 0) })
         heading.addView(titles, LayoutParams(0, -2, 1f))
-        if (enabled) {
+        if (forecastAllowed) {
             heading.addView(action("↻ Обновить") { loadForecast() }.apply {
                 isEnabled = !loading
                 alpha = if (loading) 0.55f else 1f
             }, LayoutParams(-2, -2))
             heading.addView(action("Отключить") { setForecastEnabled(false) }, LayoutParams(-2, -2).apply { marginStart = px(6) })
         }
-        if (!enabled || current == null) {
+        if (!forecastAllowed || current == null) {
             val empty = column().apply {
                 gravity = Gravity.CENTER
                 setPadding(px(14), px(35), px(14), px(35))
                 addView(WeatherSymbol(context, 2, true), LayoutParams(px(112), px(82)))
-                addView(text(if (!enabled) "Погода по местоположению" else if (loading) "Получаем прогноз" else "Прогноз недоступен", 22, white, true).apply {
+                addView(text(if (!forecastAllowed) "Погода по местоположению" else if (loading) "Получаем прогноз" else "Прогноз недоступен", 22, white, true).apply {
                     gravity = Gravity.CENTER
                     setPadding(0, px(12), 0, px(8))
                 })
-                if (!enabled) {
+                if (!forecastAllowed) {
                     addView(text("При включении округлённые координаты передаются Open-Meteo и службе геокодирования Android.", 15, muted).apply {
                         gravity = Gravity.CENTER
                     })
@@ -3025,7 +3025,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun loadForecast() {
-        if (!enabled || loading) return
+        if (!forecastAllowed || loading) return
         val manager = context.getSystemService(android.location.LocationManager::class.java)
         val point = runCatching {
             manager.getProviders(true).mapNotNull { provider ->
@@ -3062,7 +3062,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
                 }
             }
             post {
-                if (serial != requestId || !enabled) return@post
+                if (serial != requestId || !forecastAllowed) return@post
                 loading = false
                 result.onSuccess {
                     data = it
@@ -3082,7 +3082,7 @@ private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
                         ?.firstOrNull()?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
                 }.getOrNull()
                 if (!city.isNullOrBlank()) post {
-                    if (serial == requestId && enabled) { place = city; render() }
+                    if (serial == requestId && forecastAllowed) { place = city; render() }
                 }
             }
         }.start()
