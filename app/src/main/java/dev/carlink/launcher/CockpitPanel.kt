@@ -781,6 +781,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
             "delete" to "M10 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-8-7 8-7ZM12 9l6 6M18 9l-6 6",
             "space" to "M3 12v4h18v-4",
+            "case-arrow" to "M12 19V5M5 12l7-7 7 7",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
             "columns-2" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M12 3v18",
@@ -1476,13 +1477,22 @@ private class MapsCheck(private val ctx:Context){
         searchDispatch.submit(query.trim())
         dispatchSearch()
     }
+    private var keyboardUpper=false
     private fun buildKeyboard(){
         keyboard.removeAllViews()
+        val letters=mutableListOf<Pair<android.widget.TextView,String>>()
+        fun toggleCase(button:View){
+            keyboardUpper=!keyboardUpper
+            button.isSelected=keyboardUpper
+            button.alpha=if(keyboardUpper)1f else 0.72f
+            letters.forEach{(label,letter)->label.text=if(keyboardUpper)letter.uppercase() else letter}
+        }
         fun row(values:List<String>,action:(String)->Unit){
             val line=LinearLayout(ctx)
             keyboard.addView(line,LinearLayout.LayoutParams(-1,0,1f))
             for(value in values){
                 val icon=when(value){
+                    "Shift"->"case-arrow"
                     "⌄"->"chevron-down"
                     "⌫"->"delete"
                     "Пробел"->"space"
@@ -1493,7 +1503,8 @@ private class MapsCheck(private val ctx:Context){
                     setImageDrawable(Lucide(icon,mp(30)))
                     scaleType=android.widget.ImageView.ScaleType.CENTER_INSIDE
                 } else android.widget.TextView(ctx).apply{
-                    text=value.uppercase()
+                    if(value.length==1 && value[0].isLetter())letters.add(this to value)
+                    text=if(keyboardUpper)value.uppercase() else value
                     gravity=Gravity.CENTER
                     includeFontPadding=false
                     setTextColor(Color.WHITE)
@@ -1516,7 +1527,12 @@ private class MapsCheck(private val ctx:Context){
                     })
                 }
                 key.background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55ffffff),fill,null)
-                key.setOnClickListener{action(value)}
+                if(value=="Shift"){
+                    key.contentDescription="Верхний регистр"
+                    key.isSelected=keyboardUpper
+                    key.alpha=if(keyboardUpper)1f else 0.72f
+                    key.setOnClickListener{toggleCase(it)}
+                }else key.setOnClickListener{action(value)}
                 if(value=="⌫")key.setOnLongClickListener{searchField?.text?.clear();true}
                 val weight=when(value){"Пробел"->3.6f;"Найти"->1.65f;else->1.2f}
                 line.addView(key,LinearLayout.LayoutParams(0,-1,weight).apply{val gap=mp(3);setMargins(gap,gap,gap,gap)})
@@ -1529,11 +1545,11 @@ private class MapsCheck(private val ctx:Context){
             if(value=="⌫"){
                 if(start!=end)field.text.delete(start,end)
                 else if(start>0)field.text.delete(start-1,start)
-            }else field.text.replace(start,end,if(value=="Пробел")" " else value)
+            }else field.text.replace(start,end,if(value=="Пробел")" " else if(keyboardUpper)value.uppercase() else value)
         }
         val rows=if(keyboardSymbols)listOf("12345","67890","-/.,№") else if(keyboardLatin)listOf("qwertyuiop","asdfghjkl","zxcvbnm")else listOf("йцукенгшщзх","фывапролджэ","ячсмитьбюёъ")
         rows.forEach{row(it.map{letter->letter.toString()},::insert)}
-        row(listOf(if(keyboardSymbols) (if(keyboardLatin)"ABC" else "АБВ") else "123",if(keyboardLatin)"РУС" else "ENG","Пробел","⌫","Найти","⌄")){value->
+        row((if(keyboardSymbols)emptyList<String>() else listOf("Shift"))+listOf(if(keyboardSymbols) (if(keyboardLatin)"ABC" else "АБВ") else "123",if(keyboardLatin)"РУС" else "ENG","Пробел","⌫","Найти","⌄")){value->
             when(value){
                 "123","АБВ","ABC"->{keyboardSymbols=!keyboardSymbols;buildKeyboard()}
                 "РУС","ENG"->{keyboardSymbols=false;keyboardLatin=!keyboardLatin;buildKeyboard()}
