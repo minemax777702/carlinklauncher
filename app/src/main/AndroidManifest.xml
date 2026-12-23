@@ -27,7 +27,7 @@
    <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
   </provider>
   
-    <activity android:name=".Dashboard" android:exported="true" android:screenOrientation="landscape">
+    <activity android:name=".Dashboard" android:exported="true">
    <intent-filter>
     <action android:name="android.intent.action.MAIN"/>
     <category android:name="android.intent.category.LAUNCHER"/>
@@ -43,7 +43,7 @@
    <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
   </service>
   <service android:name=".UsbLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
-  <activity android:name=".UsbProbe" android:exported="true" android:screenOrientation="landscape">
+  <activity android:name=".UsbProbe" android:exported="true">
    <intent-filter><action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/></intent-filter>
    <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/accessory_filter"/>
   </activity>
