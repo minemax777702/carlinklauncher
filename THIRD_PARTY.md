@@ -37,7 +37,6 @@ the phone's normal media/call transport. No Android Auto or QDriveLink.
 ## Navigation and media
 
 CarLink Navigator renders locally imported OpenStreetMap extracts using
-[MapLibre Native](https://github.com/maplibre/maplibre-native) (BSD-2-Clause).
 The map data is © OpenStreetMap contributors, licensed under the ODbL:
 https://www.openstreetmap.org/copyright. The source extract is not included in
 the APK. The internal routing engine uses Rust and the JNI crate

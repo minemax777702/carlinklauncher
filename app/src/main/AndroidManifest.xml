@@ -33,7 +33,6 @@
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
   </activity>
-  <activity android:name=".NavigatorImportActivity" android:exported="false"/>
   <activity android:name=".Dashboard$SignalPermission" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name=".CarPreviewActivity" android:exported="false" android:screenOrientation="landscape"/>
   <activity android:name=".WifiLinkActivity" android:exported="false"/>

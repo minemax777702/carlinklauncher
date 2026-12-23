@@ -349,8 +349,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val mediaConnection = YandexMediaConnection(context.applicationContext)
     private val mapCard = vertical()
     private var lastMapOwner = false
-    private var lastExternalMap: Boolean? = null
-    private var builtInNavigator: CarLinkNavigator? = null
     private var controller: MediaController? = null
     private var playerBuilt = false
     private var shownArt: Bitmap? = null
@@ -742,7 +740,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         hud.onGpsClick {
             closeShade()
             if(mapCard.visibility!=VISIBLE)showPage(1)
-            if (Dashboard.usesExternalMap(context)) hostCheck.toggleLocationDetails() else builtInNavigator?.center()
+            hostCheck.toggleLocationDetails()
         }
         hud.onCellClick {
             if(context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -899,23 +897,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             if(preview!=null)preview.finish()
             else launch(Intent(context,Dashboard::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        }
-        option(connections,"CarLink Navigator (экспериментальный)","map"){
-            context.getSharedPreferences("navigation",0).edit().putBoolean("builtin_navigator_enabled",true).apply()
-            home()
-            updatePanels()
-        }
-        option(connections,"2ГИС","map"){
-            if(context.packageManager.getLaunchIntentForPackage("ru.dublgis.dgismobile")==null){
-                Toast.makeText(context,"2ГИС не установлен",Toast.LENGTH_SHORT).show()
-            }else{
-                context.getSharedPreferences("navigation",0).edit().putBoolean("builtin_navigator_enabled",false).apply()
-                home()
-                updatePanels()
-            }
-        }
-        option(connections,"Импорт офлайн-карты","map"){
-            launch(Intent(context,NavigatorImportActivity::class.java))
         }
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(8)})
@@ -1191,17 +1172,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val owner = DisplayPanels.owner === this
         val changed = owner != lastMapOwner
         lastMapOwner = owner
-        val external = Dashboard.usesExternalMap(context)
-        if (changed || lastExternalMap != external || mapCard.childCount==0) {
-            lastExternalMap = external
+        if (changed || mapCard.childCount==0) {
             mapCard.removeAllViews()
-            builtInNavigator = null
-            if(owner && external) mapCard.addView(hostCheck.panel,LayoutParams(-1,-1))
-            else if(owner) {
-                val navigator = CarLinkNavigator(context)
-                builtInNavigator = navigator
-                mapCard.addView(navigator,LayoutParams(-1,-1))
-            } else mapCard.addView(label("Навигация · экран автомобиля",18f))
+            if(owner) mapCard.addView(hostCheck.panel,LayoutParams(-1,-1))
+            else mapCard.addView(label("Навигация · экран автомобиля",18f))
         }
         if (!playerBuilt) {
             playerBuilt = true
@@ -1270,7 +1244,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         refreshNotificationTest()
         refreshAudioWarning()
         updateTelemetry()
-        hud.refresh(if(Dashboard.usesExternalMap(context)) hostCheck.hasFreshLocation() else builtInNavigator?.hasFreshLocation() == true)
+        hud.refresh(hostCheck.hasFreshLocation())
         val metrics=resources.displayMetrics
         linkState.text=listOfNotNull(
             "Экран CarLink · ${metrics.widthPixels} × ${metrics.heightPixels} пикс.",
