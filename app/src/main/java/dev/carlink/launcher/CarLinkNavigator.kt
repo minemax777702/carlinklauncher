@@ -264,13 +264,13 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         gps?.takeIf(::fresh)?.let { map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude,it.longitude),16.0)) }
     }
     private fun updatePosition(fix: Location) {
-        val point=LatLng(fix.latitude,fix.longitude)
+        val point=snappedPosition(fix)
         val feature=JSONObject().put("type","Feature").put("properties",JSONObject())
             .put("geometry",JSONObject().put("type","Point").put("coordinates",coordinate(point)))
         source("gps")?.setGeoJson(feature.toString())
         if (follow) {
             val zoom=(map?.cameraPosition?.zoom ?: 0.0).coerceAtLeast(15.0)
-            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(point,zoom))
+            map?.moveCamera(CameraUpdateFactory.newCameraPosition(org.maplibre.android.camera.CameraPosition.Builder().target(point).zoom(zoom).tilt(if(destination!=null) 45.0 else 0.0).bearing(if(destination!=null && fix.hasBearing() && fix.speed>2f) fix.bearing.toDouble() else map?.cameraPosition?.bearing ?: 0.0).build()))
         }
     }
 
@@ -396,6 +396,66 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         dialog.window?.setLayout((width*0.95).toInt().coerceAtLeast(320), (height*0.95).toInt().coerceAtLeast(240))
     }
 
+    private fun decodeShape(shape: String): List<LatLng> {
+        var index = 0
+        var latitude = 0L
+        var longitude = 0L
+        fun component(): Long {
+            var value = 0L
+            var shift = 0
+            while (true) {
+                require(index < shape.length && shift <= 30)
+                val part = shape[index++].code - 63
+                require(part in 0..63)
+                value = value or ((part and 31).toLong() shl shift)
+                if (part < 32) return if (value and 1L != 0L) (value shr 1).inv() else value shr 1
+                shift += 5
+            }
+        }
+        return buildList {
+            while (index < shape.length) {
+                latitude += component()
+                longitude += component()
+                add(LatLng(latitude / 1e6, longitude / 1e6))
+            }
+        }
+    }
+
+    private fun valhallaRoute(fix: Location, target: LatLng): List<LatLng> {
+        val origin = JSONObject().put("lat",fix.latitude).put("lon",fix.longitude)
+        if (fix.hasBearing() && fix.speed > 2f) origin.put("heading",fix.bearing.toDouble()).put("heading_tolerance",60)
+        val payload = JSONObject().put("locations",JSONArray().put(origin)
+            .put(JSONObject().put("lat",target.latitude).put("lon",target.longitude)))
+            .put("costing","auto").put("units","kilometers").put("language","ru-RU")
+        val encoded = java.net.URLEncoder.encode(payload.toString(),"UTF-8")
+        val legs = requestJson("https://valhalla1.openstreetmap.de/route?json=$encoded").getJSONObject("trip").getJSONArray("legs")
+        return buildList {
+            for (i in 0 until legs.length()) {
+                val points = decodeShape(legs.getJSONObject(i).getString("shape"))
+                addAll(if (isEmpty()) points else points.drop(1))
+            }
+        }
+    }
+
+    private fun snappedPosition(fix: Location): LatLng {
+        val point = LatLng(fix.latitude,fix.longitude)
+        if (route.size < 2) return point
+        val scale = kotlin.math.cos(Math.toRadians(point.latitude)).coerceAtLeast(0.01)
+        var best = point
+        var bestDistance = minOf(35.0, maxOf(12.0, fix.accuracy.toDouble()))
+        for (i in maxOf(0,routeIndex-3)..minOf(route.lastIndex-1,routeIndex+20)) {
+            val a = route[i]; val b = route[i+1]
+            val x = (b.longitude-a.longitude)*scale; val y = b.latitude-a.latitude
+            val length = x*x+y*y
+            if (length == 0.0) continue
+            val t = (((point.longitude-a.longitude)*scale*x+(point.latitude-a.latitude)*y)/length).coerceIn(0.0,1.0)
+            val candidate = LatLng(a.latitude+t*(b.latitude-a.latitude),a.longitude+t*(b.longitude-a.longitude))
+            val d = distance(point,candidate).toDouble()
+            if (d < bestDistance) { bestDistance=d; best=candidate }
+        }
+        return best
+    }
+
     private fun calculate() {
         val target=destination ?: return
         val fix=gps?.takeIf(::fresh) ?: run { status.text="Ожидание GPS"; return }
@@ -405,14 +465,13 @@ internal class CarLinkNavigator(context: Context) : FrameLayout(context), Locati
         lastRebuild=SystemClock.elapsedRealtime()
         status.text="Построение маршрута…"
         worker.execute {
-            val data=if (installed == null) null else runCatching { NavigatorNative.route(File(installed,"graph.bin").path,fix.latitude,fix.longitude,
-                target.point.latitude,target.point.longitude) }.getOrNull()
-            val localPoints=data?.asList()?.chunked(2)?.filter { it.size==2 }?.map { LatLng(it[0],it[1]) }.orEmpty()
-            val points = if (connected()) runCatching {
-                val url = "https://routing.openstreetmap.de/routed-car/route/v1/driving/${fix.longitude},${fix.latitude};${target.point.longitude},${target.point.latitude}?overview=full&geometries=geojson&steps=false"
-                val coordinates = requestJson(url).getJSONArray("routes").getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates")
-                List(coordinates.length()) { i -> coordinates.getJSONArray(i).let { LatLng(it.getDouble(1), it.getDouble(0)) } }
-            }.getOrDefault(emptyList()).ifEmpty { localPoints } else localPoints
+            val remote = if (connected()) runCatching { valhallaRoute(fix, target.point) }.getOrDefault(emptyList()) else emptyList()
+            val points = remote.ifEmpty {
+                val data = if (installed == null) null else runCatching {
+                    NavigatorNative.route(File(installed,"graph.bin").path,fix.latitude,fix.longitude,target.point.latitude,target.point.longitude)
+                }.getOrNull()
+                data?.asList()?.chunked(2)?.filter { it.size==2 }?.map { LatLng(it[0],it[1]) }.orEmpty()
+            }.takeIf { it.size >= 2 }.orEmpty()
             post {
                 if(ticket!=generation || !isAttachedToWindow) return@post
                 computing=false; route=points; routeIndex=0; spoken=""
