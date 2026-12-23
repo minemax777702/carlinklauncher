@@ -511,6 +511,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         musicCard.visibility=if(value==0 || wide) VISIBLE else GONE
         if(value==4 && weather.parent==null)pages.addView(weather,LayoutParams(0,-1,1f))
         if(pages.childCount>3)weather.visibility=if(value==4)VISIBLE else GONE
+        if(value==4)weather.onShown()
         mapCard.visibility=if(value>=3 || wide) GONE else VISIBLE
         musicCard.layoutParams=LayoutParams(0,-1,if(wide)68f else 32f).apply{marginEnd=if(wide) 0 else dp(5)}
         mapCard.layoutParams=LayoutParams(0,-1,if(wide)32f else 68f)
@@ -2725,62 +2726,536 @@ class MenuPhotoActivity: android.app.Activity(){
 }
 
 
-private class WeatherPanel(ctx:Context):LinearLayout(ctx){
-    private val output=TextView(ctx).apply{
-        gravity=Gravity.CENTER
-        setTextColor(Color.WHITE)
-        textSize=21f
+private class WeatherPanel(ctx: Context) : LinearLayout(ctx) {
+    private val scale = minOf(resources.displayMetrics.widthPixels / 960f, resources.displayMetrics.heightPixels / 540f).coerceIn(0.7f, 3f)
+    private val preferences = context.getSharedPreferences("weather", Context.MODE_PRIVATE)
+    private val white = 0xfff1f7ff.toInt()
+    private val muted = 0xffa3bbd8.toInt()
+    private val blue = 0xff73baff.toInt()
+    private val content = LinearLayout(context).apply { orientation = VERTICAL }
+    private var enabled = preferences.getBoolean("enabled", false)
+    private var loading = false
+    @Volatile private var requestId = 0
+    private var lastLoadedAt = 0L
+    private var data: org.json.JSONObject? = null
+    private var place = "По местоположению"
+    private var status = ""
+    private var expanded = false
+
+    init {
+        orientation = VERTICAL
+        addView(ScrollView(context).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(content, ScrollView.LayoutParams(-1, -2))
+        }, LayoutParams(-1, -1))
+        render()
     }
-    private val refresh=Button(ctx).apply{
-        text="Получить прогноз"
-        setOnClickListener{loadForecast()}
+
+    fun onShown() {
+        if (enabled && !loading && (data == null || android.os.SystemClock.elapsedRealtime() - lastLoadedAt > 900000L)) loadForecast()
     }
-    init{
-        orientation=VERTICAL
-        gravity=Gravity.CENTER
-        output.text="Погода по местоположению\nПри запросе округлённые координаты передаются Open-Meteo"
-        addView(output,LinearLayout.LayoutParams(-1,0,1f))
-        addView(refresh)
+
+    private fun px(value: Int) = (value * scale + 0.5f).toInt().coerceAtLeast(if (value == 0) 0 else 1)
+
+    private fun text(value: String, size: Int, color: Int = white, bold: Boolean = false) = TextView(context).apply {
+        text = value
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size * scale)
+        setTextColor(color)
+        includeFontPadding = false
+        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
-    @android.annotation.SuppressLint("MissingPermission")
-    private fun loadForecast(){
-        val manager=context.getSystemService(android.location.LocationManager::class.java)
-        val point=manager.getProviders(true).mapNotNull{provider->
-            runCatching{manager.getLastKnownLocation(provider)}.getOrNull()
-        }.maxByOrNull{it.elapsedRealtimeNanos}
-        if(point==null || android.os.SystemClock.elapsedRealtimeNanos()-point.elapsedRealtimeNanos>3600000000000L){
-            output.text="Нет свежего местоположения. Проверьте геолокацию и разрешения."
+
+    private fun row() = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    private fun column() = LinearLayout(context).apply { orientation = VERTICAL }
+
+    private fun shape(top: Int, bottom: Int, stroke: Int, radius: Int) =
+        GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(top, bottom)).apply {
+            cornerRadius = px(radius).toFloat()
+            setStroke(px(1), stroke)
+        }
+
+    private fun card() = column().apply {
+        background = shape(0xff1a3457.toInt(), 0xff0a192e.toInt(), 0xff385477.toInt(), 14)
+        setPadding(px(8), px(8), px(8), px(8))
+    }
+
+    private fun action(title: String, highlighted: Boolean = false, callback: () -> Unit) =
+        text(title, 14, white, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(12), px(10), px(12), px(10))
+            background = if (highlighted) shape(0xff216ee5.toInt(), 0xff12499c.toInt(), 0xff519cff.toInt(), 10)
+            else shape(0xff1c3455.toInt(), 0xff10243d.toInt(), 0xff395777.toInt(), 10)
+            isFocusable = true
+            setOnClickListener { callback() }
+        }
+
+    private fun setForecastEnabled(value: Boolean) {
+        enabled = value
+        preferences.edit().putBoolean("enabled", value).apply()
+        if (!value) {
+            requestId++
+            loading = false
+            data = null
+            place = "По местоположению"
+            status = ""
+            expanded = false
+            render()
+        } else loadForecast()
+    }
+
+    private fun render() {
+        content.removeAllViews()
+        content.setPadding(px(12), px(12), px(12), px(12))
+        val root = column().apply {
+            background = shape(0xff183c68.toInt(), 0xff09182c.toInt(), 0xff548bca.toInt(), 20)
+            setPadding(px(12), px(12), px(12), px(10))
+        }
+        content.addView(root, LayoutParams(-1, -2))
+        val heading = row()
+        root.addView(heading, LayoutParams(-1, -2))
+        val titles = column()
+        titles.addView(text(if (enabled && data != null) place else "Погода", 24, white, true))
+        val json = data
+        val current = json?.optJSONObject("current")
+        val subtitle = when {
+            loading -> "Обновление…"
+            status.isNotEmpty() -> status
+            current != null -> "Данные на " + current.optString("time").takeLast(5)
+            enabled -> "Нет данных"
+            else -> "Прогноз отключён"
+        }
+        titles.addView(text(subtitle, 13, muted).apply { setPadding(0, px(4), 0, 0) })
+        heading.addView(titles, LayoutParams(0, -2, 1f))
+        if (enabled) {
+            heading.addView(action("↻ Обновить") { loadForecast() }.apply {
+                isEnabled = !loading
+                alpha = if (loading) 0.55f else 1f
+            }, LayoutParams(-2, -2))
+            heading.addView(action("Отключить") { setForecastEnabled(false) }, LayoutParams(-2, -2).apply { marginStart = px(6) })
+        }
+        if (!enabled || current == null) {
+            val empty = column().apply {
+                gravity = Gravity.CENTER
+                setPadding(px(14), px(35), px(14), px(35))
+                addView(WeatherSymbol(context, 2, true), LayoutParams(px(112), px(82)))
+                addView(text(if (!enabled) "Погода по местоположению" else if (loading) "Получаем прогноз" else "Прогноз недоступен", 22, white, true).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, px(12), 0, px(8))
+                })
+                if (!enabled) {
+                    addView(text("При включении округлённые координаты передаются Open-Meteo и службе геокодирования Android.", 15, muted).apply {
+                        gravity = Gravity.CENTER
+                    })
+                    addView(action("Включить прогноз", true) { setForecastEnabled(true) }, LayoutParams(-2, -2).apply { topMargin = px(16) })
+                } else if (loading) {
+                    addView(ProgressBar(context), LayoutParams(px(28), px(28)).apply { topMargin = px(8) })
+                }
+            }
+            root.addView(empty, LayoutParams(-1, -2))
             return
         }
-        val coords=String.format(java.util.Locale.US,"latitude=%.2f&longitude=%.2f",point.latitude,point.longitude)
-        refresh.isEnabled=false
-        output.text="Загрузка прогноза…"
-        Thread{
-            val result=runCatching{
-                val url=java.net.URL("https://api.open-meteo.com/v1/forecast?$coords&current=temperature_2m,apparent_temperature,wind_speed_10m&wind_speed_unit=ms&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto")
-                val conn=url.openConnection() as java.net.HttpURLConnection
-                val json=try{
-                    conn.connectTimeout=6000
-                    conn.readTimeout=8000
-                    org.json.JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
-                }finally{conn.disconnect()}
-                val now=json.getJSONObject("current")
-                val daily=json.getJSONObject("daily")
-                val days=listOf("Сегодня","Завтра","Послезавтра")
-                buildString{
-                    append("Сейчас "+now.getDouble("temperature_2m")+" °C   ·   Ощущается как "+now.getDouble("apparent_temperature")+" °C\n")
-                    append("Ветер "+now.getDouble("wind_speed_10m")+" м/с\n\n")
-                    days.forEachIndexed{i,name->
-                        append(name+"    "+daily.getJSONArray("temperature_2m_min").getDouble(i)+" … "+daily.getJSONArray("temperature_2m_max").getDouble(i)+" °C    Осадки "+daily.getJSONArray("precipitation_probability_max").optString(i,"—")+"%\n")
+
+        val forecastData = requireNotNull(json)
+        val hourly = forecastData.optJSONObject("hourly") ?: org.json.JSONObject()
+        val daily = forecastData.optJSONObject("daily") ?: org.json.JSONObject()
+        val times = hourly.optJSONArray("time")
+        val hour = current.optString("time").take(13)
+        val index = (0 until (times?.length() ?: 0)).firstOrNull { times?.optString(it)?.take(13) == hour } ?: 0
+
+        fun hourlyValue(key: String) = valueAt(hourly, key, index)
+        val hero = row()
+        root.addView(hero, LayoutParams(-1, -2).apply { topMargin = px(8); bottomMargin = px(12) })
+        hero.addView(WeatherSymbol(context, current.optInt("weather_code", -1), current.optInt("is_day", 1) == 1), LayoutParams(0, px(136), 1.05f))
+        val temperatures = column().apply { gravity = Gravity.CENTER_VERTICAL }
+        temperatures.addView(text(degrees(current.optDouble("temperature_2m")), 74, white, true))
+        temperatures.addView(text(description(current.optInt("weather_code", -1)), 20, white, true))
+        temperatures.addView(text("Ощущается как " + degrees(current.optDouble("apparent_temperature")), 16, muted).apply { setPadding(0, px(5), 0, 0) })
+        val low = valueAt(daily, "temperature_2m_min", 0)
+        val high = valueAt(daily, "temperature_2m_max", 0)
+        temperatures.addView(text("Макс. " + degrees(high) + "   Мин. " + degrees(low), 13, muted).apply { setPadding(0, px(6), 0, 0) })
+        hero.addView(temperatures, LayoutParams(0, -2, 1.4f))
+        hero.addView(View(context).apply { setBackgroundColor(0xff436182.toInt()) }, LayoutParams(px(1), px(126)).apply { marginStart = px(8); marginEnd = px(12) })
+        val metrics = column()
+        metric(metrics, "Ветер", speed(current.optDouble("wind_speed_10m")) + " " + direction(current.optDouble("wind_direction_10m")))
+        metric(metrics, "Влажность", number(current.optDouble("relative_humidity_2m"), " %"))
+        metric(metrics, "Давление", number(current.optDouble("pressure_msl") * 0.750061683, " мм рт. ст."))
+        metric(metrics, "Осадки", number(hourlyValue("precipitation_probability"), " %"))
+        hero.addView(metrics, LayoutParams(0, -2, 1.6f))
+
+        val forecast = row().apply { gravity = Gravity.TOP }
+        root.addView(forecast, LayoutParams(-1, -2))
+        val hoursCard = card()
+        hoursCard.addView(text("По часам", 13, muted, true).apply { setPadding(px(4), 0, 0, px(6)) })
+        val hours = row()
+        hours.addView(forecastCell("Сейчас", current.optInt("weather_code", -1), current.optInt("is_day", 1) == 1, degrees(current.optDouble("temperature_2m")), true), LayoutParams(px(64), -2))
+        for (i in index + 1 until minOf((times?.length() ?: 0), index + 24)) {
+            hours.addView(forecastCell(times?.optString(i)?.takeLast(5).orEmpty(), valueAt(hourly, "weather_code", i).takeIf { it.isFinite() }?.toInt() ?: -1, valueAt(hourly, "is_day", i) != 0.0, degrees(valueAt(hourly, "temperature_2m", i))), LayoutParams(px(64), -2))
+        }
+        hoursCard.addView(horizontalScroll(hours), LayoutParams(-1, -2))
+        forecast.addView(hoursCard, LayoutParams(0, -2, 1.42f).apply { marginEnd = px(8) })
+        val daysCard = card()
+        daysCard.addView(text("На неделю", 13, muted, true).apply { setPadding(px(4), 0, 0, px(6)) })
+        val days = row()
+        val dates = daily.optJSONArray("time")
+        for (i in 0 until (dates?.length() ?: 0)) {
+            val date = dates?.optString(i).orEmpty()
+            val title = if (i == 0) "Сегодня" else runCatching {
+                java.time.LocalDate.parse(date).format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", java.util.Locale("ru")))
+            }.getOrDefault(date)
+            days.addView(forecastCell(title, valueAt(daily, "weather_code", i).takeIf { it.isFinite() }?.toInt() ?: -1, true,
+                degrees(valueAt(daily, "temperature_2m_max", i)) + " / " + degrees(valueAt(daily, "temperature_2m_min", i))), LayoutParams(px(103), -2))
+        }
+        daysCard.addView(horizontalScroll(days), LayoutParams(-1, -2))
+        forecast.addView(daysCard, LayoutParams(0, -2, 1f))
+        val bottom = row()
+        bottom.addView(text("Open-Meteo", 12, muted), LayoutParams(0, -2, 1f))
+        bottom.addView(action(if (expanded) "Свернуть подробности ↑" else "Подробнее ↓") { expanded = !expanded; render() }, LayoutParams(-2, -2))
+        root.addView(bottom, LayoutParams(-1, -2).apply { topMargin = px(8) })
+
+        if (expanded) {
+            val detail = card()
+            detail.addView(text("Условия и дополнительные показатели", 19, white, true).apply { setPadding(px(8), px(6), px(8), px(8)) })
+            val metricsList = listOf(
+                "Порывы ветра" to speed(current.optDouble("wind_gusts_10m")),
+                "Видимость" to number(hourlyValue("visibility") / 1000, " км", 1),
+                "Облачность" to number(current.optDouble("cloud_cover"), " %"),
+                "Низкие / средние / высокие облака" to listOf("cloud_cover_low", "cloud_cover_mid", "cloud_cover_high").joinToString(" / ") { number(hourlyValue(it), "%") },
+                "Точка росы" to degrees(hourlyValue("dew_point_2m")),
+                "Температура влажного термометра" to degrees(hourlyValue("wet_bulb_temperature_2m")),
+                "Давление на поверхности" to number(current.optDouble("surface_pressure") * 0.750061683, " мм рт. ст."),
+                "Глубина снега" to number(hourlyValue("snow_depth") * 100, " см", 1),
+                "Дождь за текущий интервал" to number(current.optDouble("rain"), " мм", 1),
+                "Ливни за текущий интервал" to number(current.optDouble("showers"), " мм", 1),
+                "Снег за текущий интервал" to number(current.optDouble("snowfall"), " см", 1),
+                "Все осадки за текущий интервал" to number(current.optDouble("precipitation"), " мм", 1),
+                "Ультрафиолетовый индекс" to number(hourlyValue("uv_index"), "", 1),
+                "Ультрафиолет при ясном небе" to number(hourlyValue("uv_index_clear_sky"), "", 1),
+                "Высота нулевой изотермы" to number(hourlyValue("freezing_level_height"), " м"),
+                "Температура поверхности земли" to degrees(hourlyValue("soil_temperature_0cm")),
+                "Восход" to timeAt(daily, "sunrise", 0),
+                "Закат" to timeAt(daily, "sunset", 0),
+                "Световой день" to duration(valueAt(daily, "daylight_duration", 0)),
+                "Солнечные часы сегодня" to duration(valueAt(daily, "sunshine_duration", 0)),
+                "Осадки сегодня" to number(valueAt(daily, "precipitation_sum", 0), " мм", 1),
+                "Снег сегодня" to number(valueAt(daily, "snowfall_sum", 0), " см", 1),
+                "Дождь сегодня" to number(valueAt(daily, "rain_sum", 0), " мм", 1),
+                "Ливни сегодня" to number(valueAt(daily, "showers_sum", 0), " мм", 1),
+                "Продолжительность осадков сегодня" to number(valueAt(daily, "precipitation_hours", 0), " ч", 1),
+                "Вероятность осадков сегодня" to number(valueAt(daily, "precipitation_probability_max", 0), " %"),
+                "Максимальный ветер сегодня" to speed(valueAt(daily, "wind_speed_10m_max", 0)),
+                "Максимальные порывы сегодня" to speed(valueAt(daily, "wind_gusts_10m_max", 0)),
+                "Преобладающий ветер сегодня" to direction(valueAt(daily, "wind_direction_10m_dominant", 0)),
+                "Максимальный ультрафиолет сегодня" to number(valueAt(daily, "uv_index_max", 0), "", 1),
+                "Ультрафиолет при ясном небе сегодня" to number(valueAt(daily, "uv_index_clear_sky_max", 0), "", 1),
+                "Макс. ощущаемая температура" to degrees(valueAt(daily, "apparent_temperature_max", 0)),
+                "Мин. ощущаемая температура" to degrees(valueAt(daily, "apparent_temperature_min", 0)),
+                "Солнечное излучение" to number(valueAt(daily, "shortwave_radiation_sum", 0), " МДж/м²", 1),
+                "Высота местности" to number(forecastData.optDouble("elevation"), " м")
+            )
+            metricsList.chunked(2).forEach { pair ->
+                val line = row()
+                pair.forEach { (name, value) ->
+                    val tile = column().apply {
+                        setPadding(px(9), px(9), px(9), px(9))
+                        addView(text(name, 13, muted))
+                        addView(text(value, 20, white, true).apply { setPadding(0, px(3), 0, 0) })
                     }
-                    append("Open-Meteo · "+now.getString("time").replace('T',' '))
+                    line.addView(tile, LayoutParams(0, -2, 1f))
                 }
-            }.getOrElse{"Не удалось получить прогноз. Проверьте интернет."}
-            post{
-                output.text=result
-                refresh.text="Обновить"
-                refresh.isEnabled=true
+                if (pair.size == 1) line.addView(View(context), LayoutParams(0, 1, 1f))
+                detail.addView(line, LayoutParams(-1, -2))
+            }
+            root.addView(detail, LayoutParams(-1, -2).apply { topMargin = px(10) })
+        }
+    }
+
+    private fun metric(parent: LinearLayout, title: String, value: String) {
+        val line = row().apply { setPadding(0, px(7), 0, px(7)) }
+        line.addView(WeatherMetricIcon(context, title), LayoutParams(px(22), px(22)).apply { marginEnd = px(8) })
+        line.addView(text(title, 15, muted), LayoutParams(0, -2, 1f))
+        line.addView(text(value.trim(), 17, white, true).apply { gravity = Gravity.END }, LayoutParams(-2, -2))
+        parent.addView(line, LayoutParams(-1, -2))
+    }
+
+    private fun horizontalScroll(child: View) = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+        addView(child, HorizontalScrollView.LayoutParams(-2, -2))
+    }
+
+    private fun forecastCell(title: String, code: Int, day: Boolean, temperature: String, active: Boolean = false) =
+        column().apply {
+            gravity = Gravity.CENTER
+            setPadding(px(3), px(8), px(3), px(8))
+            if (active) background = shape(0xff1c64d6.toInt(), 0xff103d79.toInt(), 0xff559bff.toInt(), 10)
+            addView(text(title, 13, white).apply { gravity = Gravity.CENTER; maxLines = 1 }, LayoutParams(-1, -2))
+            addView(WeatherSymbol(context, code, day), LayoutParams(px(49), px(43)).apply { topMargin = px(4) })
+            addView(text(temperature, 19, white, true).apply { gravity = Gravity.CENTER; maxLines = 1 }, LayoutParams(-1, -2))
+            contentDescription = title + ", " + description(code) + ", " + temperature
+        }
+
+    private fun valueAt(json: org.json.JSONObject, key: String, index: Int): Double =
+        json.optJSONArray(key)?.optDouble(index, Double.NaN) ?: Double.NaN
+
+    private fun timeAt(json: org.json.JSONObject, key: String, index: Int): String =
+        json.optJSONArray(key)?.optString(index)?.takeIf { it.contains('T') }?.takeLast(5) ?: "—"
+
+    private fun number(value: Double, unit: String, precision: Int = 0): String =
+        if (value.isFinite()) String.format(java.util.Locale("ru"), "%." + precision + "f", value) + unit else "—"
+
+    private fun degrees(value: Double) = number(value, "°").replace('-', '−')
+    private fun speed(value: Double) = number(value, " м/с", 1)
+
+    private fun duration(seconds: Double): String {
+        if (!seconds.isFinite() || seconds < 0) return "—"
+        val minutes = (seconds / 60).toInt()
+        return (minutes / 60).toString() + " ч " + (minutes % 60) + " мин"
+    }
+
+    private fun direction(value: Double): String {
+        if (!value.isFinite()) return ""
+        val directions = listOf("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")
+        return directions[((value + 22.5) / 45).toInt().mod(8)]
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun loadForecast() {
+        if (!enabled || loading) return
+        val manager = context.getSystemService(android.location.LocationManager::class.java)
+        val point = runCatching {
+            manager.getProviders(true).mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.maxByOrNull { it.elapsedRealtimeNanos }
+        }.getOrNull()
+        if (point == null || android.os.SystemClock.elapsedRealtimeNanos() - point.elapsedRealtimeNanos > 3600000000000L) {
+            status = "Нет свежего местоположения. Проверьте геолокацию."
+            render()
+            return
+        }
+        val latitude = String.format(java.util.Locale.US, "%.2f", point.latitude)
+        val longitude = String.format(java.util.Locale.US, "%.2f", point.longitude)
+        val serial = ++requestId
+        loading = true
+        status = ""
+        render()
+        Thread {
+            val result = runCatching {
+                val current = "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m"
+                val hourly = "temperature_2m,dew_point_2m,precipitation_probability,snow_depth,weather_code,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,uv_index,uv_index_clear_sky,is_day,wet_bulb_temperature_2m,freezing_level_height,soil_temperature_0cm"
+                val daily = "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,daylight_duration,sunshine_duration,uv_index_max,uv_index_clear_sky_max,precipitation_sum,rain_sum,showers_sum,snowfall_sum,precipitation_hours,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,shortwave_radiation_sum"
+                val url = java.net.URL("https://api.open-meteo.com/v1/forecast?latitude=" + latitude + "&longitude=" + longitude + "&current=" + current + "&hourly=" + hourly + "&daily=" + daily + "&wind_speed_unit=ms&forecast_days=7&timezone=auto")
+                val connection = url.openConnection() as java.net.HttpURLConnection
+                try {
+                    connection.connectTimeout = 6000
+                    connection.readTimeout = 8000
+                    check(connection.responseCode == 200)
+                    org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).apply {
+                        check(optJSONObject("current") != null)
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            post {
+                if (serial != requestId || !enabled) return@post
+                loading = false
+                result.onSuccess {
+                    data = it
+                    lastLoadedAt = android.os.SystemClock.elapsedRealtime()
+                    status = ""
+                    place = "По местоположению"
+                }.onFailure {
+                    status = if (data == null) "Не удалось получить прогноз. Проверьте интернет." else "Нет связи · показаны предыдущие данные"
+                }
+                render()
+            }
+            if (result.isSuccess && serial == requestId && android.location.Geocoder.isPresent()) {
+                @Suppress("DEPRECATION")
+                val city = runCatching {
+                    android.location.Geocoder(context, java.util.Locale("ru"))
+                        .getFromLocation(latitude.toDouble(), longitude.toDouble(), 1)
+                        ?.firstOrNull()?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
+                }.getOrNull()
+                if (!city.isNullOrBlank()) post {
+                    if (serial == requestId && enabled) { place = city; render() }
+                }
             }
         }.start()
+    }
+
+    private fun description(code: Int): String = when (code) {
+        0 -> "Ясно"
+        1 -> "Преимущественно ясно"
+        2 -> "Облачно с прояснениями"
+        3 -> "Пасмурно"
+        45, 48 -> "Туман"
+        51, 53, 55 -> "Морось"
+        56, 57 -> "Ледяная морось"
+        61, 63, 65 -> "Дождь"
+        66, 67 -> "Ледяной дождь"
+        71, 73, 75, 77 -> "Снег"
+        80, 81, 82 -> "Ливни"
+        85, 86 -> "Снегопад"
+        95 -> "Гроза"
+        96, 99 -> "Гроза с градом"
+        else -> "Нет данных"
+    }
+}
+
+private class WeatherSymbol(context: Context, private val code: Int, private val day: Boolean) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val size = minOf(width / 120f, height / 96f)
+        if (size <= 0f) return
+        canvas.save()
+        canvas.translate((width - 120 * size) / 2f, (height - 96 * size) / 2f)
+        canvas.scale(size, size)
+        if (code < 0) {
+            paint.color = 0xff9aafca.toInt()
+            paint.textSize = 34f
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText("—", 60f, 58f, paint)
+        } else {
+            if (code in 0..2) drawCelestial(canvas, if (code == 0) 60f else 79f, if (code == 0) 47f else 31f)
+            if (code != 0) {
+                if (code == 2 || code == 3) cloud(canvas, 13f, 26f, 0.95f, true)
+                cloud(canvas, if (code == 2) 28f else 18f, if (code in 0..3) 34f else 20f, 0.92f, false)
+            }
+            paint.shader = null
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = 2.8f
+            when (code) {
+                45, 48 -> {
+                    paint.color = 0xffc7d8ec.toInt()
+                    canvas.drawLine(18f, 70f, 102f, 70f, paint)
+                    canvas.drawLine(28f, 79f, 92f, 79f, paint)
+                    canvas.drawLine(40f, 88f, 80f, 88f, paint)
+                }
+                in 51..67, in 80..82 -> {
+                    paint.color = 0xff75bcff.toInt()
+                    for (i in 0..2) {
+                        val x = 35f + 24f * i
+                        canvas.drawLine(x, 70f, x - 5f, 83f, paint)
+                    }
+                }
+                in 71..77, 85, 86 -> {
+                    paint.color = 0xffd9efff.toInt()
+                    for (i in 0..2) {
+                        val x = 34f + i * 25f
+                        val y = if (i == 1) 84f else 74f
+                        for (angle in 0..2) {
+                            canvas.save()
+                            canvas.rotate(angle * 60f, x, y)
+                            canvas.drawLine(x - 5f, y, x + 5f, y, paint)
+                            canvas.restore()
+                        }
+                    }
+                }
+                95, 96, 99 -> {
+                    paint.color = 0xffffce54.toInt()
+                    val bolt = Path().apply {
+                        moveTo(58f, 61f); lineTo(76f, 61f); lineTo(65f, 74f)
+                        lineTo(79f, 74f); lineTo(52f, 94f); lineTo(60f, 78f)
+                        lineTo(48f, 78f); close()
+                    }
+                    canvas.drawPath(bolt, paint)
+                }
+            }
+        }
+        paint.shader = null
+        canvas.restore()
+    }
+
+    private fun drawCelestial(canvas: Canvas, x: Float, y: Float) {
+        if (day) {
+            paint.shader = RadialGradient(x, y, 37f, intArrayOf(0x66ffcf46, 0x00ffcf46), null, Shader.TileMode.CLAMP)
+            canvas.drawCircle(x, y, 37f, paint)
+            paint.shader = LinearGradient(x, y - 25f, x, y + 25f, 0xffffe66b.toInt(), 0xffffa000.toInt(), Shader.TileMode.CLAMP)
+            canvas.drawCircle(x, y, 25f, paint)
+        } else {
+            paint.shader = LinearGradient(x, y - 24f, x, y + 24f, 0xfff6f7ff.toInt(), 0xffa5c1e6.toInt(), Shader.TileMode.CLAMP)
+            val moon = Path().apply {
+                addCircle(x, y, 24f, Path.Direction.CW)
+                op(Path().apply { addCircle(x + 12f, y - 8f, 22f, Path.Direction.CW) }, Path.Op.DIFFERENCE)
+            }
+            canvas.drawPath(moon, paint)
+        }
+        paint.shader = null
+    }
+
+    private fun cloud(canvas: Canvas, x: Float, y: Float, factor: Float, dark: Boolean) {
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(factor, factor)
+        val body = Path().apply {
+            moveTo(17f, 47f)
+            cubicTo(-4f, 47f, -4f, 23f, 15f, 19f)
+            cubicTo(17f, 1f, 40f, -4f, 53f, 12f)
+            cubicTo(67f, 5f, 80f, 14f, 81f, 24f)
+            cubicTo(104f, 26f, 102f, 47f, 83f, 47f)
+            close()
+        }
+        paint.shader = LinearGradient(0f, 2f, 0f, 49f,
+            if (dark) 0xffb5cce7.toInt() else 0xfff8fbff.toInt(),
+            if (dark) 0xff5078a9.toInt() else 0xff7da7d9.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawPath(body, paint)
+        paint.shader = null
+        canvas.restore()
+    }
+}
+
+private class WeatherMetricIcon(context: Context, private val kind: String) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xffc7e1ff.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.save()
+        canvas.scale(width / 24f, height / 24f)
+        val path = Path()
+        when (kind) {
+            "Ветер" -> {
+                path.moveTo(2f, 8f); path.lineTo(15f, 8f)
+                path.cubicTo(22f, 8f, 20f, 0f, 16f, 3f)
+                path.moveTo(2f, 12f); path.lineTo(20f, 12f)
+                path.moveTo(5f, 16f); path.lineTo(13f, 16f)
+                path.cubicTo(21f, 16f, 18f, 24f, 14f, 20f)
+            }
+            "Влажность" -> {
+                path.moveTo(12f, 2f)
+                path.cubicTo(8f, 8f, 4f, 12f, 5f, 16f)
+                path.cubicTo(6f, 24f, 18f, 24f, 19f, 16f)
+                path.cubicTo(20f, 12f, 16f, 8f, 12f, 2f)
+                path.close()
+            }
+            "Давление" -> {
+                path.addArc(RectF(3f, 3f, 21f, 21f), 180f, 180f)
+                path.moveTo(12f, 12f); path.lineTo(17f, 7f)
+                path.moveTo(4f, 13f); path.lineTo(7f, 13f)
+                path.moveTo(17f, 13f); path.lineTo(20f, 13f)
+                path.addCircle(12f, 13f, 1.5f, Path.Direction.CW)
+            }
+            "Осадки" -> {
+                path.moveTo(2f, 12f)
+                path.cubicTo(3f, 1f, 21f, 1f, 22f, 12f)
+                path.lineTo(2f, 12f)
+                path.moveTo(12f, 2f); path.lineTo(12f, 19f)
+                path.cubicTo(12f, 23f, 18f, 23f, 18f, 19f)
+            }
+        }
+        canvas.drawPath(path, paint)
+        canvas.restore()
     }
 }
