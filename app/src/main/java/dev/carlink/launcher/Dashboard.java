@@ -20,6 +20,24 @@ public final class Dashboard extends Activity {
     private ConnectionHome connectionHome;
     private Button bluetoothStatus;
     private Button signalPermission;
+    private Button notificationAccess;
+
+    private String updateButtonTitle() {
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return "Проверить обновления · v" + version;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return "Проверить обновления";
+        }
+    }
+
+    private void refreshNotificationAccess() {
+        if (notificationAccess == null) return;
+        android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
+        android.content.ComponentName listener = new android.content.ComponentName(this, NowPlayingService.class);
+        boolean granted = manager != null && manager.isNotificationListenerAccessGranted(listener);
+        notificationAccess.setVisibility(granted ? View.GONE : View.VISIBLE);
+    }
 
     public static final class SignalPermission extends Activity {
         @Override protected void onCreate(Bundle state) {
@@ -170,25 +188,27 @@ public final class Dashboard extends Activity {
         actions.addView(caption("Управление и доступ", 18, 0xffabe0ff, true));
         signalPermission = action(actions, "Разрешить доступ к SIM-картам", false,
                 view -> startActivity(new Intent(this, SignalPermission.class)));
-        action(actions, "Проверить обновления", false, view -> Updates.INSTANCE.check(this, true));
+        action(actions, updateButtonTitle(), false, view -> Updates.INSTANCE.check(this, true));
         action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
         action(actions, "Разрешения 2ГИС", false, view -> permissions("ru.dublgis.dgismobile"));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
         }
-        action(actions, "Доступ к уведомлениям", false, view ->
+        notificationAccess = action(actions, "Доступ к уведомлениям", false, view ->
                 startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         if (emulator) action(actions, "Отключить эмулятор", true, view -> {
             stopService(new Intent(this, EmulatorLinkService.class));
             finish();
         });
+        refreshNotificationAccess();
         setContentView(layout);
         Updates.INSTANCE.check(this, false);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        refreshNotificationAccess();
         if (signalPermission != null) {
             signalPermission.setVisibility(checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
                     == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);
