@@ -35,6 +35,25 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val uiScale = minOf(resources.displayMetrics.widthPixels / 960f, resources.displayMetrics.heightPixels / 540f).coerceIn(0.7f, 3f)
     private var closeShade:()->Unit={}
     private var toggleShade:()->Unit={}
+    private val audioWarning by lazy {
+        android.widget.TextView(context).apply {
+            text = "Нет Bluetooth-аудио · Подключите телефон к автомобилю"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            setBackgroundColor(0xEE873900.toInt())
+            visibility = View.GONE
+        }
+    }
+
+    private fun refreshAudioWarning() {
+        val car = display?.let { it.displayId != Display.DEFAULT_DISPLAY } == true
+        val missing = car && context.getSystemService(android.media.AudioManager::class.java)
+            ?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            ?.none { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } == true
+        audioWarning.visibility = if (missing) View.VISIBLE else View.GONE
+    }
+
     private val hud = PhoneHud(context,uiScale)
     private val pages = LinearLayout(context).apply { orientation=HORIZONTAL }
     private val linkState = label("", 13f, muted)
@@ -341,6 +360,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
         }.apply{
             addView(pages,FrameLayout.LayoutParams(-1,-1))
+            addView(audioWarning, FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin=dp(8) })
             addView(shade,FrameLayout.LayoutParams(-1,travel.toInt()))
         }
     }
@@ -430,6 +450,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private fun refresh() {
+        refreshAudioWarning()
         hud.refresh(hostCheck.hasFreshLocation())
         val metrics=resources.displayMetrics
         linkState.text=listOfNotNull(
