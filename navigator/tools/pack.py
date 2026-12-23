@@ -43,11 +43,16 @@ def addr(t):
 
 def build(source, destination):
     points, ways, relations, addresses = {}, {}, [], []
+    blocked_nodes = set()
     for elem in elements(source):
         t = tags(elem)
         if elem.tag == 'node':
             p = (float(elem.attrib['lat']), float(elem.attrib['lon']))
-            points[int(elem.attrib['id'])] = p
+            node_id = int(elem.attrib['id'])
+            points[node_id] = p
+            access = t.get('motorcar', t.get('motor_vehicle', t.get('vehicle', t.get('access', ''))))
+            if access in ('no', 'private') or (t.get('barrier') in ('bollard', 'block', 'cycle_barrier', 'bus_trap', 'jersey_barrier') and access not in ('yes', 'permissive', 'designated')):
+                blocked_nodes.add(node_id)
             if addr(t):
                 addresses.append((addr(t), *p))
         elif elem.tag == 'way':
@@ -77,24 +82,28 @@ def build(source, destination):
             speed = min(speed, max(5, int(t.get('maxspeed', speed))))
         except ValueError:
             pass
-        direction = t.get('oneway', 'yes' if t.get('junction')=='roundabout' or kind=='motorway' else 'no')
+        direction = t.get('oneway:motorcar', t.get('oneway:motor_vehicle', t.get('oneway:vehicle', t.get('oneway', 'yes' if t.get('junction') in ('roundabout', 'circular') or kind=='motorway' else 'no'))))
+        if direction in ('reversible', 'alternating'):
+            continue
+        forward = t.get('motorcar:forward', t.get('motor_vehicle:forward', t.get('vehicle:forward', t.get('access:forward', 'yes'))))
+        backward = t.get('motorcar:backward', t.get('motor_vehicle:backward', t.get('vehicle:backward', t.get('access:backward', 'yes'))))
         for a,b in zip(refs,refs[1:]):
-            if a==b:
+            if a==b or a in blocked_nodes or b in blocked_nodes:
                 continue
             for n in (a,b):
                 if n not in ids:
                     ids[n]=len(ids)
             cost=max(1, round(distance(points[a],points[b])*3600/speed))
-            if direction!='-1':
+            if direction not in ('-1', 'reverse') and forward not in ('no', 'private'):
                 edges[ids[a]].append((ids[b],cost))
-            if direction not in ('yes','1','true'):
+            if direction not in ('yes','1','true') and backward not in ('no', 'private'):
                 edges[ids[b]].append((ids[a],cost))
     rules=set()
     for members,t in relations:
         fr=[i for r,k,i in members if r=='from' and k=='way']
         to=[i for r,k,i in members if r=='to' and k=='way']
         via=[i for r,k,i in members if r=='via' and k=='node']
-        mode=t.get('restriction:motorcar',t.get('restriction',''))
+        mode=t.get('restriction:motorcar',t.get('restriction:motor_vehicle',t.get('restriction:vehicle',t.get('restriction',''))))
         if len(fr)!=1 or len(to)!=1 or len(via)!=1 or not mode.startswith(('no_','only_')):
             continue
         v=via[0]
