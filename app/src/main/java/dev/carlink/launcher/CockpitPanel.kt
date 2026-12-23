@@ -140,19 +140,30 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private val mediaPermission = control("Разрешить доступ к музыке и навигации") {
         launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
+    private fun menuWallpaper(): GradientDrawable {
+        val colors = when (context.getSharedPreferences("appearance",0).getInt("wallpaper",0)) {
+            1 -> intArrayOf(0xff201333.toInt(),0xff78477e.toInt(),0xff19233f.toInt())
+            2 -> intArrayOf(0xff082931.toInt(),0xff167968.toInt(),0xff101d31.toInt())
+            3 -> intArrayOf(0xff12151b.toInt(),0xff454e5c.toInt(),0xff131820.toInt())
+            else -> intArrayOf(0xff101b37.toInt(),0xff246390.toInt(),0xff102338.toInt())
+        }
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR,colors)
+    }
+
     private val appGrid by lazy {
         LinearLayout(context).apply {
             orientation=VERTICAL
             visibility=GONE
             isClickable=true
-            setBackgroundColor(0xff101923.toInt())
+            background=menuWallpaper()
+            gravity=Gravity.CENTER
             setPadding(dp(16),dp(32),dp(16),dp(12))
-            fun row():LinearLayout = LinearLayout(context).also { addView(it,LayoutParams(-1,0,1f)) }
+            fun row():LinearLayout = LinearLayout(context).also { it.gravity=Gravity.CENTER; addView(it,LayoutParams(-1,dp(116))) }
             fun tile(parent:LinearLayout,icon:String,label:String,action:()->Unit){
                 val cell=LinearLayout(context).apply {
                     orientation=VERTICAL
                     gravity=Gravity.CENTER
-                    background=rounded(0xff203142.toInt(),20)
+                    background=rounded(0x88101c2c.toInt(),18).apply { setStroke(1,0x33ffffff) }
                     setOnClickListener { action() }
                     addView(ImageView(context).apply {
                         setImageDrawable(Lucide(icon,dp(36)))
@@ -160,15 +171,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                     },LayoutParams(dp(40),dp(40)))
                     addView(TextView(context).apply {
                         text=label
-                        textSize=16f
+                        textSize=14f
                         gravity=Gravity.CENTER
                         setTextColor(Color.WHITE)
                     },LayoutParams(-1,-2).apply{topMargin=dp(8)})
                 }
-                parent.addView(cell,LayoutParams(0,-1,1f).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
+                parent.addView(cell,LayoutParams(dp(152),-1).apply{setMargins(dp(5),dp(5),dp(5),dp(5))})
             }
             val top=row()
-            tile(top,"house","Карта и музыка"){home()}
+            tile(top,"columns-2","Разделение"){home()}
             tile(top,"map","2ГИС"){showPage(1)}
             tile(top,"music","Музыка"){showPage(2)}
             val bottom=row()
@@ -232,7 +243,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 addView(b,FrameLayout.LayoutParams(dp(62),dp(62),Gravity.CENTER))
             },LayoutParams(-1,0,1f))
         }
-        item("house","Разделённый экран"){home()}
+        item("columns-2","Разделение"){home()}
         item("map","Карты"){showPage(1)}
         item("music","Музыка"){showPage(2)}
         item("settings","Настройки"){showPage(3)}
@@ -286,6 +297,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             column.addView(row,LayoutParams(-1,-2).apply{topMargin=dp(10)})
         }
         val connections=section("Подключение")
+        option(connections,"Фон меню","layout-grid"){
+            val prefs=context.getSharedPreferences("appearance",0)
+            prefs.edit().putInt("wallpaper",(prefs.getInt("wallpaper",0)+1)%4).apply()
+            appGrid.background=menuWallpaper()
+            toggleApps()
+        }
         option(connections,"Переподключить 2ГИС","map"){home();hostCheck.start()}
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(12)})
@@ -675,6 +692,7 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
+            "columns-2" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M12 3v18",
             "layout-grid" to "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
             "chevron-left" to "M15 18l-6-6 6-6",
             "plus" to "M12 5v14 M5 12h14",
