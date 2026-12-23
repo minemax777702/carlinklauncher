@@ -16,6 +16,59 @@ internal class YandexMediaConnection(private val context: Context) {
     var queueItems: List<MediaBrowser.MediaItem> = emptyList()
         private set
     private var queueParent: String? = null
+    var playlists: List<MediaBrowser.MediaItem> = emptyList()
+        private set
+    var wave: MediaBrowser.MediaItem? = null
+        private set
+    private var playlistParent: String? = null
+
+    private fun normalized(value: String) = value.trim().lowercase(java.util.Locale.ROOT)
+        .replace('_', ' ').replace('-', ' ')
+
+    private fun observeLibrary(candidate: MediaBrowser, token: Int, children: List<MediaBrowser.MediaItem>) {
+        fun valid() = generation == token && browser === candidate
+        fun names(item: MediaBrowser.MediaItem) = listOf(
+            normalized(item.mediaId.orEmpty()), normalized(item.description.title?.toString().orEmpty()))
+        wave = children.firstOrNull { it.isPlayable && names(it).any { name ->
+            name in setOf("моя волна", "my wave", "mywave")
+        } }
+        val parent = children.firstOrNull { it.isBrowsable && names(it).any { name ->
+            name in setOf("playlists", "my playlists", "плейлисты", "мои плейлисты")
+        } }?.mediaId
+        if (parent == playlistParent) return
+        playlistParent?.let { runCatching { candidate.unsubscribe(it) } }
+        playlistParent = parent
+        playlists = emptyList()
+        if (!parent.isNullOrBlank()) runCatching {
+            candidate.subscribe(parent, object : MediaBrowser.SubscriptionCallback() {
+                override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
+                    if (valid() && playlistParent == parentId)
+                        playlists = children.filter { it.isPlayable || it.isBrowsable }
+                }
+                override fun onError(parentId: String) {
+                    if (valid() && playlistParent == parentId) playlists = emptyList()
+                }
+            })
+        }
+    }
+
+    fun openPlaylist(id: String, callback: (List<MediaBrowser.MediaItem>) -> Unit) {
+        val candidate = browser ?: return
+        val token = generation
+        if (!candidate.isConnected || playlists.none { it.mediaId == id && it.isBrowsable }) return
+        runCatching {
+            candidate.subscribe(id, object : MediaBrowser.SubscriptionCallback() {
+                override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
+                    if (generation == token && browser === candidate) callback(children.filter { it.isPlayable })
+                    runCatching { candidate.unsubscribe(parentId, this) }
+                }
+                override fun onError(parentId: String) {
+                    if (generation == token && browser === candidate) callback(emptyList())
+                    runCatching { candidate.unsubscribe(parentId, this) }
+                }
+            })
+        }
+    }
 
     private fun isQueue(value: String): Boolean {
         val normalized = value.trim().lowercase(java.util.Locale.ROOT)
@@ -52,6 +105,7 @@ internal class YandexMediaConnection(private val context: Context) {
                 candidate.subscribe(root, object : MediaBrowser.SubscriptionCallback() {
                     override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
                         if (!valid()) return
+                        observeLibrary(candidate, token, children)
                         val queue = children.firstOrNull {
                             it.isBrowsable && (isQueue(it.mediaId.orEmpty()) ||
                                 isQueue(it.description.title?.toString().orEmpty()))
@@ -80,6 +134,9 @@ internal class YandexMediaConnection(private val context: Context) {
     private fun clearQueue() {
         queueItems = emptyList()
         queueParent = null
+        playlists = emptyList()
+        wave = null
+        playlistParent = null
     }
 
     fun connect() {
