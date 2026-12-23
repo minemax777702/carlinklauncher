@@ -779,6 +779,8 @@ internal class Lucide(name:String,private val size:Int):android.graphics.drawabl
             "phone" to "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
             "locate-fixed" to "M2 12h3 M19 12h3 M12 2v3 M12 19v3 M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0",
             "search" to "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M21 21l-4.35-4.35",
+            "delete" to "M10 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-8-7 8-7ZM12 9l6 6M18 9l-6 6",
+            "space" to "M3 12v4h18v-4",
             "chevron-down" to "M6 9l6 6 6-6",
             "chevron-up" to "M18 15l-6-6-6 6",
             "columns-2" to "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M12 3v18",
@@ -1477,29 +1479,47 @@ private class MapsCheck(private val ctx:Context){
     private fun buildKeyboard(){
         keyboard.removeAllViews()
         fun row(values:List<String>,action:(String)->Unit){
-            val line=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL}
+            val line=LinearLayout(ctx)
             keyboard.addView(line,LinearLayout.LayoutParams(-1,0,1f))
             for(value in values){
-                line.addView(Button(ctx).apply{
-                    text=value;isAllCaps=false;minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
-                    setPadding(2,0,2,0);setTextColor(Color.WHITE);setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24f)
-                    isFocusable=false
+                val icon=when(value){
+                    "⌄"->"chevron-down"
+                    "⌫"->"delete"
+                    "Пробел"->"space"
+                    "Найти"->"search"
+                    else->null
+                }
+                val key:View=if(icon!=null) android.widget.ImageButton(ctx).apply{
+                    setImageDrawable(Lucide(icon,mp(30)))
+                    scaleType=android.widget.ImageView.ScaleType.CENTER_INSIDE
+                } else android.widget.TextView(ctx).apply{
+                    text=value.uppercase()
+                    gravity=Gravity.CENTER
                     includeFontPadding=false
-                    isSingleLine=true
-                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(value.length>1)19 else 25).toFloat())
-                    val fill=GradientDrawable().apply{
-                        cornerRadius=mp(11).toFloat()
-                        setColor(when(value){
-                            "Найти" -> 0xff126bb0.toInt()
-                            "⌫","⌄","ENG","РУС","123","АБВ","ABC" -> 0xff364e65.toInt()
-                            else -> 0xff263746.toInt()
-                        })
-                    }
-                    background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55ffffff),fill,null)
-                    stateListAnimator=null
-                    if(value=="⌫")setOnLongClickListener{searchField?.text?.clear();true}
-                    setOnClickListener{action(value)}
-                },LinearLayout.LayoutParams(0,-1,if(value=="Пробел")4f else if(value=="Найти")2f else 1f).apply{setMargins(3,3,3,3)})
+                    setTextColor(Color.WHITE)
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(value.length>1)18 else 24).toFloat())
+                }
+                key.contentDescription=when(value){
+                    "⌄"->"Свернуть клавиатуру"
+                    "⌫"->"Удалить символ"
+                    else->value
+                }
+                key.setPadding(0,0,0,0)
+                key.isFocusable=false
+                val fill=GradientDrawable().apply{
+                    cornerRadius=mp(12).toFloat()
+                    setColor(when{
+                        value=="Найти"->0xff176bd5.toInt()
+                        icon=="space"->0xff354357.toInt()
+                        icon!=null || value.length>1->0xff202d40.toInt()
+                        else->0xff303e51.toInt()
+                    })
+                }
+                key.background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x55ffffff),fill,null)
+                key.setOnClickListener{action(value)}
+                if(value=="⌫")key.setOnLongClickListener{searchField?.text?.clear();true}
+                val weight=when(value){"Пробел"->3.6f;"Найти"->1.65f;else->1.2f}
+                line.addView(key,LinearLayout.LayoutParams(0,-1,weight).apply{val gap=mp(3);setMargins(gap,gap,gap,gap)})
             }
         }
         fun insert(value:String){
