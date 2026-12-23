@@ -192,7 +192,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
             val top=row()
             tile(top,"columns-2","Разделение"){home()}
-            tile(top,"map","2ГИС"){showPage(1)}
+            tile(top,"map","Навигация"){showPage(1)}
             tile(top,"music","Музыка"){showPage(2)}
             val bottom=row()
             tile(bottom,"phone","Телефон"){toggleApps();launch(Intent(Intent.ACTION_DIAL))}
@@ -238,7 +238,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         sampleFrames=frames
         if(telemetry.y+((telemetry.parent as? View)?.translationY ?: 0f)+telemetry.height<=0f)return
         val ram=android.os.Debug.getPss()/1024
-        telemetry.text="2ГИС: ${fps ?: "—"} FPS    •    Экран: ${width} × ${height}    •    ОЗУ процесса: $ram МиБ"
+        telemetry.text="Навигация: ${fps ?: "—"} FPS    •    Экран: ${width} × ${height}    •    ОЗУ процесса: $ram МиБ"
     }
 
     private val hostCheck = MapsCheck(context)
@@ -357,7 +357,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             appGrid.background=menuWallpaper()
             toggleApps()
         }
-        option(connections,"Переподключить 2ГИС","map"){home();hostCheck.start()}
+        option(connections,"Переподключить Навигация","map"){home();hostCheck.start()}
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(12)})
         val permissions=section("Разрешения")
@@ -370,7 +370,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             else hud.showNetworkDetails()
         }
         option(permissions,"CarLink","settings"){appSettings(context.packageName)}
-        option(permissions,"2ГИС","locate-fixed"){appSettings("ru.dublgis.dgismobile")}
+        option(permissions,"Навигация","locate-fixed"){appSettings(Dashboard.mapPackage(context))}
         option(permissions,"Доступ к уведомлениям","list"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}
 
         for(card in listOf(mapCard,musicCard)){
@@ -553,7 +553,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if (changed || mapCard.childCount==0) {
             mapCard.removeAllViews()
             if(owner) mapCard.addView(hostCheck.panel,LayoutParams(-1,-1))
-            else mapCard.addView(label("2ГИС · экран автомобиля",18f))
+            else mapCard.addView(label("Навигация · экран автомобиля",18f))
         }
         if (!playerBuilt) {
             playerBuilt = true
@@ -861,10 +861,10 @@ private class MapsCheck(private val ctx:Context){
             val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,pkg)==android.content.pm.PackageManager.PERMISSION_GRANTED
             locationDetails.text=listOf(
                 "Геолокация CarLink · ${permission(ctx.packageName)}",
-                "Геолокация 2ГИС · ${permission(pkg)}",
-                "Фоновый доступ 2ГИС · "+if(background)"есть" else "нет",
+                "Геолокация Навигатор · ${permission(pkg)}",
+                "Фоновый доступ Навигатор · "+if(background)"есть" else "нет",
                 "Последняя позиция · ${describe(currentLocation)}",
-                "От 2ГИС · ${describe(providerLocation)}"
+                "От Навигатор · ${describe(providerLocation)}"
             ).joinToString("\n")
             handler.postDelayed(this,1000L)
         }
@@ -1561,7 +1561,7 @@ private class MapsCheck(private val ctx:Context){
     }
     private fun showActionError(name:String,error:Throwable){
         android.util.Log.e("CarLinkMaps",name,error)
-        Toast.makeText(ctx,"2ГИС: действие не выполнено",Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx,"Навигатор: действие не выполнено",Toast.LENGTH_SHORT).show()
     }
     private fun actionDone(name:String,onAccepted:()->Unit={},onRejected:()->Unit={}):OnDoneCallback{
         val owner=connection
@@ -1583,7 +1583,7 @@ private class MapsCheck(private val ctx:Context){
                     if(connection===owner && owner!=null){
                         android.util.Log.e("CarLinkMaps","Действие $name: "+runCatching{(response.get() as? FailureResponse)?.stackTrace}.getOrNull())
                         onRejected()
-                        Toast.makeText(ctx,"2ГИС: действие отклонено",Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx,"Навигатор: действие отклонено",Toast.LENGTH_SHORT).show()
                         if(requestSerial==requested)refresh()
                     }
                 }
@@ -1931,7 +1931,7 @@ private class MapsCheck(private val ctx:Context){
             })
         }
         val providerMessage=read(content,"getMessage")
-        if(providerMessage!=null)android.util.Log.i("CarLinkMaps","Сообщение от 2ГИС: ${content.javaClass.simpleName}; длина=${providerMessage.toString().length}")
+        if(providerMessage!=null)android.util.Log.i("CarLinkMaps","Сообщение от Навигатор: ${content.javaClass.simpleName}; длина=${providerMessage.toString().length}")
         val emptyMessage=providerMessage?.toString()?.contains("ничего не найдено",true)==true
         val routePreview=content.javaClass.simpleName=="RoutePreviewNavigationTemplate"
         val emptyRoute=routePreview && navigate==null && read(content,"isLoading")!=true
@@ -2286,10 +2286,22 @@ private class MapsCheck(private val ctx:Context){
         close()
         waitingForFirstFrame = true
         startPhoneLocation()
-        val provider="2ГИС"
+        val selectedPackage=Dashboard.mapPackage(ctx)
+        val provider=if(selectedPackage=="ru.yandex.yandexnavi")"Яндекс Навигатор" else "2ГИС"
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
         status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews()
-        val intent=Intent("androidx.car.app.CarAppService").setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService")
+        val intent=Intent("androidx.car.app.CarAppService").setPackage(selectedPackage)
+        if(selectedPackage=="ru.dublgis.dgismobile"){
+            intent.setClassName(selectedPackage,"ru.dublgis.car.CarService")
+        }else{
+            val service=ctx.packageManager.queryIntentServices(intent,0)
+                .mapNotNull{it.serviceInfo}.firstOrNull{it.exported && it.packageName==selectedPackage}
+            if(service==null){
+                finish("$provider: автомобильный сервис не найден")
+                return
+            }
+            intent.setClassName(selectedPackage,service.name)
+        }
         val client=object:ServiceConnection{
             override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился")}
             override fun onNullBinding(name:ComponentName){if(connection===this) finish("Сервис не предоставил Binder")}
@@ -2326,7 +2338,7 @@ private class MapsCheck(private val ctx:Context){
                     app.onNewIntent(intent,object:IOnDoneCallback.Stub(){
                         override fun onSuccess(response:Bundleable?){step{refresh();refreshResults()}}
                         override fun onFailure(error:Bundleable){step{
-                            Toast.makeText(ctx,"2ГИС отклонил маршрут",Toast.LENGTH_LONG).show()
+                            Toast.makeText(ctx,"Навигатор отклонил маршрут",Toast.LENGTH_LONG).show()
                             showDestination(point)
                         }}
                     })
@@ -2384,14 +2396,14 @@ private class MapsCheck(private val ctx:Context){
                                     val serial=++surfaceAnnouncement
                                     readySurface=null;lastArea=null
                                     val box=Bundleable.create(SurfaceContainer(source.surface,w,h,dpi))
-                                    android.util.Log.i("CarLinkMaps","Передача поверхности 2ГИС: ${w}x${h}")
+                                    android.util.Log.i("CarLinkMaps","Передача поверхности Навигатор: ${w}x${h}")
                                     cb.onSurfaceAvailable(box,object:IOnDoneCallback.Stub(){
                                         override fun onSuccess(response:Bundleable?){
                                             step{
                                                 if(reader===source && surfaceCallback===cb && serial==surfaceAnnouncement){
                                                     readySurface=source
                                                     updateAreas(true)
-                                                    android.util.Log.i("CarLinkMaps","Поверхность принята 2ГИС")
+                                                    android.util.Log.i("CarLinkMaps","Поверхность принята Навигатор")
                                                 }
                                             }
                                         }
@@ -2421,7 +2433,7 @@ private class MapsCheck(private val ctx:Context){
                                         }
                                         return
                                     }
-                                    android.util.Log.i("CarLinkMaps","Поверхность 2ГИС: ${w}x${h}")
+                                    android.util.Log.i("CarLinkMaps","Поверхность Навигатор: ${w}x${h}")
                                     val source=android.media.ImageReader.newInstance(w,h,PixelFormat.RGBX_8888,3)
                                     reader=source
                                     var bitmap:Bitmap?=null
@@ -2474,13 +2486,13 @@ private class MapsCheck(private val ctx:Context){
                                                 updateMapMatrix()
                                                 status.visibility=View.GONE;loader.visibility=View.GONE
                                                 handler.removeCallbacks(timeout)
-                                                android.util.Log.i("CarLinkMaps","Первый кадр 2ГИС")
+                                                android.util.Log.i("CarLinkMaps","Первый кадр Навигатор")
                                             }
                                             if(loader.visibility==View.VISIBLE)loader.visibility=View.GONE
                                             picture.invalidate()
                                         } } catch(e:RuntimeException){
-                                            android.util.Log.e("CarLinkMaps","Ошибка кадра 2ГИС",e)
-                                            if(reader===src)finish("2ГИС: "+e.message)
+                                            android.util.Log.e("CarLinkMaps","Ошибка кадра Навигатор",e)
+                                            if(reader===src)finish("Навигатор: "+e.message)
                                         }
                                     },handler)
                                     announce(cb,source)
@@ -2531,7 +2543,7 @@ private class MapsCheck(private val ctx:Context){
                                                         useLocation(location,true)
                                                         if(!receivedLocation){
                                                             receivedLocation=true
-                                                            android.util.Log.i("CarLinkMaps","Получено местоположение от 2ГИС, точность: ${location.accuracy} м; курс: ${location.hasBearing()}")
+                                                            android.util.Log.i("CarLinkMaps","Получено местоположение от Навигатор, точность: ${location.accuracy} м; курс: ${location.hasBearing()}")
                                                         }
                                                     }
                                                 }
@@ -2586,7 +2598,7 @@ private class MapsCheck(private val ctx:Context){
                                 val constraints=object:IConstraintHost.Stub(){
                                     override fun getContentLimit(contentType:Int):Int{
                                         val limit=MapHostConstraints.limit(contentType)
-                                        android.util.Log.i("CarLinkMaps","Ограничение списка 2ГИС: тип=$contentType, лимит=$limit")
+                                        android.util.Log.i("CarLinkMaps","Ограничение списка Навигатор: тип=$contentType, лимит=$limit")
                                         return limit
                                     }
                                     override fun isAppDrivenRefreshEnabled()=true
@@ -2599,7 +2611,7 @@ private class MapsCheck(private val ctx:Context){
                                         else->{android.util.Log.d("CarLinkMaps","Запрошен host: $type");null}
                                     }
                                     override fun startCarApp(request:Intent){step{if(request.action=="androidx.car.app.action.NAVIGATE" || request.action==Intent.ACTION_VIEW)app.onNewIntent(request,callback("Маршрут"){})}}
-                                    override fun finish(){step{this@MapsCheck.finish("2ГИС завершил сеанс")}}
+                                    override fun finish(){step{this@MapsCheck.finish("Навигатор завершил сеанс")}}
                                 }
                                 app.onAppCreate(car,Intent(Intent.ACTION_MAIN),configuration(panel.width.coerceAtLeast(1),panel.height.coerceAtLeast(1)),callback("Создание"){
                                     app.onAppStart(callback("Запуск"){
@@ -2607,12 +2619,12 @@ private class MapsCheck(private val ctx:Context){
                                             app.getManager("app",callback("Менеджер"){value->
                                                 manager=value?.get() as IAppManager
                                                 val locationManager=ctx.getSystemService(android.location.LocationManager::class.java)
-                                                val packageName="ru.dublgis.dgismobile"
+                                                val packageName=selectedPackage
                                                 val fine=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
                                                 val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
                                                 android.util.Log.i("CarLinkMaps","Геолокация телефона: ${locationManager.isLocationEnabled}, точная: $fine, фоновая: $background")
                                                 handler.postDelayed({
-                                                    if(connection===owner && !receivedLocation)android.util.Log.w("CarLinkMaps","2ГИС не передал данные геолокации за 15 секунд")
+                                                    if(connection===owner && !receivedLocation)android.util.Log.w("CarLinkMaps","Навигатор не передал данные геолокации за 15 секунд")
                                                 },15000)
                                                 runCatching { manager?.startLocationUpdates(object:IOnDoneCallback.Stub(){
                                                     override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Запрос геолокации принят")}
