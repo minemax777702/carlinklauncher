@@ -68,6 +68,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             send(value, next)
             return null
         }
+        if (waitingForKey && requests.isEmpty()) askKey()
         return (++sequence).also { requests.add(it) }
     }
 
@@ -99,6 +100,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             sentConfig = false
             return
         }
+        if (pull && waitingForKey && requests.isEmpty() && !isKey) return
         if (waitingForKey && !isKey) {
             askKey()
             return
@@ -107,7 +109,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             frames.clear()
             waitingForKey = true
             sentConfig = false
-            if (!isKey) { askKey(); return }
+            if (!isKey) return
         }
         val data = ByteArray(source.remaining()).also { source.get(it) }
         waitingForKey = false

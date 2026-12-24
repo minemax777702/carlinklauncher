@@ -28,18 +28,26 @@ internal class Session(
     private val closed = AtomicBoolean(false)
     private val lifecycle = Any()
     private val generation = AtomicLong()
+    private var pressed = 0
     private var interactive = false
     private val settleRate = Runnable {
         interactive = false
         encoder?.preferInteractiveRate(false)
     }
 
-    private fun boostRate() {
+    private fun boostRate(action: Int, slot: Int) {
+        val bit = 1 shl slot
+        pressed = when (action) {
+            android.view.MotionEvent.ACTION_DOWN -> pressed or bit
+            android.view.MotionEvent.ACTION_UP -> pressed and bit.inv()
+            android.view.MotionEvent.ACTION_CANCEL -> 0
+            else -> pressed
+        }
         val active = encoder ?: return
         if (!interactive) active.preferInteractiveRate(true)
         interactive = true
         main.removeCallbacks(settleRate)
-        main.postDelayed(settleRate, 3000L)
+        if (pressed == 0) main.postDelayed(settleRate, 3000L)
     }
 
     private val lastEncoded = AtomicLong()
@@ -109,6 +117,7 @@ internal class Session(
 
     private fun releaseVideo() {
         main.removeCallbacks(settleRate)
+        pressed = 0
         interactive = false
         val old = encoder
         encoder = null
@@ -217,7 +226,7 @@ internal class Session(
                         if (pendingMoves === batch) pendingMoves = null
                     }
                     if (config === capture && !closed.get()) {
-                        boostRate()
+                        boostRate(action, slot)
                         for ((id, point) in batch.points) {
                             display?.touch(action, point.first, point.second, id, capture.width, capture.height)
                         }
@@ -227,7 +236,7 @@ internal class Session(
                 pendingMoves = null
                 main.post {
                     if (config === capture && !closed.get()) {
-                        boostRate()
+                        boostRate(action, slot)
                         display?.touch(action, x, y, slot, capture.width, capture.height)
                     }
                 }
@@ -238,7 +247,14 @@ internal class Session(
     override fun onTouchCancel() {
         synchronized(touchLock) {
             pendingMoves = null
-            main.post { display?.cancelTouch() }
+            main.post {
+                pressed = 0
+                display?.cancelTouch()
+                if (interactive) {
+                    main.removeCallbacks(settleRate)
+                    main.postDelayed(settleRate, 3000L)
+                }
+            }
         }
     }
 
