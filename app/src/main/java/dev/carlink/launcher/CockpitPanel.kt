@@ -380,7 +380,50 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private var activeMusic: MediaController? = null
     private var cachedMedia: MediaMetadata? = null
     private var mediaDirty = true
+    private var stateDirty = true
+    private var cachedPlayback: PlaybackState? = null
+    private var queueDeadline = 0L
+    private var queueItem: Long? = null
+    private var queueActions: Long? = null
+    private var artJob: java.util.concurrent.Future<*>? = null
+    private var artRevision = 0L
+
+    private fun renderCover(source: Bitmap?) {
+        val revision = ++artRevision
+        artJob?.cancel(true)
+        artwork.setImageDrawable(null)
+        musicCard.background = null
+        if (source == null) return
+        val limit = maxOf(artwork.width, artwork.height, dp(320)).coerceAtMost(1280)
+        artJob = LauncherWorkers.pool.submit {
+            val result = runCatching {
+                val ratio = minOf(1.0, limit.toDouble() / maxOf(source.width, source.height))
+                val cover = if (ratio == 1.0) source else Bitmap.createScaledBitmap(
+                    source, (source.width * ratio).toInt().coerceAtLeast(1),
+                    (source.height * ratio).toInt().coerceAtLeast(1), true
+                )
+                cover to Bitmap.createScaledBitmap(cover, 8, 8, true)
+            }.getOrNull()
+            if (!Thread.currentThread().isInterrupted) post {
+                if (revision == artRevision && isAttachedToWindow) {
+                    artwork.setImageBitmap(result?.first ?: source)
+                    result?.second?.let { small ->
+                        musicCard.background = android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
+                            android.graphics.drawable.BitmapDrawable(resources, small).apply { setFilterBitmap(true) },
+                            GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x72070a12, 0xda080a14.toInt()))
+                        ))
+                    }
+                }
+            }
+        }
+    }
     private val mediaObserver = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            stateDirty = true
+        }
+        override fun onQueueChanged(queue: MutableList<android.media.session.MediaSession.QueueItem>?) {
+            queueDeadline = 0L
+        }
         override fun onMetadataChanged(metadata: MediaMetadata?) {
             mediaDirty = true
         }
@@ -1331,7 +1374,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                     .firstOrNull { it.packageName == MusicAccess.MUSIC }
             }.getOrNull()
             nextSessionScan = nowMs + 5000L
-            if (controller == null) mediaDirty = true
+            stateDirty = true
         }
         val selected = activeMusic ?: mediaConnection.controller
         if (controller?.sessionToken != selected?.sessionToken) {
@@ -1341,6 +1384,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             mediaDirty = true
         }
         if (mediaDirty) {
+            queueDeadline = 0L
+            stateDirty = true
             cachedMedia = controller?.metadata
             mediaDirty = false
         }
@@ -1352,14 +1397,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val art = media?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: media?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         if (art !== shownArt) {
             shownArt=art
-            artwork.setImageBitmap(art)
-            musicCard.background=art?.let {
-                val small=Bitmap.createScaledBitmap(it,8,8,true)
-                android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(
-                    android.graphics.drawable.BitmapDrawable(resources,small).apply{setFilterBitmap(true)},
-                    GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0x72070a12,0xda080a14.toInt()))
-                ))
-            }
+            renderCover(art)
         }
         if (art == null && !fallbackShown) {
             artwork.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(MusicAccess.MUSIC) }.getOrNull())
@@ -1369,7 +1407,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             fallbackShown = false
             artwork.scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        val state = controller?.playbackState
+        if (stateDirty) {
+            cachedPlayback = controller?.playbackState
+            stateDirty = false
+        }
+        val state = cachedPlayback
         val playing = state?.state == PlaybackState.STATE_PLAYING
         val glyph=if(playing) "pause" else "play"
         if(play.tag!=glyph){play.tag=glyph;play.setImageDrawable(Lucide(glyph,dp(30)))} 
@@ -1703,8 +1745,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private fun refreshMediaQueue(session:MediaController?,state:PlaybackState?){
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now < queueDeadline && queueItem == state?.activeQueueItemId &&
+            queueActions == state?.actions && queueSession == session?.sessionToken) return
+        queueItem = state?.activeQueueItemId
+        queueActions = state?.actions
+        queueDeadline = now + 5000L
         val queue=runCatching{session?.queue.orEmpty()}.getOrDefault(emptyList())
-        val metadata=session?.metadata
+        val metadata=cachedMedia
         val currentId=metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty()
         val currentTitle=metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val currentArtist=metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
@@ -1754,7 +1802,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val status=when{
             session==null -> "Нет активного плеера"
             sourceCount==0 -> "Яндекс Музыка не передаёт очередь"
-            activeIndex==descriptions.lastIndex -> "Следующие треки пока не переданы"
             activeIndex<0 -> "Текущий трек в очереди не определён"
             else -> ""
         }
@@ -1762,7 +1809,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val canSkip=if(useBrowser)flags and PlaybackState.ACTION_PLAY_FROM_MEDIA_ID!=0L
             else flags and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
         updateQueueVisibility()
-        queueCount.text=if(sourceCount>0)sourceCount.toString() else ""
+        queueCount.showChanged(if(sourceCount>0)sourceCount.toString() else "")
         if(tracks==queueSnapshot && trackArt==queueArtSnapshot && status==queueStatus && token==queueSession && canSkip==queueCanSkip)return
         val sameSession=queueSession==token
         val oldScroll=if(sameSession)queueScroll.scrollY else 0
@@ -1889,6 +1936,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         DisplayPanels.detach(this)
         hostCheck.close()
         controller?.unregisterCallback(mediaObserver)
+        artRevision++
+        artJob?.cancel(true)
+        artJob = null
+        cachedPlayback = null
+        stateDirty = true
+        queueDeadline = 0L
         cachedMedia = null
         activeMusic = null
         nextSessionScan = 0L
