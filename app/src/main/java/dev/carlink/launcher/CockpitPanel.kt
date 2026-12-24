@@ -1941,7 +1941,25 @@ private class MapsCheck(private val ctx:Context){
     val status=TextView(ctx).apply { setTextColor(Color.WHITE); maxLines=3 }
     private val handler=android.os.Handler(android.os.Looper.getMainLooper())
     private var connection:ServiceConnection?=null
-    private val timeout=Runnable { finish("Нет ответа от сервиса за 12 секунд") }
+    private var mapTimeout: Runnable? = null
+
+    private fun cancelMapTimeout() {
+        mapTimeout?.let { handler.removeCallbacks(it) }
+        mapTimeout = null
+    }
+
+    private fun armMapTimeout(owner: ServiceConnection, delay: Long, message: String) {
+        cancelMapTimeout()
+        val task = object : Runnable {
+            override fun run() {
+                if (mapTimeout !== this || connection !== owner) return
+                mapTimeout = null
+                if (waitingForFirstFrame) finish(message)
+            }
+        }
+        mapTimeout = task
+        handler.postDelayed(task, delay)
+    }
     private var reader:android.media.ImageReader?=null
     private var surfaceCallback:ISurfaceCallback?=null
     private var manager:IAppManager?=null
@@ -3067,7 +3085,7 @@ private class MapsCheck(private val ctx:Context){
         }
         if(navigate!=null && read(content,"isLoading")==true)note("Построение маршрута…")
         if(content is androidx.car.app.model.MessageTemplate || grid){
-            handler.removeCallbacks(timeout);loader.visibility=View.GONE
+            cancelMapTimeout();loader.visibility=View.GONE
         }
         fun choose(key:String,value:Int,action:(OnDoneCallback)->Unit){
             val change=providerChoices.begin(key,value)
@@ -3389,7 +3407,7 @@ private class MapsCheck(private val ctx:Context){
         releaseSurface()
         surfaceCallback=null
         picture.setImageDrawable(null)
-        handler.removeCallbacks(timeout)
+        cancelMapTimeout()
         connection?.let { runCatching { ctx.unbindService(it) } }
         connection=null
     }
@@ -3424,6 +3442,7 @@ private class MapsCheck(private val ctx:Context){
             override fun onServiceConnected(name:ComponentName,binder:android.os.IBinder){
                 val owner=this
                 if(connection!==owner)return
+                armMapTimeout(owner, 20_000L, "2ГИС не передал шаблон или кадр за 20 секунд")
                 val app=androidx.car.app.ICarApp.Stub.asInterface(binder)
                 fun step(block:()->Unit){
                     handler.post {
@@ -3601,7 +3620,7 @@ private class MapsCheck(private val ctx:Context){
                                                 })
                                                 updateMapMatrix()
                                                 status.visibility=View.GONE;loader.visibility=View.GONE
-                                                handler.removeCallbacks(timeout)
+                                                cancelMapTimeout()
                                                 android.util.Log.i("CarLinkMaps","Первый кадр Навигатор")
                                             }
                                             if(loader.visibility==View.VISIBLE)loader.visibility=View.GONE
@@ -3781,7 +3800,7 @@ private class MapsCheck(private val ctx:Context){
                         recoverSurface(true)
                     }
                 }, 6000L)
-                handler.postDelayed(timeout,12000)
+                armMapTimeout(client, 15_000L, "Не удалось подключиться к сервису 2ГИС за 15 секунд")
             }else finish("Android не подключил сервис: $provider")
         }catch(e:Exception){finish("Подключение: "+e.message)}
     }
