@@ -20,6 +20,26 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     private var connecting = false
     private var stopped = false
     private var epoch = 0L
+    private val searchTimer = android.os.Handler(android.os.Looper.getMainLooper())
+    private var searching = false
+
+    private fun beginSearch() {
+        if (searching) return
+        searching = true
+        val seconds = getSharedPreferences("wireless", MODE_PRIVATE).getInt("searchSeconds", 120).coerceIn(30, 300)
+        searchTimer.postDelayed({
+            if (!streaming && !stopped) {
+                stopped = true
+                stopSelf()
+            }
+        }, seconds * 1000L)
+    }
+
+    private fun endSearch() {
+        searching = false
+        searchTimer.removeCallbacksAndMessages(null)
+    }
+
     private var retryPending = false
     private var retryDelay = 3000L
     private var hello: Thread? = null
@@ -48,6 +68,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         stopService(Intent(this, UsbLinkService::class.java))
         val address = intent?.getStringExtra("address")
         if (address != null) {
+            endSearch()
             bluetoothAbsent = false
             selected = address
             getSharedPreferences("wireless", MODE_PRIVATE).edit().putString("address", address).putBoolean("enabled", true).apply()
@@ -60,6 +81,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     private fun restartDiscovery() {
+        beginSearch()
         retryPending = true
         if (wake.isHeld) wake.release()
         streaming = false
@@ -108,6 +130,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
                 report(message)
                 if (message.contains("видеопоток активен")) {
                     retryDelay = 3000L
+                    endSearch()
                     streaming = true
                     connecting = false
                     main.removeCallbacks(timeout)
@@ -136,7 +159,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
 
     private fun retry(reason: String) {
         if (stopped || retryPending) return
-        if (bluetoothAbsent && getSharedPreferences("wireless", MODE_PRIVATE).getString("geelyTarget", null) == selected && selected != null) {
+        if (bluetoothAbsent && getSharedPreferences("wireless", MODE_PRIVATE).getString("carTarget", null) == selected && selected != null) {
             stopped = true
             stopSelf()
             return
@@ -144,6 +167,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         retryPending = true
         if (wake.isHeld) wake.release()
         streaming = false
+        beginSearch()
         report("Переподключение: $reason")
         connecting = false
         val old = session
@@ -174,6 +198,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     override fun onDestroy() {
+        endSearch()
         stopped = true
         active = false
         streaming = false

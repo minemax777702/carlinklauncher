@@ -304,7 +304,6 @@ internal class MapsCheck(private val ctx:Context){
         runCatching{send(cb)}.onFailure{android.util.Log.e("CarLinkMaps",name,it)}
     }
     private fun scaleBy(factor:Float){
-        android.util.Log.i("CarLinkMaps","Zoom $factor")
         val area=visibleMapArea
         val x=area?.exactCenterX() ?: (reader?.width?:picture.width)/2f
         val y=area?.exactCenterY() ?: (reader?.height?:picture.height)/2f
@@ -381,7 +380,6 @@ internal class MapsCheck(private val ctx:Context){
             if(ev.actionMasked==MotionEvent.ACTION_DOWN){
                 touching=true
                 handler.removeCallbacks(flush)
-                android.util.Log.d("CarLinkMaps","Касание карты")
             }
             val handled=super.dispatchTouchEvent(ev)
             if(ev.actionMasked==MotionEvent.ACTION_UP || ev.actionMasked==MotionEvent.ACTION_CANCEL){
@@ -820,7 +818,6 @@ internal class MapsCheck(private val ctx:Context){
             override fun onSuccess(response:Bundleable?){
                 handler.post{
                     if(connection===owner && owner!=null){
-                        android.util.Log.i("CarLinkMaps","Действие принято: $name")
                         onAccepted()
                         handler.postDelayed({if(connection===owner && requestSerial==requested)refresh()},150)
                     }
@@ -934,7 +931,6 @@ internal class MapsCheck(private val ctx:Context){
         }
         view.background=actionBackground(side,primary,danger)
         view.setOnClickListener{
-            android.util.Log.i("CarLinkMaps","Нажатие: "+title.takeIf{side}.orEmpty())
             runCatching{action()}.onFailure{showActionError(title,it)}
         }
         parent.addView(view,LinearLayout.LayoutParams(-1,if(side)mp(62) else -2).apply{bottomMargin=mp(6)})

@@ -223,26 +223,48 @@ public final class Dashboard extends Activity {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
         }
-        android.widget.CheckBox autoCar = new android.widget.CheckBox(this);
-        autoCar.setText("Автоподключение при GEELY_BT");
-        android.content.SharedPreferences wireless = getSharedPreferences("wireless", MODE_PRIVATE);
-        String savedCar = wireless.getString("geelyTarget", null);
-        autoCar.setChecked(savedCar != null && savedCar.equals(wireless.getString("address", null)));
-        autoCar.setOnClickListener(v -> {
-            String target = wireless.getString("address", null);
-            if (!autoCar.isChecked()) {
-                wireless.edit().remove("geelyTarget").apply();
-            } else if (target == null) {
-                autoCar.setChecked(false);
-                android.widget.Toast.makeText(this, "Сначала выберите автомобиль", android.widget.Toast.LENGTH_LONG).show();
-            } else if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                autoCar.setChecked(false);
+        android.content.SharedPreferences prefsCar = getSharedPreferences("wireless", MODE_PRIVATE);
+        action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
+            String target = prefsCar.getString("address", null);
+            if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS);
-            } else {
-                wireless.edit().putString("geelyTarget", target).apply();
+                return;
             }
+            java.util.ArrayList<android.bluetooth.BluetoothDevice> devices = new java.util.ArrayList<>();
+            java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+            labels.add("Отключить автоподключение");
+            try {
+                android.bluetooth.BluetoothManager manager = getSystemService(android.bluetooth.BluetoothManager.class);
+                if (manager != null && manager.getAdapter() != null) devices.addAll(manager.getAdapter().getBondedDevices());
+                for (android.bluetooth.BluetoothDevice device : devices) labels.add(device.getName() + " · " + device.getAddress());
+            } catch (SecurityException denied) {
+                android.widget.Toast.makeText(this, "Нет доступа к Bluetooth", 1).show();
+                return;
+            }
+            new android.app.AlertDialog.Builder(this).setTitle("Bluetooth автомобиля")
+                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
+                    android.content.SharedPreferences.Editor editor = prefsCar.edit().remove("carTarget");
+                    if (index == 0) {
+                        editor.remove("carTarget").remove("btAddress").remove("btLabel").apply();
+                    } else {
+                        if (target == null || !target.equals(prefsCar.getString("address", null))) {
+                            android.widget.Toast.makeText(this, "Сначала выберите автомобиль по Wi-Fi", 1).show();
+                            return;
+                        }
+                        editor.putString("carTarget", target).putString("btAddress", devices.get(index - 1).getAddress())
+                            .putString("btLabel", labels.get(index)).apply();
+                    }
+                    ((Button)v).setText("Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"));
+                }).show();
         });
-        actions.addView(autoCar);
+        action(actions, "Поиск ГУ · " + prefsCar.getInt("searchSeconds", 120) + " с", false, v -> {
+            int[] seconds = {30, 60, 120, 180, 300};
+            new android.app.AlertDialog.Builder(this).setTitle("Время поиска ГУ")
+                .setItems(new String[]{"30 секунд","1 минута","2 минуты","3 минуты","5 минут"}, (dialog, index) -> {
+                    prefsCar.edit().putInt("searchSeconds", seconds[index]).apply();
+                    ((Button)v).setText("Поиск ГУ · " + seconds[index] + " с");
+                }).show();
+        });
         action(actions, "Уведомления · Приложения", false, view -> BannerApps.show(this));
         notificationAccess = action(actions, "Доступ к уведомлениям", false, view ->
                 startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
