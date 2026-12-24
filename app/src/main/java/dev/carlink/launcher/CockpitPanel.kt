@@ -372,8 +372,26 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private var sampleTime=0L
     private var sampleFrames=0L
 
+    private var nextRamSample = 0L
+    private var cachedRam = 0L
+    private var nextHudSample = 0L
+    private var lastGpsFix: Boolean? = null
+    private var nextSessionScan = 0L
+    private var activeMusic: MediaController? = null
+    private var cachedMedia: MediaMetadata? = null
+    private var mediaDirty = true
+    private val mediaObserver = object : MediaController.Callback() {
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            mediaDirty = true
+        }
+        override fun onSessionDestroyed() {
+            nextSessionScan = 0L
+            mediaDirty = true
+        }
+    }
+
     private fun updateTelemetry(){
-        if(telemetry.visibility!=VISIBLE)return
+        if(!telemetry.isShown)return
         val now=android.os.SystemClock.elapsedRealtime()
         val frames=hostCheck.receivedFrames()
         val elapsed=now-sampleTime
@@ -381,8 +399,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         sampleTime=now
         sampleFrames=frames
         if(telemetry.y+((telemetry.parent as? View)?.translationY ?: 0f)+telemetry.height<=0f)return
-        val ram=android.os.Debug.getPss()/1024
-        telemetry.text="Навигация: ${fps ?: "—"} FPS    •    Экран: ${width} × ${height}    •    ОЗУ процесса: $ram МиБ"
+        if(now >= nextRamSample){
+            cachedRam=android.os.Debug.getPss()/1024
+            nextRamSample=now+5000L
+        }
+        val ram=cachedRam
+        telemetry.showChanged("Навигация: ${fps ?: "—"} FPS    •    Экран: ${width} × ${height}    •    ОЗУ процесса: $ram МиБ")
     }
 
     private val hostCheck = MapsCheck(context)
@@ -1279,7 +1301,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         refreshNotificationTest()
         refreshAudioWarning()
         updateTelemetry()
-        hud.refresh(hostCheck.hasFreshLocation())
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (hud.isShown) {
+            val fix = hostCheck.hasFreshLocation()
+            if (fix != lastGpsFix || nowMs >= nextHudSample) {
+                hud.refresh(fix)
+                lastGpsFix = fix
+                nextHudSample = nowMs + 3000L
+            }
+        } else nextHudSample = 0L
         val metrics=resources.displayMetrics
         linkState.showChanged(listOfNotNull(
             "Экран CarLink · ${metrics.widthPixels} × ${metrics.heightPixels} пикс.",
@@ -1290,12 +1320,31 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         navigation.visibility = if (hint == null) View.GONE else View.VISIBLE
         navigationTitle.showChanged(hint?.title.orEmpty())
         navigationDetail.showChanged(hint?.detail.orEmpty())
-        val manager = context.getSystemService(MediaSessionManager::class.java)
-        controller = runCatching {
-            manager.getActiveSessions(ComponentName(context, NowPlayingService::class.java))
-                .firstOrNull { it.packageName == MusicAccess.MUSIC }
-        }.getOrNull() ?: mediaConnection.controller
-        val media = controller?.metadata
+        if (!musicCard.isShown) {
+            nextSessionScan = 0L
+            return
+        }
+        if (nowMs >= nextSessionScan) {
+            val manager = context.getSystemService(MediaSessionManager::class.java)
+            activeMusic = runCatching {
+                manager.getActiveSessions(ComponentName(context, NowPlayingService::class.java))
+                    .firstOrNull { it.packageName == MusicAccess.MUSIC }
+            }.getOrNull()
+            nextSessionScan = nowMs + 5000L
+            if (controller == null) mediaDirty = true
+        }
+        val selected = activeMusic ?: mediaConnection.controller
+        if (controller?.sessionToken != selected?.sessionToken) {
+            controller?.unregisterCallback(mediaObserver)
+            controller = selected
+            selected?.registerCallback(mediaObserver, android.os.Handler(android.os.Looper.getMainLooper()))
+            mediaDirty = true
+        }
+        if (mediaDirty) {
+            cachedMedia = controller?.metadata
+            mediaDirty = false
+        }
+        val media = cachedMedia
         val allowed = MusicAccess.mediaAccess(context)
         mediaPermission.visibility = if (allowed || controller != null) View.GONE else View.VISIBLE
         musicTitle.showChanged(media?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (allowed || controller != null) "Нет активного воспроизведения" else "Доступ к музыке не разрешён")
@@ -1359,9 +1408,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             if(draggingTrack==null){
                 val shown=pendingSeek?.position ?: current
                 progress.progress=(shown.toDouble()/duration*1000).toInt()
-                elapsed.text=formatTime(shown)
+                elapsed.showChanged(formatTime(shown))
             }
-            durationLabel.text=formatTime(duration)
+            durationLabel.showChanged(formatTime(duration))
         }
     }
 
@@ -1839,6 +1888,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         removeCallbacks(tick)
         DisplayPanels.detach(this)
         hostCheck.close()
+        controller?.unregisterCallback(mediaObserver)
+        cachedMedia = null
+        activeMusic = null
+        nextSessionScan = 0L
+        mediaDirty = true
+        shownArt = null
+        artwork.setImageDrawable(null)
+        musicCard.background = null
+        fallbackShown = false
         mediaConnection.close()
         controller = null
         super.onDetachedFromWindow()
