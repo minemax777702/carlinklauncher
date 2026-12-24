@@ -23,6 +23,7 @@ internal class Session(
     private val status: (String) -> Unit,
     private val ended: (String) -> Unit
 ) : MirrorHost {
+    private var wirelessChannel: PxcChannel? = null
     private val logger = DiagnosticLogger()
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean(false)
@@ -90,6 +91,7 @@ internal class Session(
 
     private fun channels(): (String) -> AdbTransport.StreamHandler? {
         val pxc = PxcChannel(logger, { status("CarbitLink: ГУ подключено") }, ::featureReply)
+        if (context is dev.carlink.launcher.WifiLinkService) wirelessChannel = pxc
         val control = MirrorControlChannel(logger, this)
         val data = MirrorDataChannel(logger, this)
         return { service -> when (service) {
@@ -172,6 +174,7 @@ internal class Session(
             onMain { display = CarDisplay(context, video.inputSurface, config.encodeWidth, config.encodeHeight) }
             encoder = video
             this.config = config
+            wirelessChannel?.let { dev.carlink.launcher.LinkProbe.attach(it, config.encodeWidth.toInt(), config.encodeHeight.toInt()) }
             status("CarbitLink: ${config.encodeWidth} × ${config.encodeHeight}")
             true
         } catch (e: Exception) {

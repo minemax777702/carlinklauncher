@@ -1,0 +1,151 @@
+package dev.carlink.launcher
+
+import android.app.*
+import android.content.Intent
+import android.media.*
+import android.media.projection.*
+import android.os.*
+import android.widget.*
+import dev.caraalink.link.PxcChannel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+internal object LinkProbe {
+    @Volatile var channel: PxcChannel? = null
+    @Volatile var ack: CountDownLatch? = null
+    @Volatile var logging = false
+    private val events = java.util.ArrayDeque<String>()
+    private var dimensions = ""
+    @Synchronized fun attach(source: PxcChannel, w: Int, h: Int) {
+        channel = source
+        dimensions = """{"displayRotation":1,"width":$w,"height":$h,"enableAccessibility":false,"enableAOAHid":false}"""
+        record("Видео $w × $h")
+    }
+    @Synchronized fun detach(source: PxcChannel) {
+        if (channel === source) channel = null
+    }
+    @Synchronized fun display() {
+        val sent = channel?.sendP2C(0x20020, dimensions.toByteArray()) == true
+        record("0x20020: $sent $dimensions")
+    }
+    @Synchronized fun record(line: String) {
+        if (events.size >= 100) events.removeFirst()
+        events.addLast("${SystemClock.elapsedRealtime()} $line")
+    }
+    @Synchronized fun report() = events.joinToString("\n")
+    fun receive(source: PxcChannel, cmd: Int, body: ByteArray) {
+        if (source === channel && cmd == 0x20091) ack?.countDown()
+        if (!logging || cmd == 0x70000000 || cmd == 0x70000001) return
+        val keys = if (body.size in 2..8192 && body[0].toInt() == 123) runCatching {
+            org.json.JSONObject(String(body, Charsets.UTF_8)).keys().asSequence().filter {
+                it.matches(Regex("[a-zA-Z_]{1,32}"))
+            }.take(24).joinToString()
+        }.getOrDefault("") else ""
+        record("RX 0x${cmd.toString(16)} ${body.size} B $keys")
+    }
+}
+
+class LinkLab : Activity() {
+    private val manager get() = getSystemService(MediaProjectionManager::class.java)
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val log = TextView(this).apply { setTextIsSelectable(true); text = LinkProbe.report() }
+        fun button(label: String, run: () -> Unit) {
+            box.addView(Button(this).apply { text = label; setOnClickListener { run(); log.text = LinkProbe.report() } })
+        }
+        box.addView(CheckBox(this).apply {
+            text = "Журнал PXC · до 100 событий в памяти"
+            isChecked = LinkProbe.logging
+            setOnCheckedChangeListener { _, value -> LinkProbe.logging = value }
+        })
+        button("Звук Wi-Fi · эксперимент: захват воспроизведения") {
+            if (LinkProbe.channel == null) Toast.makeText(this, "Подключите ГУ по Wi-Fi", Toast.LENGTH_SHORT).show()
+            else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 1)
+            else startActivityForResult(manager.createScreenCaptureIntent(), 2)
+        }
+        button("Остановить звук") { stopService(Intent(this, WifiAudio::class.java)) }
+        button("Передать текущий размер ГУ · 0x20020") { LinkProbe.display() }
+        button("Обновить журнал") {}
+        box.addView(log)
+        setContentView(ScrollView(this).apply { addView(box) })
+    }
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 1 && results.firstOrNull() == 0) startActivityForResult(manager.createScreenCaptureIntent(), 2)
+    }
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        if (code == 2 && result == RESULT_OK && data != null)
+            startForegroundService(Intent(this, WifiAudio::class.java).putExtra("grant", data))
+    }
+}
+
+class WifiAudio : Service() {
+    private var worker: Thread? = null
+    private var projection: MediaProjection? = null
+    override fun onBind(intent: Intent?) = null
+    override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
+        if (worker != null) return START_NOT_STICKY
+        val grant = intent?.getParcelableExtra<Intent>("grant")
+        val p = LinkProbe.channel
+        if (grant == null || p == null) { stopSelf(); return START_NOT_STICKY }
+        try {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel("wifi_pcm", "Звук автомобиля", NotificationManager.IMPORTANCE_LOW))
+            startForeground(10932, Notification.Builder(this, "wifi_pcm")
+                .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("CarbitLink · передача звука")
+                .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, LinkLab::class.java), PendingIntent.FLAG_IMMUTABLE))
+                .build(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            val mp = requireNotNull(getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, grant))
+            projection = mp
+            mp.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopSelf() }
+            }, Handler(Looper.getMainLooper()))
+            worker = Thread({
+                val latch = CountDownLatch(1)
+                var recorder: AudioRecord? = null
+                try {
+                    LinkProbe.ack = latch
+                    check(p.sendP2C(0x20090, """{"type":4,"sampleRate":48000,"channel":2,"format":3}""".toByteArray()))
+                    if (!latch.await(2, TimeUnit.SECONDS)) {
+                        LinkProbe.record("Нет ответа 0x20091 за 2 с")
+                        return@Thread
+                    }
+                    val capture = AudioPlaybackCaptureConfiguration.Builder(mp)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA).build()
+                    val audio = AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build())
+                        .setBufferSizeInBytes(maxOf(15360, AudioRecord.getMinBufferSize(48000, 12, 2))).build()
+                    recorder = audio
+                    audio.startRecording()
+                    LinkProbe.record("0x20091 получен · захват MEDIA запущен")
+                    val buf = ByteArray(3840)
+                    while (!Thread.currentThread().isInterrupted && LinkProbe.channel === p) {
+                        val n = audio.read(buf, 0, buf.size)
+                        if (n <= 0) break
+                        p.sendP2C(0x60000030, if (n == buf.size) buf else buf.copyOf(n))
+                    }
+                } catch (e: Exception) {
+                    LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
+                } finally {
+                    if (LinkProbe.ack === latch) LinkProbe.ack = null
+                    recorder?.release()
+                    runCatching { p.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
+                    stopSelf()
+                }
+            }, "CarLinkPCM").apply { start() }
+        } catch (e: Exception) {
+            LinkProbe.record("Захват: ${e.javaClass.simpleName}")
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+    override fun onDestroy() {
+        worker?.interrupt()
+        projection?.stop()
+        super.onDestroy()
+    }
+}

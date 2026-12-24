@@ -33,6 +33,7 @@ class PxcChannel(
         buffers.remove(stream.localId)
         val channel = channelOf.remove(stream.localId)
         if (channel == P2C_CHANNEL && p2cStream === stream) {
+            dev.carlink.launcher.LinkProbe.detach(this)
             p2cStream = null
             stopHeartbeat()
         }
@@ -44,7 +45,8 @@ class PxcChannel(
     /** Sends a phone-to-car request on the P2C channel; false if it isn't open. */
     fun sendP2C(cmd: Int, body: ByteArray): Boolean {
         val s = p2cStream?.takeIf { !it.closed } ?: return false
-        logger.log("PXC P2C send 0x${hex(cmd)} len=${body.size}" + preview(body))
+        if (cmd == 0x60000030 && s.backlogAgeMs() > 80) return false
+        if (cmd != 0x60000030) logger.log("PXC P2C send 0x${hex(cmd)} len=${body.size}" + preview(body))
         s.write(head(cmd, body, 0))
         return true
     }
@@ -92,6 +94,7 @@ class PxcChannel(
     }
 
     private fun handle(stream: MirrorStream, cmd: Int, extra: Int, body: ByteArray) {
+        dev.carlink.launcher.LinkProbe.receive(this, cmd, body)
         if (channelOf[stream.localId] == null) {
             channelOf[stream.localId] = cmd
             logger.log("PXC channel open 0x${hex(cmd)} on stream ${stream.localId}")

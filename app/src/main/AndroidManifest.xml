@@ -23,7 +23,9 @@
   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
  </queries>
  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
- <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="CarLink" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+<application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="CarLink" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
   <provider android:name="androidx.core.content.FileProvider" android:authorities="dev.carlink.launcher.updates" android:exported="false" android:grantUriPermissions="true">
    <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
   </provider>
@@ -36,6 +38,8 @@
   </activity>
   <activity android:name=".Dashboard$SignalPermission" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   <activity android:name=".CarPreviewActivity" android:exported="false" android:screenOrientation="landscape"/>
+  <activity android:name=".LinkLab" android:exported="false"/>
+  <service android:name=".WifiAudio" android:exported="false" android:foregroundServiceType="mediaProjection"/>
   <activity android:name=".WifiLinkActivity" android:exported="false"/>
   <service android:name=".EmulatorLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
   <service android:name=".WifiLinkService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
