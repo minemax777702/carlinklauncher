@@ -28,6 +28,20 @@ internal class Session(
     private val closed = AtomicBoolean(false)
     private val lifecycle = Any()
     private val generation = AtomicLong()
+    private var interactive = false
+    private val settleRate = Runnable {
+        interactive = false
+        encoder?.preferInteractiveRate(false)
+    }
+
+    private fun boostRate() {
+        val active = encoder ?: return
+        if (!interactive) active.preferInteractiveRate(true)
+        interactive = true
+        main.removeCallbacks(settleRate)
+        main.postDelayed(settleRate, 3000L)
+    }
+
     private val lastEncoded = AtomicLong()
     private val videoStarted = AtomicBoolean(false)
     private val watchdog = object : Runnable {
@@ -94,6 +108,8 @@ internal class Session(
     }
 
     private fun releaseVideo() {
+        main.removeCallbacks(settleRate)
+        interactive = false
         val old = encoder
         encoder = null
         config = null
@@ -143,6 +159,7 @@ internal class Session(
                 })
             candidate = video
             video.start()
+            video.preferInteractiveRate(false)
             onMain { display = CarDisplay(context, video.inputSurface, config.encodeWidth, config.encodeHeight) }
             encoder = video
             this.config = config
@@ -175,7 +192,12 @@ internal class Session(
     override fun onTouch(action: Int, x: Int, y: Int, slot: Int) {
         val capture = config ?: return
         if (closed.get()) return
-        main.post { if (config === capture) display?.touch(action, x, y, slot, capture.width, capture.height) }
+        main.post {
+            if (config === capture && !closed.get()) {
+                boostRate()
+                display?.touch(action, x, y, slot, capture.width, capture.height)
+            }
+        }
     }
 
     override fun onTouchCancel() { main.post { display?.cancelTouch() } }

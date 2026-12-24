@@ -36,10 +36,10 @@ class CarVideoEncoder(
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            // CarbitLink's values: a keyframe every 3 s, and repeats only on a screen static for 100 ms.
+            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
             // Repeating every frame interval can slip copies between AA's frames and overflow the pull queue.
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, maxOf(150_000L, 1_000_000L / fps))
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
             // 1920-wide frames exceed Level 3.1. QDLink 1.9.8 switches to 4.0 there too.
             val level = if (maxOf(width, height) >= 1920) MediaCodecInfo.CodecProfileLevel.AVCLevel4 else MediaCodecInfo.CodecProfileLevel.AVCLevel31
@@ -87,7 +87,7 @@ class CarVideoEncoder(
         } catch (e: Exception) {
             // Some encoders reject the baseline/level/low-latency hints; retry plain.
             log("encoder configure with hints failed, retrying plain: $e")
-            listOf(MediaFormat.KEY_PROFILE, MediaFormat.KEY_LEVEL, MediaFormat.KEY_LOW_LATENCY).forEach { format.removeKey(it) }
+            listOf(MediaFormat.KEY_MAX_FPS_TO_ENCODER, MediaFormat.KEY_PROFILE, MediaFormat.KEY_LEVEL, MediaFormat.KEY_LOW_LATENCY).forEach { format.removeKey(it) }
             codec.reset()
             codec.setCallback(callback, handler)
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -95,6 +95,13 @@ class CarVideoEncoder(
         inputSurface = codec.createInputSurface()
         codec.start()
         log("encoder started: ${codec.name} ${width}x$height ${fps}fps ${bitRate}bps")
+    }
+
+    fun preferInteractiveRate(active: Boolean) {
+        if (released || android.os.Build.VERSION.SDK_INT < 30 || fps <= 24) return
+        runCatching {
+            inputSurface.setFrameRate(if (active) fps.toFloat() else 24f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
     }
 
     fun requestKeyFrame() {
