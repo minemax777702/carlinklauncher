@@ -2,20 +2,6 @@ package dev.carlink.launcher
 
 import android.app.ActivityOptions
 import androidx.car.app.*
-import androidx.car.app.constraints.IConstraintHost
-import androidx.car.app.serialization.Bundleable
-import androidx.car.app.model.Distance
-import androidx.car.app.navigation.model.NavigationTemplate
-import androidx.car.app.navigation.model.RoutingInfo
-import androidx.car.app.navigation.model.TravelEstimate
-import androidx.car.app.navigation.model.Trip
-import androidx.car.app.navigation.model.PanModeDelegate
-import androidx.car.app.model.Action
-import androidx.car.app.model.ItemList
-import androidx.car.app.model.Row
-import androidx.car.app.model.TemplateWrapper
-import android.os.IBinder
-import android.os.Parcel
 import android.content.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -24,7 +10,6 @@ import android.media.Rating
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
-import android.os.BatteryManager
 import android.view.*
 import android.widget.*
 
@@ -85,7 +70,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
     private val shuffleButton=button("shuffle","Перемешать"){runPlaybackMode("shuffle")}.apply{visibility=GONE}
     private val repeatButton=button("repeat","Повтор"){runPlaybackMode("repeat")}.apply{visibility=GONE}
-    private val playbackSpacer=View(context).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
     private val playbackControls = LinearLayout(context).apply {
         gravity=Gravity.CENTER
         for(control in listOf(previous,next)){
@@ -1456,10 +1440,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
-    private data class ExtraMediaCommand(val id:String,val title:String,val icon:String)
     private data class QueueTrack(val id:Long?,val mediaId:String,val title:String,val artist:String,
         val current:Boolean,val previous:Boolean,val browsed:Boolean=false)
-    private var extraCommandSnapshot:List<ExtraMediaCommand> = emptyList()
     private var queueSnapshot:List<QueueTrack> = emptyList()
     private var queueArtSnapshot:Map<Int,Bitmap> = emptyMap()
     private var queueSession:android.media.session.MediaSession.Token?=null
@@ -1525,21 +1507,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         refreshAdditionalMedia(session,session.playbackState)
     }
 
-    private fun customIcon(action:PlaybackState.CustomAction):String {
-        val words=actionWords(action.name.toString()+" "+action.action)
-        return when {
-            words.contains("dislike") || words.contains("дизлайк") || words.contains("не нравится") ||
-                words.contains("thumb down") || words.contains("thumbs down") -> "heart-off"
-            words.contains("repeat") || words.contains("повтор") -> "repeat"
-            words.contains("shuffle") || words.contains("перемеш") -> "shuffle"
-            words.contains("download") || words.contains("скач") -> "download"
-            words.contains("timer") || words.contains("таймер") -> "timer"
-            words.contains("lyrics") || words.contains("текст") -> "list"
-            words.contains("share") || words.contains("поделиться") -> "share"
-            words.contains("radio") || words.contains("волна") -> "music"
-            else -> "list"
-        }
-    }
 
     private fun updateQueueVisibility(page:Int=dockPage){
         val wide=page==2
@@ -1684,65 +1651,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         popup.show()
     }
 
-    private fun executeExtraMedia(id:String,anchor:View){
-        val session=controller ?: return
-        val state=session.playbackState ?: return
-        val flags=state.actions
-        val transport=session.transportControls
-        runCatching {
-            when {
-                id.startsWith("custom:") -> state.customActions.orEmpty()
-                    .firstOrNull{it.action==id.removePrefix("custom:")}
-                    ?.let{transport.sendCustomAction(it,null)}
-                id=="rewind" && flags and PlaybackState.ACTION_REWIND!=0L -> transport.rewind()
-                id=="forward" && flags and PlaybackState.ACTION_FAST_FORWARD!=0L -> transport.fastForward()
-                id=="stop" && flags and PlaybackState.ACTION_STOP!=0L -> transport.stop()
-                id=="dislike" && supportsRating(session,state) && session.ratingType==Rating.RATING_THUMB_UP_DOWN ->
-                    transport.setRating(Rating.newThumbRating(false))
-                id=="speed" && android.os.Build.VERSION.SDK_INT>=29 && flags and PlaybackState.ACTION_SET_PLAYBACK_SPEED!=0L -> {
-                    val popup=PopupMenu(context,anchor)
-                    val speeds=listOf(0.5f,0.75f,1f,1.25f,1.5f,2f)
-                    speeds.forEachIndexed{index,speed->popup.menu.add(0,index,index,"${speed}×")}
-                    popup.setOnMenuItemClickListener { item ->
-                        val active=controller
-                        if(active?.sessionToken==session.sessionToken && (active?.playbackState?.actions ?: 0L) and PlaybackState.ACTION_SET_PLAYBACK_SPEED!=0L)
-                            runCatching{active?.transportControls?.setPlaybackSpeed(speeds[item.itemId])}
-                        true
-                    }
-                    popup.show()
-                }
-                id=="rating" && supportsRating(session,state) -> {
-                    val style=session.ratingType
-                    val values=when(style){
-                        Rating.RATING_3_STARS -> (1..3).map{it.toFloat()}
-                        Rating.RATING_4_STARS -> (1..4).map{it.toFloat()}
-                        Rating.RATING_5_STARS -> (1..5).map{it.toFloat()}
-                        Rating.RATING_PERCENTAGE -> (0..100 step 20).map{it.toFloat()}
-                        else -> emptyList()
-                    }
-                    if(values.isNotEmpty()){
-                        val popup=PopupMenu(context,anchor)
-                        values.forEachIndexed{index,value->popup.menu.add(0,index,index,
-                            if(style==Rating.RATING_PERCENTAGE)"${value.toInt()}%" else "${value.toInt()} ★")}
-                        popup.setOnMenuItemClickListener { item ->
-                            val active=controller
-                            if(active?.sessionToken==session.sessionToken && active?.ratingType==style &&
-                                supportsRating(active,active?.playbackState)){
-                                val value=values[item.itemId]
-                                val rating=if(style==Rating.RATING_PERCENTAGE)Rating.newPercentageRating(value)
-                                    else Rating.newStarRating(style,value)
-                                runCatching{active?.transportControls?.setRating(rating)}
-                            }
-                            true
-                        }
-                        popup.show()
-                    }
-                }
-                else -> Unit
-            }
-            Unit
-        }
-    }
 
     private fun refreshMediaQueue(session:MediaController?,state:PlaybackState?){
         val now = android.os.SystemClock.elapsedRealtime()

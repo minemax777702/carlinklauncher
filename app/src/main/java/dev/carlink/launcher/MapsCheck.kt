@@ -1,6 +1,5 @@
 package dev.carlink.launcher
 
-import android.app.ActivityOptions
 import androidx.car.app.*
 import androidx.car.app.constraints.IConstraintHost
 import androidx.car.app.serialization.Bundleable
@@ -19,12 +18,6 @@ import android.os.Parcel
 import android.content.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
-import android.media.MediaMetadata
-import android.media.Rating
-import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.os.BatteryManager
 import android.view.*
 import android.widget.*
 
@@ -62,8 +55,6 @@ internal class MapsCheck(private val ctx:Context){
     private var recoverSurface:(Boolean)->Unit={}
     fun receivedFrames():Long = frameSerial
     private var frameSerial=0L
-    private var frameFingerprint=0L
-    @Volatile private var lastGpsAt=0L
     private var currentLocation:android.location.Location?=null
     private var providerLocation:android.location.Location?=null
     private val locationDetails=TextView(ctx).apply{
@@ -123,7 +114,6 @@ internal class MapsCheck(private val ctx:Context){
     private fun useLocation(location:android.location.Location,fromProvider:Boolean){
         if(fromProvider){
             providerLocation=android.location.Location(location)
-            lastGpsAt=android.os.SystemClock.elapsedRealtime()
         }
         val present=currentLocation
         if(present==null || location.elapsedRealtimeNanos>=present.elapsedRealtimeNanos){
@@ -175,25 +165,15 @@ internal class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(mapAreaUpdate)
         handler.postDelayed(mapAreaUpdate,100)
     }
-    private fun mapContentFingerprint(bitmap:Bitmap):Long{
-        var hash=1125899906842597L
-        for(x in 0..8)for(y in 0..8){
-            hash=hash*31+(bitmap.getPixel(x*(bitmap.width-1)/8,y*(bitmap.height-1)/8) and 0xffffff)
-        }
-        return hash
-    }
     private fun mapActionCallback(name:String,locate:Boolean=false):OnDoneCallback{
         val owner=connection
         val before=frameSerial
-        val fingerprint=frameFingerprint
         val scope=lastScreenType
         return actionDone(name,onAccepted={
             if(locate){updateMapMatrix();publishMapAreas()}
             requestMapAreas()
             handler.postDelayed({
                 if(connection===owner && lastScreenType==scope){
-                    val gpsAge=if(lastGpsAt>0)android.os.SystemClock.elapsedRealtime()-lastGpsAt else -1
-                    android.util.Log.i("CarLinkMaps","Кнопка $name: новых кадров=${frameSerial-before}, изменение карты=${frameFingerprint!=fingerprint}, возраст GPS мс=$gpsAge")
                     if(frameSerial==before)expectRouteFrame(name)
                 }
             },900)
@@ -402,7 +382,6 @@ internal class MapsCheck(private val ctx:Context){
                     val dx=lastX-event.x
                     val dy=lastY-event.y
                     if(drag || dx*dx+dy*dy>=tapSlop*tapSlop){
-                        if(!drag)android.util.Log.i("CarLinkMaps","Pan")
                         drag=true
                         val delta=mapDelta(dx,dy)
                         gesture("Pan"){it.onScroll(delta[0],delta[1])}
@@ -1492,7 +1471,7 @@ internal class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(retryStartup)
         handler.removeCallbacks(restart)
         handler.removeCallbacks(resize);resizeMap={};recoverSurface={}
-        handler.removeCallbacks(mapAreaUpdate);publishMapAreas={};lastGpsAt=0L
+        handler.removeCallbacks(mapAreaUpdate);publishMapAreas={}
         handler.removeCallbacks(resultRefresh);handler.removeCallbacks(resultRefreshLate)
         handler.removeCallbacks(clearSearchWaiting)
         stopPhoneLocation()
@@ -1721,7 +1700,6 @@ internal class MapsCheck(private val ctx:Context){
                                                 handler.postDelayed(restoreRetryBudget, 60_000L)
                                             }
                                             frameSerial++
-                                            frameFingerprint=mapContentFingerprint(target)
                                             if(awaitingRouteFrame){
                                                 awaitingRouteFrame=false
                                                 picture.alpha=1f
@@ -1865,7 +1843,7 @@ internal class MapsCheck(private val ctx:Context){
                                         "app"->appHost
                                         "navigation"->nav
                                         "constraints"->constraints
-                                        else->{android.util.Log.d("CarLinkMaps","Запрошен host: $type");null}
+                                        else -> null
                                     }
                                     override fun startCarApp(request:Intent){step{if(request.action=="androidx.car.app.action.NAVIGATE" || request.action==Intent.ACTION_VIEW)app.onNewIntent(request,callback("Маршрут"){})}}
                                     override fun finish(){step{this@MapsCheck.finish("Навигатор завершил сеанс")}}
