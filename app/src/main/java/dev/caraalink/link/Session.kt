@@ -86,7 +86,7 @@ internal class Session(
         if (!closed.compareAndSet(false, true)) return
         synchronized(lifecycle) {
             generation.incrementAndGet()
-            relay.release()
+            runCatching { relay.release() }.onFailure { logger.log("Relay release failed: $it") }
             runCatching { releaseVideo() }.onFailure { logger.log("Display release failed: $it") }
             main.removeCallbacksAndMessages(null)
         }

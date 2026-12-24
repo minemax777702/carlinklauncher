@@ -78,8 +78,13 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         return true
     }
 
-    @Synchronized fun encoded(data: ByteArray, isConfig: Boolean, isKey: Boolean) {
+    fun encoded(data: ByteArray, isConfig: Boolean, isKey: Boolean) =
+        encoded(java.nio.ByteBuffer.wrap(data), isConfig, isKey)
+
+    @Synchronized fun encoded(source: java.nio.ByteBuffer, isConfig: Boolean, isKey: Boolean) {
+        if (!source.hasRemaining()) return
         if (isConfig) {
+            val data = ByteArray(source.remaining()).also { source.get(it) }
             if (config?.contentEquals(data) != true) {
                 config = data
                 sentConfig = false
@@ -87,7 +92,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             return
         }
         val target = stream ?: return
-        if (!enabled || target.closed || data.isEmpty()) return
+        if (!enabled || target.closed) return
         if (target.backlogAgeMs() > 150) {
             frames.clear()
             waitingForKey = true
@@ -105,6 +110,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             sentConfig = false
             if (!isKey) { askKey(); return }
         }
+        val data = ByteArray(source.remaining()).also { source.get(it) }
         waitingForKey = false
         if (!pull) {
             send(target, data)

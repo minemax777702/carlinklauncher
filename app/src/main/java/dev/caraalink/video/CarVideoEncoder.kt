@@ -20,7 +20,7 @@ class CarVideoEncoder(
     val height: Int,
     private val fps: Int,
     private val bitRate: Int,
-    private val onFrame: (data: ByteArray, isConfig: Boolean, isKey: Boolean) -> Unit,
+    private val onFrame: (data: java.nio.ByteBuffer, isConfig: Boolean, isKey: Boolean) -> Unit,
     /** The session log file; some phones (vivo) cut off the app's logcat seconds after launch. */
     private val log: (String) -> Unit,
     private val onFailure: (String) -> Unit,
@@ -56,12 +56,11 @@ class CarVideoEncoder(
                 try {
                     val buf = codec.getOutputBuffer(index)
                     if (buf != null && info.size > 0) {
-                        val bytes = ByteArray(info.size)
+                        buf.limit(info.offset + info.size)
                         buf.position(info.offset)
-                        buf.get(bytes)
                         val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                         val isKey = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                        onFrame(bytes, isConfig, isKey)
+                        onFrame(buf, isConfig, isKey)
                     }
                 } catch (e: Exception) {
                     if (!released) onFailure("Encoder output failed: $e")
@@ -78,7 +77,7 @@ class CarVideoEncoder(
                 log("encoder format: $format")
                 val config = (0..1).mapNotNull { format.getByteBuffer("csd-$it")?.duplicate()?.let { b -> ByteArray(b.remaining()).also { b.get(it) } } }
                     .fold(ByteArray(0)) { all, bytes -> all + bytes }
-                if (config.isNotEmpty() && !released) onFrame(config, true, false)
+                if (config.isNotEmpty() && !released) onFrame(java.nio.ByteBuffer.wrap(config), true, false)
             }
         }
         val handler = Handler(thread.looper)
@@ -108,7 +107,7 @@ class CarVideoEncoder(
         released = true
         runCatching { codec.stop() }
         runCatching { codec.release() }
-        runCatching { inputSurface.release() }
+        if (::inputSurface.isInitialized) runCatching { inputSurface.release() }
         thread.quitSafely()
     }
 }

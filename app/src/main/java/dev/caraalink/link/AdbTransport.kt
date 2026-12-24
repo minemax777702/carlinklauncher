@@ -217,7 +217,8 @@ class AdbTransport(
     private fun readLoop() {
         // 16 KB = the accessory driver's bulk buffer; the probe that worked live used this size.
         val buffer = ByteArray(16 * 1024)
-        var pending = ByteArray(0)
+        var pending = ByteArray(32768)
+        var used = 0
         var reason = "eof"
         try {
             while (running.get()) {
@@ -225,16 +226,29 @@ class AdbTransport(
                 if (n < 0) break
                 if (n == 0) continue
                 lastReadAt.set(android.os.SystemClock.elapsedRealtime())
-                pending += buffer.copyOfRange(0, n)
-                while (running.get()) {
-                    while (pending.size >= 24 && !headerValid(pending)) pending = pending.copyOfRange(1, pending.size)
-                    if (pending.size < 24) break
-                    val hb = ByteBuffer.wrap(pending, 0, 24).order(ByteOrder.LITTLE_ENDIAN)
-                    val len = hb.getInt(12)
-                    if (len < 0 || pending.size < 24 + len) break
-                    val payload = pending.copyOfRange(24, 24 + len)
-                    handlePacket(hb.getInt(0), hb.getInt(4), hb.getInt(8), payload)
-                    pending = pending.copyOfRange(24 + len, pending.size)
+                if (used + n > pending.size) {
+                    pending = pending.copyOf(minOf(1048576 + 24 + buffer.size, pending.size * 2))
+                }
+                buffer.copyInto(pending, used, 0, n)
+                used += n
+                var offset = 0
+                val hb = ByteBuffer.wrap(pending).order(ByteOrder.LITTLE_ENDIAN)
+                while (running.get() && used - offset >= 24) {
+                    val cmd = hb.getInt(offset)
+                    val len = hb.getInt(offset + 12)
+                    if (len !in 0..1048576 || hb.getInt(offset + 20) != cmd.inv()) {
+                        offset++
+                        continue
+                    }
+                    val end = offset + 24 + len
+                    if (end > used) break
+                    val payload = if (len == 0) EMPTY else pending.copyOfRange(offset + 24, end)
+                    handlePacket(cmd, hb.getInt(offset + 4), hb.getInt(offset + 8), payload)
+                    offset = end
+                }
+                if (offset > 0) {
+                    if (offset < used) pending.copyInto(pending, 0, offset, used)
+                    used -= offset
                 }
             }
         } catch (e: IOException) {
@@ -318,10 +332,6 @@ class AdbTransport(
         }
     }
 
-    private fun headerValid(b: ByteArray): Boolean {
-        val bb = ByteBuffer.wrap(b, 0, 24).order(ByteOrder.LITTLE_ENDIAN)
-        return bb.getInt(20) == (bb.getInt(0) xor -1) && bb.getInt(12) in 0..1048576
-    }
 
     private fun ascii(b: ByteArray) = String(b, Charsets.US_ASCII)
 
