@@ -167,9 +167,12 @@ internal class Session(
             true
         } catch (e: Exception) {
             generation.incrementAndGet()
-            relay.release()
             videoStarted.set(false)
-            candidate?.release()
+            main.removeCallbacks(watchdog)
+            runCatching { relay.release() }
+            val installed = encoder
+            runCatching { releaseVideo() }
+            if (candidate !== installed) candidate?.release()
             logger.log("Capture failed: $e")
             status("CarbitLink: ошибка запуска видео")
             false
@@ -181,6 +184,7 @@ internal class Session(
         relay.start()
         if (videoStarted.compareAndSet(false, true)) {
             lastEncoded.set(android.os.SystemClock.elapsedRealtime())
+            main.removeCallbacks(watchdog)
             main.postDelayed(watchdog, 2000)
         }
         encoder?.requestKeyFrame()

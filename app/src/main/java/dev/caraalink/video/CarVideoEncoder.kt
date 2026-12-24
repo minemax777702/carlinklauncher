@@ -26,7 +26,12 @@ class CarVideoEncoder(
     private val onFailure: (String) -> Unit,
 ) {
     private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-    private val thread = HandlerThread("CarVideoEncoder", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
+    private val thread = try {
+        HandlerThread("CarVideoEncoder", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
+    } catch (failure: Throwable) {
+        runCatching { codec.release() }
+        throw failure
+    }
     lateinit var inputSurface: Surface
         private set
     @Volatile private var released = false

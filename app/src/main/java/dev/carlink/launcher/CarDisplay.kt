@@ -36,7 +36,12 @@ internal class CarDisplay(context: Context, surface: Surface, width: Int, height
             override fun onResumed() = refreshAfterTransition()
         }, main
     ) ?: error("VirtualDisplay unavailable")
-    private val window = Presentation(context, display.display, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    private val window = try {
+        Presentation(context, display.display, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+    } catch (failure: Throwable) {
+        runCatching { display.release() }
+        throw failure
+    }
     private val panel: View
     private var downTime = 0L
     private var closed = false
@@ -59,6 +64,7 @@ internal class CarDisplay(context: Context, surface: Surface, width: Int, height
         } catch (e: Exception) {
             closed = true
             main.removeCallbacks(refresh)
+            runCatching { app.unregisterReceiver(screenEvents) }
             runCatching { window.dismiss() }
             display.release()
             throw e
