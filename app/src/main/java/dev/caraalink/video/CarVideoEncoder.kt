@@ -49,7 +49,8 @@ class CarVideoEncoder(
             // 1920-wide frames exceed Level 3.1. QDLink 1.9.8 switches to 4.0 there too.
             val level = if (maxOf(width, height) >= 1920) MediaCodecInfo.CodecProfileLevel.AVCLevel4 else MediaCodecInfo.CodecProfileLevel.AVCLevel31
             setInteger(MediaFormat.KEY_LEVEL, level)
-            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            setInteger(MediaFormat.KEY_LATENCY, 1)
             // No KEY_PRIORITY / KEY_OPERATING_RATE / QTI low-latency: 1.2.0 added them and two users' encoders
             // then never output a frame, so the car hung on initializing. 1.1.1 ran without them.
         }
@@ -92,14 +93,14 @@ class CarVideoEncoder(
         } catch (e: Exception) {
             // Some encoders reject the baseline/level/low-latency hints; retry plain.
             log("encoder configure with hints failed, retrying plain: $e")
-            listOf(MediaFormat.KEY_MAX_FPS_TO_ENCODER, MediaFormat.KEY_PROFILE, MediaFormat.KEY_LEVEL, MediaFormat.KEY_LOW_LATENCY).forEach { format.removeKey(it) }
+            listOf(MediaFormat.KEY_MAX_FPS_TO_ENCODER, MediaFormat.KEY_PROFILE, MediaFormat.KEY_LEVEL, MediaFormat.KEY_MAX_B_FRAMES, MediaFormat.KEY_LATENCY).forEach { format.removeKey(it) }
             codec.reset()
             codec.setCallback(callback, handler)
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         }
         inputSurface = codec.createInputSurface()
         codec.start()
-        log("encoder started: ${codec.name} ${width}x$height ${fps}fps ${bitRate}bps")
+        log("encoder started: ${codec.name} hardware=${codec.codecInfo.isHardwareAccelerated} ${width}x$height ${fps}fps ${bitRate}bps")
     }
 
     fun preferInteractiveRate(active: Boolean) {

@@ -113,6 +113,19 @@ class SocketTransport(
         @Volatile override var closed = false
             private set
 
+        @Volatile internal var minimumGapNs = 0L
+        private var previousStartNs: Long? = null
+
+        private fun paceWrite() {
+            val gap = minimumGapNs
+            val previous = previousStartNs
+            if (gap > 0L && previous != null) {
+                val remaining = gap - (System.nanoTime() - previous)
+                if (remaining > 0L) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(remaining)
+            }
+            previousStartNs = System.nanoTime()
+        }
+
         private val writer = thread(name = "SocketTransport-write-$localId", isDaemon = true) {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
             try {
@@ -120,6 +133,8 @@ class SocketTransport(
                 while (!closed) {
                     val next = queue.take()
                     startedWrite = System.nanoTime()
+                    paceWrite()
+                    if (closed) break
                     out.write(next.bytes)
                     synchronized(this@SocketStream) {
                         pendingBytes -= next.bytes.size

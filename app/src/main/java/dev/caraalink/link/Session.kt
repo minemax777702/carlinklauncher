@@ -149,7 +149,7 @@ internal class Session(
         if (closed.get()) return false
         if (encoder != null && this.config == config) return true
         val epoch = generation.incrementAndGet()
-        relay.configure(config.wantFps == 0)
+        relay.configure(config.wantFps == 0, config.wantFps.coerceIn(1, 60))
         var candidate: CarVideoEncoder? = null
         try {
             releaseVideo()
