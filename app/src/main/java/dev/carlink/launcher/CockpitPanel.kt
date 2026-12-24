@@ -2027,14 +2027,15 @@ private class MapsCheck(private val ctx:Context){
             }
             val pkg="ru.dublgis.dgismobile"
             val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,pkg)==android.content.pm.PackageManager.PERMISSION_GRANTED
-            locationDetails.text=listOf(
+            val details=listOf(
                 "Геолокация CarLink · ${permission(ctx.packageName)}",
                 "Геолокация Навигатор · ${permission(pkg)}",
                 "Фоновый доступ Навигатор · "+if(background)"есть" else "нет",
                 "Последняя позиция · ${describe(currentLocation)}",
                 "От Навигатор · ${describe(providerLocation)}"
             ).joinToString("\n")
-            handler.postDelayed(this,1000L)
+            if (locationDetails.text.toString() != details) locationDetails.text = details
+            handler.postDelayed(this, 5_000L)
         }
     }
     fun toggleLocationDetails(){
