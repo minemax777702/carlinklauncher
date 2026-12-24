@@ -28,6 +28,7 @@ class NowPlayingService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         update(sbn)
         publish()
+        if (sbn.packageName == "ru.dublgis.dgismobile" || sbn.packageName == "ru.yandex.music") return
 
         val notification = sbn.notification
         val reply = findReply(notification,sbn.postTime)
