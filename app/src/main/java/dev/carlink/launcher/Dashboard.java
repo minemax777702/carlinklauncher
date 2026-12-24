@@ -223,6 +223,7 @@ public final class Dashboard extends Activity {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
         }
+        action(actions, "Уведомления · Приложения", false, view -> BannerApps.show(this));
         notificationAccess = action(actions, "Доступ к уведомлениям", false, view ->
                 startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         if (emulator) action(actions, "Отключить эмулятор", true, view -> {
