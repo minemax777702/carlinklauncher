@@ -26,10 +26,12 @@ class PxcChannel(
     private val channelOf = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
     override fun onOpen(stream: MirrorStream) {
+        dev.carlink.launcher.HuTrace.packet("PxcChannel_Open",stream.localId,0)
         buffers[stream.localId] = ByteArray(0)
     }
 
     override fun onClose(stream: MirrorStream) {
+        dev.carlink.launcher.HuTrace.packet("PxcChannel_Close",stream.localId,0)
         buffers.remove(stream.localId)
         val channel = channelOf.remove(stream.localId)
         if (channel == P2C_CHANNEL && p2cStream === stream) {
@@ -140,6 +142,7 @@ class PxcChannel(
         .toString().toByteArray(Charsets.UTF_8)
 
     private fun head(cmd: Int, body: ByteArray, extra: Int): ByteArray {
+        dev.carlink.launcher.HuTrace.packet("PXC_TX",cmd,body.size)
         val total = 16 + body.size
         return ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(cmd).putInt(total).putInt(cmd xor total).putInt(extra).put(body).array()
