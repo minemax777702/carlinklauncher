@@ -41,7 +41,7 @@ class MenuPhotoActivity: android.app.Activity(){
         if(requestCode!=71) return
         val uri=data?.data
         if(resultCode!=RESULT_OK || uri==null){ finish(); return }
-        LauncherWorkers.pool.execute {
+        LauncherWorkers.submit {
             val ok=runCatching {
                 val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
                 contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,options)}
@@ -63,6 +63,9 @@ class MenuPhotoActivity: android.app.Activity(){
                 Toast.makeText(this,if(ok)"Фон меню сохранён" else "Не удалось открыть фото",Toast.LENGTH_SHORT).show()
                 finish()
             }
+        } ?: run {
+            Toast.makeText(this, "Не удалось сохранить фон: очередь занята. Повторите позже", Toast.LENGTH_SHORT).show()
+            finish()
         }
     }
 }
