@@ -8,6 +8,13 @@ android {
  kotlinOptions { jvmTarget = '17' }
  namespace 'dev.carlink.launcher'
  compileSdk 35
+ buildTypes {
+  release {
+   minifyEnabled true
+   shrinkResources true
+   proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'carlink-r8.pro'
+  }
+ }
  defaultConfig {
   applicationId 'dev.carlink.launcher'
   minSdk 29
