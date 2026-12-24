@@ -28,7 +28,7 @@ class NowPlayingService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         update(sbn)
         publish()
-        if (sbn.packageName == "ru.dublgis.dgismobile" || sbn.packageName == "ru.yandex.music") return
+        if (!BannerApps.allowed(this, sbn.packageName)) return
 
         val notification = sbn.notification
         val reply = findReply(notification,sbn.postTime)
@@ -184,3 +184,101 @@ class NowPlayingService : NotificationListenerService() {
     }
 }
 
+
+object BannerApps {
+    private fun prefs(c: android.content.Context) = c.getSharedPreferences("banner_apps", 0)
+    fun allowed(c: android.content.Context, id: String): Boolean {
+        val p = prefs(c)
+        return p.getBoolean("app:$id", id != "ru.dublgis.dgismobile" && id != "ru.yandex.music" && p.getBoolean("new", true))
+    }
+
+    @JvmStatic fun show(c: android.app.Activity) {
+        val p = prefs(c)
+        val box = android.widget.LinearLayout(c).apply { orientation = 1 }
+        val search = android.widget.EditText(c).apply { hint = "Поиск приложений"; setSingleLine() }
+        val system = android.widget.CheckBox(c).apply { text = "Показать системные"; isChecked = p.getBoolean("system", false) }
+        val future = android.widget.CheckBox(c).apply { text = "Разрешать новые приложения"; isChecked = p.getBoolean("new", true); isEnabled = false }
+        val count = android.widget.TextView(c).apply { text = "Загрузка…" }
+        val buttons = android.widget.LinearLayout(c)
+        val list = android.widget.ListView(c)
+        val pad = (16 * c.resources.displayMetrics.density).toInt()
+        box.setPadding(pad,0,pad,0)
+        box.addView(search)
+        box.addView(system)
+        box.addView(future)
+        box.addView(buttons)
+        box.addView(count)
+        box.addView(list, -1, 0)
+        (list.layoutParams as android.widget.LinearLayout.LayoutParams).weight = 1f
+        val dialog = android.app.AlertDialog.Builder(c).setTitle("Уведомления · Приложения")
+            .setView(box).setPositiveButton("Готово", null).show()
+        dialog.window?.setLayout(-1, -1)
+        data class Item(val id: String, val label: String, val sys: Boolean, val info: android.content.pm.ApplicationInfo)
+        val pm = c.packageManager
+        Thread {
+            val apps = pm.getInstalledApplications(0).filter { it.enabled }.map {
+                Item(it.packageName, runCatching { it.loadLabel(pm).toString() }.getOrDefault(it.packageName),
+                    (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0, it)
+            }.sortedBy { it.label.lowercase() }
+            c.runOnUiThread {
+                if (!dialog.isShowing || c.isDestroyed) return@runOnUiThread
+                var rows = apps
+                fun recount() { count.text = "Разрешено: " + apps.count { allowed(c,it.id) } + " из " + apps.size }
+                val adapter = object : android.widget.BaseAdapter() {
+                    override fun getCount() = rows.size
+                    override fun getItem(position: Int) = rows[position]
+                    override fun getItemId(position: Int) = position.toLong()
+                    override fun getView(position: Int, recycled: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                        val item = rows[position]
+                        val toggle = recycled as? android.widget.Switch ?: android.widget.Switch(c)
+                        toggle.setOnCheckedChangeListener(null)
+                        toggle.text = item.label
+                        toggle.setPadding(0,pad/2,0,pad/2)
+                        toggle.compoundDrawablePadding = pad
+                        val icon = runCatching { item.info.loadIcon(pm).mutate() }.getOrNull()
+                        icon?.setBounds(0,0,pad*2,pad*2)
+                        toggle.setCompoundDrawables(icon,null,null,null)
+                        toggle.isChecked = allowed(c,item.id)
+                        toggle.setOnCheckedChangeListener { _, value ->
+                            p.edit().putBoolean("app:" + item.id,value).apply()
+                            recount()
+                        }
+                        return toggle
+                    }
+                }
+                list.adapter = adapter
+                fun refresh() {
+                    val q = search.text.toString().trim()
+                    rows = apps.filter { (!it.sys || system.isChecked) && (it.label.contains(q,true) || it.id.contains(q,true)) }
+                    adapter.notifyDataSetChanged()
+                    recount()
+                }
+                system.setOnCheckedChangeListener { _, value -> p.edit().putBoolean("system",value).apply(); refresh() }
+                future.isEnabled = true
+                future.setOnCheckedChangeListener { _, value ->
+                    val edit = p.edit()
+                    apps.forEach { edit.putBoolean("app:" + it.id,allowed(c,it.id)) }
+                    edit.putBoolean("new",value).apply()
+                }
+                for (value in listOf(true,false)) {
+                    val button = android.widget.Button(c)
+                    button.text = if (value) "Включить все" else "Отключить все"
+                    button.isAllCaps = false
+                    button.setOnClickListener {
+                        val edit = p.edit()
+                        apps.forEach { edit.putBoolean("app:" + it.id,value) }
+                        edit.apply()
+                        refresh()
+                    }
+                    buttons.addView(button,android.widget.LinearLayout.LayoutParams(0,-2,1f))
+                }
+                search.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = refresh()
+                    override fun afterTextChanged(s: android.text.Editable?) {}
+                })
+                refresh()
+            }
+        }.start()
+    }
+}
