@@ -107,7 +107,8 @@ class SocketTransport(
     }
 
     inner class SocketStream(override val localId: Int, val socket: Socket) : MirrorStream {
-        private val queue = LinkedBlockingQueue<Queued>(48)
+        private val queue = java.util.concurrent.ArrayBlockingQueue<Queued>(48)
+        private var pendingBytes = 0
         @Volatile private var startedWrite = 0L
         @Volatile override var closed = false
             private set
@@ -120,6 +121,9 @@ class SocketTransport(
                     val next = queue.take()
                     startedWrite = System.nanoTime()
                     out.write(next.bytes)
+                    synchronized(this@SocketStream) {
+                        pendingBytes -= next.bytes.size
+                    }
                     startedWrite = 0L
                 }
             } catch (_: InterruptedException) {
@@ -129,16 +133,20 @@ class SocketTransport(
             }
         }
 
-        override fun write(data: ByteArray) {
+        @Synchronized override fun write(data: ByteArray) {
             if (closed) return
-            if (data.size > 8 * 1024 * 1024 || !queue.offer(Queued(data))) close()
+            if (data.size > 8 * 1024 * 1024 || pendingBytes + data.size > 16 * 1024 * 1024 || !queue.offer(Queued(data))) {
+                close()
+                return
+            }
+            pendingBytes += data.size
         }
 
         override fun backlogAgeMs() = maxOf(queue.peek()?.ageMs() ?: 0L, startedWrite.let { if (it == 0L) 0L else (System.nanoTime() - it) / 1_000_000 })
 
         override fun clearBacklog() = Unit
 
-        fun close() {
+        @Synchronized fun close() {
             if (closed) return
             closed = true
             queue.clear()
