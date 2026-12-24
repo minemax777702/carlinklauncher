@@ -20,7 +20,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
     private var minimumGapNs = 0L
 
     @Synchronized fun configure(pullMode: Boolean, fps: Int = 30) {
-        minimumGapNs = if (pullMode) 0L else minOf(8_000_000L, 400_000_000L / fps.coerceIn(1, 60))
+        minimumGapNs = 1_000_000_000L / fps.coerceIn(1, 60)
         pull = pullMode
         config = null
         stream?.let { target -> repeat(requests.size) { target.write(MirrorDataChannel.NO_FRAME) } }
@@ -140,14 +140,17 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
     }
 
     private fun send(target: MirrorStream, data: ByteArray) {
-        (target as? SocketTransport.SocketStream)?.minimumGapNs = minimumGapNs
+        fun writeVideo(bytes: ByteArray) {
+            if (target is SocketTransport.SocketStream) target.enqueue(bytes, minimumGapNs, pull)
+            else target.write(bytes)
+        }
         val headers = config
         val packet = MirrorDataChannel.frame(data)
         if (!sentConfig && headers != null) {
-            target.write(MirrorDataChannel.frame(headers) + packet)
+            writeVideo(MirrorDataChannel.frame(headers) + packet)
             sentConfig = true
         } else {
-            target.write(packet)
+            writeVideo(packet)
         }
         if (!reported) {
             reported = true

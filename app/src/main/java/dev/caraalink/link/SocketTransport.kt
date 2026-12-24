@@ -106,24 +106,36 @@ class SocketTransport(
         if (port == PXC_PORT) stop(reason)
     }
 
+    private class Packet(val bytes: ByteArray, val interval: Long, val pull: Boolean) {
+        val created = System.nanoTime()
+        fun ageMs() = (System.nanoTime() - created) / 1_000_000L
+    }
+
     inner class SocketStream(override val localId: Int, val socket: Socket) : MirrorStream {
-        private val queue = java.util.concurrent.ArrayBlockingQueue<Queued>(48)
+        private val queue = java.util.concurrent.ArrayBlockingQueue<Packet>(48)
         private var pendingBytes = 0
         @Volatile private var startedWrite = 0L
         @Volatile override var closed = false
             private set
 
-        @Volatile internal var minimumGapNs = 0L
-        private var previousStartNs: Long? = null
+        private var deadline = 0L
+        private var previousInterval = 0L
 
-        private fun paceWrite() {
-            val gap = minimumGapNs
-            val previous = previousStartNs
-            if (gap > 0L && previous != null) {
-                val remaining = gap - (System.nanoTime() - previous)
-                if (remaining > 0L) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(remaining)
-            }
-            previousStartNs = System.nanoTime()
+        private fun paceWrite(packet: Packet) {
+            val interval = packet.interval
+            if (interval == 0L) return
+            val now = System.nanoTime()
+            val budget = minOf(interval / 2, if (packet.pull) 4_000_000L else 12_000_000L)
+            val remaining = deadline - now
+            val waitNs = if (previousInterval == interval && remaining in 1L..interval) {
+                minOf(remaining, (budget - (now - packet.created)).coerceAtLeast(0L))
+            } else 0L
+            if (waitNs > 0L) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(waitNs)
+            val start = System.nanoTime()
+            deadline = if (previousInterval == interval && kotlin.math.abs(start - deadline) < interval / 4) {
+                deadline + interval
+            } else start + interval
+            previousInterval = interval
         }
 
         private val writer = thread(name = "SocketTransport-write-$localId", isDaemon = true) {
@@ -132,8 +144,8 @@ class SocketTransport(
                 val out = socket.getOutputStream()
                 while (!closed) {
                     val next = queue.take()
-                    startedWrite = System.nanoTime()
-                    paceWrite()
+                    startedWrite = next.created
+                    paceWrite(next)
                     if (closed) break
                     out.write(next.bytes)
                     synchronized(this@SocketStream) {
@@ -148,9 +160,11 @@ class SocketTransport(
             }
         }
 
-        @Synchronized override fun write(data: ByteArray) {
+        override fun write(data: ByteArray) = enqueue(data, 0L, false)
+
+        @Synchronized internal fun enqueue(data: ByteArray, interval: Long, pull: Boolean) {
             if (closed) return
-            if (data.size > 8 * 1024 * 1024 || pendingBytes + data.size > 16 * 1024 * 1024 || !queue.offer(Queued(data))) {
+            if (data.size > 8 * 1024 * 1024 || pendingBytes + data.size > 16 * 1024 * 1024 || !queue.offer(Packet(data, interval, pull))) {
                 close()
                 return
             }
