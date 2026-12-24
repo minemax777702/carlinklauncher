@@ -2105,6 +2105,17 @@ private class MapsCheck(private val ctx:Context){
             },900)
         })
     }
+    private val recoveryToken = Any()
+
+    private fun cancelSurfaceRecovery() {
+        handler.removeCallbacksAndMessages(recoveryToken)
+    }
+
+    private fun scheduleSurfaceRecovery(action: Runnable, delay: Long) {
+        cancelSurfaceRecovery()
+        handler.postAtTime(action, recoveryToken, android.os.SystemClock.uptimeMillis() + delay)
+    }
+
     private var frameCheckSerial=0L
     private var awaitingRouteFrame=false
     private var panMode=false
@@ -2118,13 +2129,13 @@ private class MapsCheck(private val ctx:Context){
         val check=++frameCheckSerial
         val before=frameSerial
         awaitingRouteFrame=true
-        handler.postDelayed(first@{
+        scheduleSurfaceRecovery(first@{
             if(connection!==owner || check!=frameCheckSerial || frameSerial!=before)return@first
             android.util.Log.w("CarLinkMaps","Нет нового кадра после: $reason; повторная передача поверхности")
             picture.alpha=0.25f
             loader.visibility=View.VISIBLE
             recoverSurface(false)
-            handler.postDelayed(second@{
+            scheduleSurfaceRecovery(second@{
                 if(connection!==owner || check!=frameCheckSerial || frameSerial!=before)return@second
                 android.util.Log.w("CarLinkMaps","Карта не обновилась; замена поверхности без разрыва сеанса")
                 recoverSurface(true)
@@ -3381,6 +3392,7 @@ private class MapsCheck(private val ctx:Context){
     fun close(){
         handler.removeCallbacks(bindAfterLaunch)
         waitingForFirstFrame = false
+        cancelSurfaceRecovery()
         handler.removeCallbacks(retryStartup)
         handler.removeCallbacks(restart)
         handler.removeCallbacks(resize);resizeMap={};recoverSurface={}
@@ -3604,6 +3616,7 @@ private class MapsCheck(private val ctx:Context){
                                                 loader.visibility=View.VISIBLE
                                                 return@use
                                             }
+                                            if (waitingForFirstFrame || awaitingRouteFrame) cancelSurfaceRecovery()
                                             waitingForFirstFrame = false
                                             frameSerial++
                                             frameFingerprint=mapContentFingerprint(target)
@@ -3631,6 +3644,13 @@ private class MapsCheck(private val ctx:Context){
                                         }
                                     },handler)
                                     announce(cb,source)
+                                    if (waitingForFirstFrame && !awaitingRouteFrame && !force) {
+                                        scheduleSurfaceRecovery({
+                                            if (connection === owner && reader === source && waitingForFirstFrame) {
+                                                recoverSurface(true)
+                                            }
+                                        }, 6000L)
+                                    }
                                 }
                                 recoverSurface={force->
                                     surfaceCallback?.let{offer(it,force=force,repeat=true)}
@@ -3794,12 +3814,6 @@ private class MapsCheck(private val ctx:Context){
         try{
             if(ctx.bindService(intent,client,Context.BIND_AUTO_CREATE)){
                 connection=client
-                val initialFrame = frameSerial
-                handler.postDelayed({
-                    if (connection === client && waitingForFirstFrame && frameSerial == initialFrame) {
-                        recoverSurface(true)
-                    }
-                }, 6000L)
                 armMapTimeout(client, 15_000L, "Не удалось подключиться к сервису 2ГИС за 15 секунд")
             }else finish("Android не подключил сервис: $provider")
         }catch(e:Exception){finish("Подключение: "+e.message)}
