@@ -220,10 +220,17 @@ object BannerApps {
                 Item(it.packageName, runCatching { it.loadLabel(pm).toString() }.getOrDefault(it.packageName),
                     (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0, it)
             }.sortedBy { it.label.lowercase() }
+            val snapshot = p.all
+            val allowNew = snapshot["new"] as? Boolean ?: true
+            val enabledIds = HashSet<String>(apps.size)
+            for (app in apps) {
+                val defaultValue = allowNew && app.id != "ru.dublgis.dgismobile" && app.id != "ru.yandex.music"
+                if ((snapshot["app:${app.id}"] as? Boolean) ?: defaultValue) enabledIds.add(app.id)
+            }
             c.runOnUiThread {
                 if (!dialog.isShowing || c.isDestroyed) return@runOnUiThread
                 var rows = apps
-                fun recount() { count.text = "Разрешено: " + apps.count { allowed(c,it.id) } + " из " + apps.size }
+                fun updateCount() { count.text = "Разрешено: " + enabledIds.size + " из " + apps.size }
                 val iconSize = (pad * 2).coerceAtLeast(1)
                 val icons = object : android.util.LruCache<String, android.graphics.Bitmap>(4 * 1024 * 1024) {
                     override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
@@ -283,10 +290,11 @@ object BannerApps {
                         toggle.setPadding(0,pad/2,0,pad/2)
                         toggle.compoundDrawablePadding = pad
                         bindIcon(toggle, item)
-                        toggle.isChecked = allowed(c,item.id)
+                        toggle.isChecked = item.id in enabledIds
                         toggle.setOnCheckedChangeListener { _, value ->
+                            if (value) enabledIds.add(item.id) else enabledIds.remove(item.id)
                             p.edit().putBoolean("app:" + item.id,value).apply()
-                            recount()
+                            updateCount()
                         }
                         return toggle
                     }
@@ -296,13 +304,13 @@ object BannerApps {
                     val q = search.text.toString().trim()
                     rows = apps.filter { (!it.sys || system.isChecked) && (it.label.contains(q,true) || it.id.contains(q,true)) }
                     adapter.notifyDataSetChanged()
-                    recount()
+                    updateCount()
                 }
                 system.setOnCheckedChangeListener { _, value -> p.edit().putBoolean("system",value).apply(); refresh() }
                 future.isEnabled = true
                 future.setOnCheckedChangeListener { _, value ->
                     val edit = p.edit()
-                    apps.forEach { edit.putBoolean("app:" + it.id,allowed(c,it.id)) }
+                    apps.forEach { edit.putBoolean("app:" + it.id,it.id in enabledIds) }
                     edit.putBoolean("new",value).apply()
                 }
                 for (value in listOf(true,false)) {
@@ -311,7 +319,11 @@ object BannerApps {
                     button.isAllCaps = false
                     button.setOnClickListener {
                         val edit = p.edit()
-                        apps.forEach { edit.putBoolean("app:" + it.id,value) }
+                        enabledIds.clear()
+                        apps.forEach {
+                            if (value) enabledIds.add(it.id)
+                            edit.putBoolean("app:" + it.id,value)
+                        }
                         edit.apply()
                         refresh()
                     }
