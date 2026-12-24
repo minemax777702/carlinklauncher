@@ -17,6 +17,7 @@ android {
  }
  defaultConfig {
   applicationId 'dev.carlink.launcher'
+  resourceConfigurations += ['ru', 'en']
   minSdk 29
   targetSdk 35
   versionCode = buildNumber
