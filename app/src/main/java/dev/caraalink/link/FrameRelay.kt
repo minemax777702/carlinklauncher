@@ -14,6 +14,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
     private var lastKeyRequest = 0L
     private val frames = ArrayDeque<ByteArray>()
     private val requests = ArrayDeque<Long>()
+    private var congested = false
     private var sequence = 0L
 
     @Synchronized fun configure(pullMode: Boolean) {
@@ -48,6 +49,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         sentConfig = false
         reported = false
         lastKeyRequest = 0
+        congested = false
     }
 
     @Synchronized fun release() {
@@ -63,6 +65,9 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             value.write(MirrorDataChannel.NO_FRAME)
             return null
         }
+        if (blocked(value)) {
+            return (++sequence).also { requests.add(it) }
+        }
         val next = frames.poll()
         if (next != null) {
             send(value, next)
@@ -75,7 +80,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
     @Synchronized fun expire(value: MirrorStream, id: Long): Boolean {
         if (stream !== value || !requests.remove(id)) return false
         value.write(MirrorDataChannel.NO_FRAME)
-        askKey()
+        if (!blocked(value) && waitingForKey && requests.isNotEmpty()) askKey()
         return true
     }
 
@@ -94,12 +99,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         }
         val target = stream ?: return
         if (!enabled || target.closed) return
-        if (target.backlogAgeMs() > 150) {
-            frames.clear()
-            waitingForKey = true
-            sentConfig = false
-            return
-        }
+        if (blocked(target)) return
         if (pull && waitingForKey && requests.isEmpty() && !isKey) return
         if (waitingForKey && !isKey) {
             askKey()
@@ -121,6 +121,19 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         } else {
             frames.add(data)
         }
+    }
+
+    private fun blocked(target: MirrorStream): Boolean {
+        val age = target.backlogAgeMs()
+        if (!congested && age > 150L) {
+            congested = true
+            frames.clear()
+            waitingForKey = true
+            sentConfig = false
+        } else if (congested && age <= 75L) {
+            congested = false
+        }
+        return congested
     }
 
     private fun send(target: MirrorStream, data: ByteArray) {
