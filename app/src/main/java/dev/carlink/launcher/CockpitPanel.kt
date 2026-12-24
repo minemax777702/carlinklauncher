@@ -1265,6 +1265,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
+    private fun TextView.showChanged(value: CharSequence) {
+        if (!android.text.TextUtils.equals(text, value)) text = value
+    }
+
+    private var fallbackShown = false
+
     private fun refresh() {
         refreshMenuBackground()
         if(!notificationBannersEnabled() || DisplayPanels.owner !== this){
@@ -1275,15 +1281,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         updateTelemetry()
         hud.refresh(hostCheck.hasFreshLocation())
         val metrics=resources.displayMetrics
-        linkState.text=listOfNotNull(
+        linkState.showChanged(listOfNotNull(
             "Экран CarLink · ${metrics.widthPixels} × ${metrics.heightPixels} пикс.",
             if(WifiLinkService.active) WifiLinkService.status else null
-        ).joinToString("\n")
+        ).joinToString("\n"))
         updatePanels()
         val hint = NowPlayingService.hint
         navigation.visibility = if (hint == null) View.GONE else View.VISIBLE
-        navigationTitle.text = hint?.title.orEmpty()
-        navigationDetail.text = hint?.detail.orEmpty()
+        navigationTitle.showChanged(hint?.title.orEmpty())
+        navigationDetail.showChanged(hint?.detail.orEmpty())
         val manager = context.getSystemService(MediaSessionManager::class.java)
         controller = runCatching {
             manager.getActiveSessions(ComponentName(context, NowPlayingService::class.java))
@@ -1292,8 +1298,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val media = controller?.metadata
         val allowed = MusicAccess.mediaAccess(context)
         mediaPermission.visibility = if (allowed || controller != null) View.GONE else View.VISIBLE
-        musicTitle.text = media?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (allowed || controller != null) "Нет активного воспроизведения" else "Доступ к музыке не разрешён"
-        artist.text = media?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
+        musicTitle.showChanged(media?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: if (allowed || controller != null) "Нет активного воспроизведения" else "Доступ к музыке не разрешён")
+        artist.showChanged(media?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "")
         val art = media?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: media?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         if (art !== shownArt) {
             shownArt=art
@@ -1306,10 +1312,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 ))
             }
         }
-        if (art == null) {
+        if (art == null && !fallbackShown) {
             artwork.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(MusicAccess.MUSIC) }.getOrNull())
             artwork.scaleType = ImageView.ScaleType.CENTER_INSIDE
-        } else artwork.scaleType = ImageView.ScaleType.FIT_CENTER
+            fallbackShown = artwork.drawable != null
+        } else if (art != null && (fallbackShown || artwork.scaleType != ImageView.ScaleType.FIT_CENTER)) {
+            fallbackShown = false
+            artwork.scaleType = ImageView.ScaleType.FIT_CENTER
+        }
         val state = controller?.playbackState
         val playing = state?.state == PlaybackState.STATE_PLAYING
         val glyph=if(playing) "pause" else "play"
@@ -1815,6 +1825,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         updatePanels()
         weather.start()
         NowPlayingService.addBannerListener(bannerListener)
+        removeCallbacks(tick)
         post(tick)
     }
 
