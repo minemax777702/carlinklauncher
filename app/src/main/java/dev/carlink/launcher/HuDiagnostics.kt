@@ -12,7 +12,8 @@ import java.nio.ByteOrder
 
 internal object HuTrace {
     @Volatile private var active = false
-    @Synchronized fun note(s:String) {
+    private val changes=java.util.ArrayDeque<JSONObject>()
+    @JvmStatic @Synchronized fun note(s:String) {
         if (!active) return
         if (timeline.size>=4096) { timeline.removeFirst(); lost++ }
         timeline.addLast("${SystemClock.elapsedRealtime()-start} $s")
@@ -115,7 +116,12 @@ internal object HuTrace {
             a[3] = now
             if (channel=="VIDEO_RX") frames[5]++
             if (channel=="MIRROR_RX" && code==32) frames[4]++
-            if (channel.endsWith("_Close")) file?.let { f -> worker?.execute { checkpoint(f) } }
+            if (channel.endsWith("_Close")) file?.let { f ->
+                worker?.let { e ->
+                    e.execute { if(worker===e) checkpoint(f) }
+                    e.schedule({ if(worker===e) checkpoint(f) },2,java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
             if (channel!="VIDEO_RX" && code !in listOf(0x70000000,0x70000001,0x60000030) && !(channel.startsWith("MIRROR") && code in  listOf(32,64,65))) {
                 if (timeline.size >= 4096) { timeline.removeFirst(); lost++ }
                 timeline.addLast("$now $id $size")
@@ -150,7 +156,7 @@ internal object HuTrace {
         worker?.shutdownNow(); samples.clear(); pending.clear(); lost=0; frames.fill(0)
         end = 0L
         stats.clear()
-        timeline.clear()
+        timeline.clear(); changes.clear()
         routes.list = JSONArray()
         counts.clear()
         details.clear()
@@ -196,7 +202,19 @@ internal object HuTrace {
                 val items=JSONArray()
                 if(arr!=null) for(i in 0 until minOf(512,arr.length())) {
                     val item=arr.optJSONObject(i) ?: continue
-                    val safe=JSONObject()
+                    val safe=JSONObject().put("index",i)
+                    for(k in listOf("FunId","PauseMusic","thresholdLevel","RegCmd","responser")) {
+                        val v=item.opt(k)
+                        when {
+                            v is Number || v is Boolean -> safe.put(k,v)
+                            v is String && v.matches(Regex("[0-9]{1,6}|true|false")) -> safe.put(k,v)
+                            v is String -> {
+                                safe.put(k+"Length",v.length)
+                                safe.put(k+"Categories",JSONArray(listOf("音乐","下一首","上一首","暂停","播放","导航","电话","音量","next","previous","music","pause","play","volume","трек","музык","навигац","звон").filter { v.contains(it,true) }))
+                            }
+                            v is JSONArray -> safe.put(k+"Count",v.length())
+                        }
+                    }
                     for(k in listOf("id","cmd","type","cmdId","action","code")) if(item.opt(k) is Number) safe.put(k,item.opt(k))
                     if(i==0) row.put("schema",JSONArray(item.keys().asSequence().filter { it.matches(Regex("[A-Za-z_]{1,32}")) }.take(32).toList()))
                     if(safe.length()>0) items.put(safe)
@@ -208,10 +226,17 @@ internal object HuTrace {
                 if (!name.matches(Regex("[A-Za-z_][A-Za-z_0-9]{0,39}"))) continue
                 names.put(name)
                 val v = obj.opt(name)
-                if (name in listOf("music","tts","vr","talkie","autoChangeToBT","supportFunction","supportConnect","transportType","bluetoothPolicy","maxNaviIcon","usbSpeed","wifiSpeed","dpi","bluetooth","mode","width","height","displayRotation","status","supportH264IFrame","carConfig") && (v is Number || v is Boolean)) row.put(name,v)
+                if (name in listOf("night","type","code","result","state","value","enabled","mirrorMode","carMicSupportFeature","music","tts","vr","talkie","autoChangeToBT","supportFunction","supportConnect","transportType","bluetoothPolicy","maxNaviIcon","usbSpeed","wifiSpeed","dpi","bluetooth","mode","width","height","displayRotation","status","supportH264IFrame","carConfig") && (v is Number || v is Boolean)) row.put(name,v)
                 if (name in listOf("pxcVersion","protocolVersion","firmwareVersion") && v is String && v.matches(Regex("[0-9]{1,4}([.][0-9]{1,4}){1,4}"))) row.put(name,v)
             }
+            val cfg=obj.optJSONObject("carConfig") ?: runCatching { JSONObject(obj.optString("carConfig")) }.getOrNull()
+            if(cfg!=null) row.put("configFlags",capabilities(cfg))
+            if(obj.optString("night") in listOf("true","false","0","1") && obj.opt("night") is String) row.put("night",obj.optString("night"))
             row.put("fields", names)
+        }
+        if(cmd in listOf(0x10460,0x10200,0x10690,0x10610,0x103F0,0x20090,0x20091,0x200d0,0x200d1,0x10020)) {
+            if(changes.size>=256) changes.removeFirst()
+            changes.addLast(JSONObject().put("ms",now-start).put("command",id).put("data",row))
         }
         details[id] = row
     }
@@ -241,7 +266,7 @@ internal object HuTrace {
         }
         details[id] = row
     }
-    @Synchronized fun snapshot() = JSONObject().put("recording",active)
+    @Synchronized fun snapshot() = JSONObject().put("recording",active).put("changes",JSONArray(changes))
         .put("samples",JSONArray(samples)).put("timelineEvictions",lost)
         .put("durationMs",if (start == 0L) 0L else (if (active) SystemClock.elapsedRealtime() else end)-start)
         .put("packetColumns","count,payloadBytes,firstMs,lastMs,maxGapMs")
@@ -254,6 +279,7 @@ internal object HuTrace {
 class HuDiagnostics : LinkLab() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        HuTrace.note("Diagnostics create")
         title = "Диагностика ГУ"
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32,32,32,32) }
         val view = TextView(this).apply { text = LinkProbe.report().takeLast(800) + "\n" + HuTrace.snapshot().take(600); setTextIsSelectable(true) }
@@ -287,7 +313,7 @@ class HuDiagnostics : LinkLab() {
             val ok = runCatching {
                 val root=JSONObject(HuTrace.export(applicationContext))
                 java.util.zip.ZipOutputStream(requireNotNull(contentResolver.openOutputStream(uri,"wt"))).use { zip ->
-                    for (key in listOf("samples","received","packets","sampledTimeline","phoneAudioSnapshots","keys","summary")) {
+                    for (key in listOf("changes","samples","received","packets","sampledTimeline","phoneAudioSnapshots","keys","summary")) {
                         val value=if(key=="summary") root else root.remove(key)
                         zip.putNextEntry(java.util.zip.ZipEntry("$key.json"))
                         zip.write(value.toString().toByteArray())

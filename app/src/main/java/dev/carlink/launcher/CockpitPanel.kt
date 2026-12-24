@@ -403,12 +403,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
     private val mediaObserver = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
+            HuTrace.note("Media state=${state?.state}")
             stateDirty = true
         }
         override fun onQueueChanged(queue: MutableList<android.media.session.MediaSession.QueueItem>?) {
             queueDeadline = 0L
         }
         override fun onMetadataChanged(metadata: MediaMetadata?) {
+            HuTrace.note("Media metadata changed")
             mediaDirty = true
         }
         override fun onSessionDestroyed() {

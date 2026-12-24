@@ -167,6 +167,7 @@ class WifiAudio : Service() {
                     recorder = audio
                     audio.startRecording()
                     LinkProbe.record("Захват MEDIA запущен")
+                    HuTrace.note("PCM rate=${audio.sampleRate} channels=${audio.channelCount} encoding=${audio.audioFormat} force=$force")
                     val buf = ByteArray(3840)
                     var tested=false
                     var silent=0
@@ -186,8 +187,9 @@ class WifiAudio : Service() {
                             LinkProbe.record("PCM: тишина 1,5 с, возврат громкости")
                             restorePhone()
                         }
-                        if ((sent+skipped)%250==0) LinkProbe.record("PCM: $sent / пропуск $skipped / не тишина $signal")
+                        if (sent+skipped==1 || (sent+skipped)%250==0) LinkProbe.record("PCM: $sent / пропуск $skipped / не тишина $signal")
                     }
+                    HuTrace.note("PCM end sent=$sent skipped=$skipped signal=$signal")
                 } catch (e: Exception) {
                     LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
                 } finally {
