@@ -193,18 +193,55 @@ internal class Session(
     }
 
     override fun onTouch(action: Int, x: Int, y: Int) = onTouch(action, x, y, 0)
+    private val touchLock = Any()
+    private class Moves(val owner: Any) {
+        val points = linkedMapOf<Int, Pair<Int, Int>>()
+    }
+    private var pendingMoves: Moves? = null
+
     override fun onTouch(action: Int, x: Int, y: Int, slot: Int) {
         val capture = config ?: return
-        if (closed.get()) return
-        main.post {
-            if (config === capture && !closed.get()) {
-                boostRate()
-                display?.touch(action, x, y, slot, capture.width, capture.height)
+        if (closed.get() || slot !in 0..31) return
+        synchronized(touchLock) {
+            if (action == android.view.MotionEvent.ACTION_MOVE) {
+                val current = pendingMoves
+                if (current != null && current.owner === capture) {
+                    current.points[slot] = x to y
+                    return
+                }
+                val batch = Moves(capture)
+                batch.points[slot] = x to y
+                pendingMoves = batch
+                if (!main.post {
+                    synchronized(touchLock) {
+                        if (pendingMoves === batch) pendingMoves = null
+                    }
+                    if (config === capture && !closed.get()) {
+                        boostRate()
+                        for ((id, point) in batch.points) {
+                            display?.touch(action, point.first, point.second, id, capture.width, capture.height)
+                        }
+                    }
+                }) pendingMoves = null
+            } else {
+                pendingMoves = null
+                main.post {
+                    if (config === capture && !closed.get()) {
+                        boostRate()
+                        display?.touch(action, x, y, slot, capture.width, capture.height)
+                    }
+                }
             }
         }
     }
 
-    override fun onTouchCancel() { main.post { display?.cancelTouch() } }
+    override fun onTouchCancel() {
+        synchronized(touchLock) {
+            pendingMoves = null
+            main.post { display?.cancelTouch() }
+        }
+    }
+
     override fun onKey(key: Int) {
         if (key == MirrorControlChannel.KEY_HOME || key == MirrorControlChannel.KEY_BACK) {
             main.post { display?.home() }
