@@ -273,13 +273,15 @@ internal class MapsCheck(private val ctx:Context){
         surfaceAnnouncement++
         if(old==null){afterRelease();return}
         val callback=surfaceCallback
-        var released=false
-        val release=Runnable{
-            if(!released){
-                released=true
-                runCatching{old.close()}
-                afterRelease()
-            }
+        runCatching { old.setOnImageAvailableListener(null, null) }
+        var pending: (() -> Unit)? = {
+            runCatching { old.close() }
+            afterRelease()
+        }
+        val release = Runnable {
+            val action = pending
+            pending = null
+            action?.invoke()
         }
         if(callback==null){release.run();return}
         handler.postDelayed(release,1500)

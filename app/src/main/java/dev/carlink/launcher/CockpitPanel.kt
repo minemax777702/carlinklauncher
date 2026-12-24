@@ -1939,6 +1939,17 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         artRevision++
         artJob?.cancel(true)
         artJob = null
+        queueRows.removeAllViews()
+        queueSnapshot = emptyList()
+        queueArtSnapshot = emptyMap()
+        queueSession = null
+        queueItem = null
+        queueActions = null
+        queueStatus = ""
+        queueCanSkip = false
+        currentTrack = null
+        draggingTrack = null
+        pendingSeek = null
         cachedPlayback = null
         stateDirty = true
         queueDeadline = 0L
