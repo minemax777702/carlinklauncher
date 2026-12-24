@@ -154,10 +154,10 @@ class WifiAudio : Service() {
                     if (!latch.await(2, TimeUnit.SECONDS)) {
                         LinkProbe.record("Нет ответа 0x20091 за 2 с")
                         if (!force || LinkProbe.channel !== p) return@Thread
-                        LinkProbe.record("Пробная передача без ACK · 10 секунд")
+                        LinkProbe.record("Пробная передача без ACK · 30 минут")
                     }
                     if (LinkProbe.denied) return@Thread
-                    val limit = if (latch.count>0) SystemClock.elapsedRealtime()+10000 else Long.MAX_VALUE
+                    val limit = if (latch.count>0) SystemClock.elapsedRealtime() + 30L * 60_000L else Long.MAX_VALUE
                     val capture = AudioPlaybackCaptureConfiguration.Builder(mp)
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA).build()
                     val audio = AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)

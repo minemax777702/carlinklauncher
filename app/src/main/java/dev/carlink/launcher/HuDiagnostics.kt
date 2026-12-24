@@ -291,7 +291,7 @@ class HuDiagnostics : LinkLab() {
         }
         button("Начать новую запись") { HuTrace.begin(this); HuTrace.sample(this,"start") }
         button("Обновить") { HuTrace.sample(this,"refresh") }
-        button("Принудительный тест Wi-Fi Audio · без ответа до 10 с") { launchAudio() }
+        button("Принудительный тест Wi-Fi Audio · без ответа до 30 мин") { launchAudio() }
         button("Остановить звук") { stopService(Intent(this,WifiAudio::class.java)) }
         button("Остановить запись") { stopService(Intent(this,WifiAudio::class.java)); HuTrace.sample(this,"stop"); HuTrace.stop() }
         button("Экспорт ZIP · текущая или последняя запись") {
