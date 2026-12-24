@@ -13,9 +13,28 @@ import dev.caraalink.video.TouchContacts
 /** Main-thread-owned private display; no screen recording or permission to inject system input. */
 internal class CarDisplay(context: Context, surface: Surface, width: Int, height: Int) : AutoCloseable {
     private val contacts = TouchContacts()
+    private val app = context.applicationContext
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val refresh = Runnable { redraw() }
+    private fun refreshAfterTransition() {
+        if (closed) return
+        main.removeCallbacks(refresh)
+        redraw()
+        main.postDelayed(refresh, 350L)
+    }
+
+    private val screenEvents = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            refreshAfterTransition()
+        }
+    }
+
     private val display = context.getSystemService(DisplayManager::class.java).createVirtualDisplay(
         "CarLink", width, height, 160, surface,
-        DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+        object : android.hardware.display.VirtualDisplay.Callback() {
+            override fun onResumed() = refreshAfterTransition()
+        }, main
     ) ?: error("VirtualDisplay unavailable")
     private val window = Presentation(context, display.display, android.R.style.Theme_Material_NoActionBar_Fullscreen)
     private val panel: View
@@ -29,7 +48,17 @@ internal class CarDisplay(context: Context, surface: Surface, width: Int, height
             // Applies only to this private, own-content virtual display.
             window.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
             window.show()
+            val filter = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_SCREEN_OFF)
+                addAction(android.content.Intent.ACTION_SCREEN_ON)
+                addAction(android.content.Intent.ACTION_USER_PRESENT)
+            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                app, screenEvents, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         } catch (e: Exception) {
+            closed = true
+            main.removeCallbacks(refresh)
             runCatching { window.dismiss() }
             display.release()
             throw e
@@ -64,8 +93,10 @@ internal class CarDisplay(context: Context, surface: Surface, width: Int, height
 
     override fun close() {
         if (closed) return
-        cancelTouch()
+        runCatching { cancelTouch() }
         closed = true
+        main.removeCallbacks(refresh)
+        runCatching { app.unregisterReceiver(screenEvents) }
         try { window.dismiss() } finally { display.release() }
     }
 }
