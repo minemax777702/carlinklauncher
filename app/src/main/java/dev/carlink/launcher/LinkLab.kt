@@ -99,6 +99,30 @@ open class LinkLab : Activity() {
 }
 
 class WifiAudio : Service() {
+    private var savedVolume = 0
+    private var closing = false
+    @Synchronized private fun quietPhone() {
+        if (closing) return
+        runCatching {
+            val manager = getSystemService(AudioManager::class.java)
+            val stream = AudioManager.STREAM_MUSIC
+            val level = manager.getStreamVolume(stream)
+            if (level <= 0 || manager.isVolumeFixed || manager.mode != AudioManager.MODE_NORMAL) return
+            manager.setStreamVolume(stream, 0, 0)
+            savedVolume = level
+            LinkProbe.record("Громкость MEDIA: ${manager.getStreamVolume(stream)}")
+        }.onFailure { LinkProbe.record("Не удалось отключить MEDIA") }
+    }
+    @Synchronized private fun restorePhone() {
+        val level = savedVolume
+        if (level <= 0) return
+        runCatching {
+            val manager = getSystemService(AudioManager::class.java)
+            if (manager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0)
+                manager.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
+            savedVolume = 0
+        }.onFailure { LinkProbe.record("Ошибка восстановления MEDIA") }
+    }
     private var worker: Thread? = null
     private var projection: MediaProjection? = null
     override fun onBind(intent: Intent?) = null
@@ -144,12 +168,24 @@ class WifiAudio : Service() {
                     audio.startRecording()
                     LinkProbe.record("Захват MEDIA запущен")
                     val buf = ByteArray(3840)
+                    var tested=false
+                    var silent=0
                     var sent=0; var skipped=0; var signal=0
                     while (!LinkProbe.denied && SystemClock.elapsedRealtime()<limit && !Thread.currentThread().isInterrupted && LinkProbe.channel === p) {
                         val n = audio.read(buf, 0, buf.size)
                         if (n <= 0) { LinkProbe.record("AudioRecord: $n"); break }
-                        if ((0 until n).any { buf[it].toInt()!=0 }) signal++
+                        val audible = (0 until n).any { buf[it].toInt()!=0 }
+                        if (audible) signal++
+                        silent = if (audible) 0 else silent+1
                         if (p.sendP2C(0x60000030, if (n == buf.size) buf else buf.copyOf(n))) sent++ else skipped++
+                        if (!tested && sent >= 5 && audible) {
+                            tested=true
+                            quietPhone()
+                        }
+                        if (tested && silent==75) {
+                            LinkProbe.record("PCM: тишина 1,5 с, возврат громкости")
+                            restorePhone()
+                        }
                         if ((sent+skipped)%250==0) LinkProbe.record("PCM: $sent / пропуск $skipped / не тишина $signal")
                     }
                 } catch (e: Exception) {
@@ -157,6 +193,7 @@ class WifiAudio : Service() {
                 } finally {
                     if (LinkProbe.ack === latch) LinkProbe.ack = null
                     LinkProbe.record("Завершение PCM")
+                    restorePhone()
                     recorder?.release()
                     runCatching { p.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
                     stopSelf()
@@ -169,6 +206,7 @@ class WifiAudio : Service() {
         return START_NOT_STICKY
     }
     override fun onDestroy() {
+        synchronized(this) { closing=true; restorePhone() }
         worker?.interrupt()
         projection?.stop()
         super.onDestroy()
