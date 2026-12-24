@@ -12,6 +12,11 @@ import java.nio.ByteOrder
 
 internal object HuTrace {
     @Volatile private var active = false
+    @Synchronized fun note(s:String) {
+        if (!active) return
+        if (timeline.size>=4096) { timeline.removeFirst(); lost++ }
+        timeline.addLast("${SystemClock.elapsedRealtime()-start} $s")
+    }
     private var start = 0L
     private var worker: java.util.concurrent.ScheduledExecutorService? = null
     private var file: java.io.File? = null
@@ -111,7 +116,7 @@ internal object HuTrace {
             if (channel=="VIDEO_RX") frames[5]++
             if (channel=="MIRROR_RX" && code==32) frames[4]++
             if (channel.endsWith("_Close")) file?.let { f -> worker?.execute { checkpoint(f) } }
-            if (a[0] <= 3 || (channel!="VIDEO_RX" && code!=32 && code!=0x60000030)) {
+            if (channel!="VIDEO_RX" && code !in listOf(0x70000000,0x70000001,0x60000030) && !(channel.startsWith("MIRROR") && code in  listOf(32,64,65))) {
                 if (timeline.size >= 4096) { timeline.removeFirst(); lost++ }
                 timeline.addLast("$now $id $size")
             }
@@ -121,7 +126,7 @@ internal object HuTrace {
         val out = JSONObject()
         if (depth > 2) return out
         for (k in obj.keys().asSequence().take(64)) {
-            if (!k.matches(Regex("(?i)(support|enable|audio|video|screen|display|touch|bluetooth|wifi|gps|voice|mic|hud|key|call|navi|carConfig|mode|width|height|fps|codec|status|music|tts|vr|talkie)[a-zA-Z_0-9]{0,32}"))) continue
+            if (!k.matches(Regex("(?i)(mirrorMode|useBTCallRecords|carMicSupportFeature|support|enable|audio|video|screen|display|touch|bluetooth|wifi|gps|voice|mic|hud|key|call|navi|carConfig|mode|width|height|fps|codec|status|music|tts|vr|talkie)[a-zA-Z_0-9]{0,32}"))) continue
             if (k.contains(Regex("(?i)(uuid|serial|password|token|address|number|secret|mac|phoneId)"))) continue
             val v = obj.opt(k)
             when (v) {
@@ -171,7 +176,7 @@ internal object HuTrace {
     @Synchronized fun pxc(cmd: Int, body: ByteArray, tx:Boolean=false) {
         if (!active) return
         packet(if(tx) "PXC_TX" else "PXC_RX",cmd,body.size)
-        if(cmd==0x60000030 || cmd==0x103A0) return
+        if(cmd==0x70000000 || cmd==0x70000001 || cmd==0x60000030 || cmd==0x103A0) return
         val id = (if(tx) "TX PXC 0x" else "PXC 0x") + cmd.toUInt().toString(16)
         count(id)
         if (details.size >= 128 && id !in details) return
@@ -185,6 +190,19 @@ internal object HuTrace {
             if (cmd in listOf(0x20090,0x20091,0x200d0,0x200d1,0x10020))
                 for (field in listOf("type","sampleRate","channel","format","result","code","error","success","enabled"))
                     obj.opt(field)?.let { if (it is Boolean || it is Number) row.put(field,it) }
+            if(cmd==0x10470) {
+                val arr=obj.optJSONArray("cmds")
+                row.put("cnt",obj.optInt("cnt",-1)).put("type",obj.optInt("type",-1)).put("length",arr?.length() ?: -1)
+                val items=JSONArray()
+                if(arr!=null) for(i in 0 until minOf(512,arr.length())) {
+                    val item=arr.optJSONObject(i) ?: continue
+                    val safe=JSONObject()
+                    for(k in listOf("id","cmd","type","cmdId","action","code")) if(item.opt(k) is Number) safe.put(k,item.opt(k))
+                    if(i==0) row.put("schema",JSONArray(item.keys().asSequence().filter { it.matches(Regex("[A-Za-z_]{1,32}")) }.take(32).toList()))
+                    if(safe.length()>0) items.put(safe)
+                }
+                row.put("commands",items)
+            }
             val names = JSONArray()
             for (name in obj.keys().asSequence().take(80)) {
                 if (!name.matches(Regex("[A-Za-z_][A-Za-z_0-9]{0,39}"))) continue
@@ -233,12 +251,12 @@ internal object HuTrace {
         .put("received",JSONObject(details)).put("keys",JSONArray(keys)).toString(2)
 }
 
-class HuDiagnostics : Activity() {
+class HuDiagnostics : LinkLab() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         title = "Диагностика ГУ"
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32,32,32,32) }
-        val view = TextView(this).apply { text = HuTrace.snapshot().take(1800); setTextIsSelectable(true) }
+        val view = TextView(this).apply { text = LinkProbe.report().takeLast(800) + "\n" + HuTrace.snapshot().take(600); setTextIsSelectable(true) }
         box.addView(TextView(this).apply {
             text = "Начните запись до подключения. Вернитесь назад и подключите ГУ. После проверки остановите запись и сохраните ZIP. Автосохранение каждые 10 секунд. Новая запись удалит предыдущую."
         })
@@ -247,9 +265,9 @@ class HuDiagnostics : Activity() {
         }
         button("Начать новую запись") { HuTrace.begin(this); HuTrace.sample(this,"start") }
         button("Обновить") { HuTrace.sample(this,"refresh") }
-        for (label in listOf("ГУ подключено","Кнопки руля","Музыка","Звук Wi-Fi","Голосовой ввод","Звонок","Штатный экран","Возврат в CarbitLink"))
-            button("Метка: " + label) { HuTrace.sample(this,label) }
-        button("Остановить запись") { HuTrace.sample(this,"stop"); HuTrace.stop() }
+        button("Принудительный тест Wi-Fi Audio · без ответа до 10 с") { launchAudio() }
+        button("Остановить звук") { stopService(Intent(this,WifiAudio::class.java)) }
+        button("Остановить запись") { stopService(Intent(this,WifiAudio::class.java)); HuTrace.sample(this,"stop"); HuTrace.stop() }
         button("Экспорт ZIP · текущая или последняя запись") {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)

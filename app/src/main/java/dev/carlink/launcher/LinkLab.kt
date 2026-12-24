@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 
 internal object LinkProbe {
     @Volatile var channel: PxcChannel? = null
+    @Volatile var denied=false
     @Volatile var ack: CountDownLatch? = null
     @Volatile var logging = false
     private val events = java.util.ArrayDeque<String>()
@@ -29,12 +30,18 @@ internal object LinkProbe {
         record("0x20020: $sent $dimensions")
     }
     @Synchronized fun record(line: String) {
+        if (!line.startsWith("RX ")) HuTrace.note(line)
         if (events.size >= 100) events.removeFirst()
         events.addLast("${SystemClock.elapsedRealtime()} $line")
     }
     @Synchronized fun report() = events.joinToString("\n")
     fun receive(source: PxcChannel, cmd: Int, body: ByteArray) {
-        if (source === channel && cmd == 0x20091) ack?.countDown()
+        if (source === channel && cmd == 0x20091) {
+            val reply = runCatching { org.json.JSONObject(String(body)) }.getOrNull()
+            denied = reply?.optBoolean("success",true)==false || reply?.optBoolean("enabled",true)==false || (reply?.optInt("error",0) ?: 0)!=0
+            HuTrace.note("ACK 0x20091 · явный отказ: $denied")
+            ack?.countDown()
+        }
         if (!logging || cmd == 0x70000000 || cmd == 0x70000001) return
         val keys = if (body.size in 2..8192 && body[0].toInt() == 123) runCatching {
             org.json.JSONObject(String(body, Charsets.UTF_8)).keys().asSequence().filter {
@@ -45,10 +52,17 @@ internal object LinkProbe {
     }
 }
 
-class LinkLab : Activity() {
+open class LinkLab : Activity() {
+    protected fun launchAudio() {
+        HuTrace.note("Запрос Wi-Fi Audio")
+        if (LinkProbe.channel == null) { HuTrace.note("Нет PXC"); Toast.makeText(this,"Подключите ГУ по Wi-Fi",1).show() }
+        else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),1)
+        else startActivityForResult(manager.createScreenCaptureIntent(),2)
+    }
     private val manager get() = getSystemService(MediaProjectionManager::class.java)
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (this is HuDiagnostics) return
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val log = TextView(this).apply { setTextIsSelectable(true); text = LinkProbe.report() }
         fun button(label: String, run: () -> Unit) {
@@ -73,12 +87,14 @@ class LinkLab : Activity() {
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code==1 && results.firstOrNull()!=0) HuTrace.note("Нет разрешения RECORD_AUDIO")
         if (code == 1 && results.firstOrNull() == 0) startActivityForResult(manager.createScreenCaptureIntent(), 2)
     }
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (code==2 && result!=RESULT_OK) HuTrace.note("Захват отменён")
         if (code == 2 && result == RESULT_OK && data != null)
-            startForegroundService(Intent(this, WifiAudio::class.java).putExtra("grant", data))
+            runCatching { startForegroundService(Intent(this, WifiAudio::class.java).putExtra("grant", data).putExtra("force",this is HuDiagnostics)) }.onFailure { HuTrace.note("Ошибка запуска: "+it.javaClass.simpleName) }
     }
 }
 
@@ -88,6 +104,7 @@ class WifiAudio : Service() {
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
         if (worker != null) return START_NOT_STICKY
+        val force = intent?.getBooleanExtra("force",false)==true
         val grant = intent?.getParcelableExtra<Intent>("grant")
         val p = LinkProbe.channel
         if (grant == null || p == null) { stopSelf(); return START_NOT_STICKY }
@@ -107,12 +124,16 @@ class WifiAudio : Service() {
                 val latch = CountDownLatch(1)
                 var recorder: AudioRecord? = null
                 try {
+                    LinkProbe.denied=false
                     LinkProbe.ack = latch
                     check(p.sendP2C(0x20090, """{"type":4,"sampleRate":48000,"channel":2,"format":3}""".toByteArray()))
                     if (!latch.await(2, TimeUnit.SECONDS)) {
                         LinkProbe.record("Нет ответа 0x20091 за 2 с")
-                        return@Thread
+                        if (!force || LinkProbe.channel !== p) return@Thread
+                        LinkProbe.record("Пробная передача без ACK · 10 секунд")
                     }
+                    if (LinkProbe.denied) return@Thread
+                    val limit = if (latch.count>0) SystemClock.elapsedRealtime()+10000 else Long.MAX_VALUE
                     val capture = AudioPlaybackCaptureConfiguration.Builder(mp)
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA).build()
                     val audio = AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
@@ -121,17 +142,21 @@ class WifiAudio : Service() {
                         .setBufferSizeInBytes(maxOf(15360, AudioRecord.getMinBufferSize(48000, 12, 2))).build()
                     recorder = audio
                     audio.startRecording()
-                    LinkProbe.record("0x20091 получен · захват MEDIA запущен")
+                    LinkProbe.record("Захват MEDIA запущен")
                     val buf = ByteArray(3840)
-                    while (!Thread.currentThread().isInterrupted && LinkProbe.channel === p) {
+                    var sent=0; var skipped=0; var signal=0
+                    while (!LinkProbe.denied && SystemClock.elapsedRealtime()<limit && !Thread.currentThread().isInterrupted && LinkProbe.channel === p) {
                         val n = audio.read(buf, 0, buf.size)
-                        if (n <= 0) break
-                        p.sendP2C(0x60000030, if (n == buf.size) buf else buf.copyOf(n))
+                        if (n <= 0) { LinkProbe.record("AudioRecord: $n"); break }
+                        if ((0 until n).any { buf[it].toInt()!=0 }) signal++
+                        if (p.sendP2C(0x60000030, if (n == buf.size) buf else buf.copyOf(n))) sent++ else skipped++
+                        if ((sent+skipped)%250==0) LinkProbe.record("PCM: $sent / пропуск $skipped / не тишина $signal")
                     }
                 } catch (e: Exception) {
                     LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
                 } finally {
                     if (LinkProbe.ack === latch) LinkProbe.ack = null
+                    LinkProbe.record("Завершение PCM")
                     recorder?.release()
                     runCatching { p.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
                     stopSelf()
