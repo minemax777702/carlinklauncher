@@ -22,6 +22,7 @@
   <package android:name="ru.yandex.music"/>
   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
  </queries>
+ <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
  <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="CarLink" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
   <provider android:name="androidx.core.content.FileProvider" android:authorities="dev.carlink.launcher.updates" android:exported="false" android:grantUriPermissions="true">
    <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
