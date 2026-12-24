@@ -1210,6 +1210,29 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private var loadedPhoto: String? = null
     private var loadedWallpaper = -1
+    private fun decodeMenuPhoto(file: java.io.File, width: Int, height: Int): Bitmap? {
+        val options = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        android.graphics.BitmapFactory.decodeFile(file.path, options)
+        val w = options.outWidth
+        val h = options.outHeight
+        if (w <= 0 || h <= 0) return null
+
+        var sample = 1
+        while (sample < (1 shl 30)) {
+            val next = sample * 2
+            val fits = w / next >= width && h / next >= height
+            val pixels = ((w.toLong() + sample - 1) / sample) *
+                ((h.toLong() + sample - 1) / sample)
+            if (!fits && pixels <= 4_194_304L) break
+            sample = next
+        }
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sample
+        return android.graphics.BitmapFactory.decodeFile(file.path, options)
+    }
+
     private fun refreshMenuBackground() {
         val preferences=context.getSharedPreferences("appearance",0)
         val photo=preferences.getString("photo","").orEmpty()
@@ -1219,8 +1242,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             loadedWallpaper=wallpaper
             appGrid.background=menuWallpaper(wallpaper)
             updateBackgroundSelection()
-            if(photo.isNotEmpty()) Thread {
-                val bitmap=android.graphics.BitmapFactory.decodeFile(java.io.File(context.filesDir,"menu.jpg").path)
+            if (photo.isEmpty()) return
+            val metrics = resources.displayMetrics
+            val targetWidth = appGrid.width.takeIf { it > 0 } ?: metrics.widthPixels
+            val targetHeight = appGrid.height.takeIf { it > 0 } ?: metrics.heightPixels
+            Thread {
+                val bitmap = decodeMenuPhoto(java.io.File(context.filesDir, "menu.jpg"), targetWidth, targetHeight)
                 if(bitmap!=null) post {
                     if(loadedPhoto==photo && context.getSharedPreferences("appearance",0).getString("photo","").orEmpty()==photo) appGrid.background=object:android.graphics.drawable.BitmapDrawable(resources,bitmap){
                         override fun draw(canvas:android.graphics.Canvas){
