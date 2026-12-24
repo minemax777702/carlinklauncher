@@ -261,7 +261,27 @@ internal class Session(
         }
     }
 
+    private var lastMedia = -1
+    private var lastMediaAt = 0L
+
     override fun onKey(key: Int) {
+        if (key in intArrayOf(85, 87, 88, 126, 127)) {
+            main.post {
+                if (closed.get()) return@post
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (key == lastMedia && now - lastMediaAt < 250L) return@post
+                lastMedia = key
+                lastMediaAt = now
+                val audio = context.getSystemService(android.media.AudioManager::class.java)
+                runCatching {
+                    for (action in 0..1) {
+                        audio.dispatchMediaKeyEvent(android.view.KeyEvent(now, android.os.SystemClock.elapsedRealtime(), action, key, 0))
+                    }
+                }.onSuccess { dev.carlink.launcher.HuTrace.note("MIRROR → Android: $key") }
+                    .onFailure { dev.carlink.launcher.HuTrace.note("Ошибка медиакнопки: $key") }
+            }
+            return
+        }
         if (key == MirrorControlChannel.KEY_HOME || key == MirrorControlChannel.KEY_BACK) {
             main.post { display?.home() }
         }
