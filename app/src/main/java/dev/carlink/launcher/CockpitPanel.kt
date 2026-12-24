@@ -395,7 +395,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         musicCard.background = null
         if (source == null) return
         val limit = maxOf(artwork.width, artwork.height, dp(320)).coerceAtMost(1280)
-        artJob = LauncherWorkers.pool.submit {
+        artJob = LauncherWorkers.submit {
             val result = runCatching {
                 val ratio = minOf(1.0, limit.toDouble() / maxOf(source.width, source.height))
                 val cover = if (ratio == 1.0) source else Bitmap.createScaledBitmap(
@@ -415,7 +415,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                     }
                 }
             }
-        }
+        } ?: run { artwork.setImageBitmap(source); null }
     }
     private val mediaObserver = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -1313,7 +1313,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val metrics = resources.displayMetrics
             val targetWidth = appGrid.width.takeIf { it > 0 } ?: metrics.widthPixels
             val targetHeight = appGrid.height.takeIf { it > 0 } ?: metrics.heightPixels
-            photoJob = LauncherWorkers.pool.submit {
+            photoJob = LauncherWorkers.submit {
                 val bitmap = decodeMenuPhoto(java.io.File(context.filesDir, "menu.jpg"), targetWidth, targetHeight)
                 if(bitmap!=null && !Thread.currentThread().isInterrupted) post {
                     if(isAttachedToWindow && loadedPhoto==photo && context.getSharedPreferences("appearance",0).getString("photo","").orEmpty()==photo) appGrid.background=object:android.graphics.drawable.BitmapDrawable(resources,bitmap){
@@ -1326,7 +1326,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                         }
                     }
                 }
-            }
+            } ?: run { loadedPhoto = null; null }
         }
     }
 

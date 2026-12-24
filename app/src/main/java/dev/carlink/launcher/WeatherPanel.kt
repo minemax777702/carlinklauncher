@@ -39,6 +39,7 @@ internal class WeatherPanel(
     private val blue = 0xff73baff.toInt()
     private val content = LinearLayout(context).apply { orientation = VERTICAL }
     @Volatile private var forecastAllowed = preferences.getBoolean("enabled", true)
+    private var weatherJob: java.util.concurrent.Future<*>? = null
     private var loading = false
     @Volatile private var requestId = 0
     private var lastLoadedAt = 0L
@@ -83,6 +84,10 @@ internal class WeatherPanel(
     }
 
     fun stop() {
+        weatherJob?.cancel(true)
+        weatherJob = null
+        requestId++
+        loading = false
         if (!running) return
         running = false
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
@@ -475,7 +480,8 @@ internal class WeatherPanel(
         loading = true
         status = ""
         render()
-        LauncherWorkers.pool.execute {
+        weatherJob?.cancel(true)
+        weatherJob = LauncherWorkers.submit {
             val result = runCatching {
                 val current = "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m"
                 val hourly = "temperature_2m,dew_point_2m,precipitation_probability,snow_depth,weather_code,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,uv_index,uv_index_clear_sky,is_day,wet_bulb_temperature_2m,freezing_level_height,soil_temperature_0cm"
@@ -525,7 +531,7 @@ internal class WeatherPanel(
                     if (serial == requestId && forecastAllowed && running) { place = city; render() }
                 }
             }
-        }
+        } ?: run { loading = false; status = "Повторите позже"; render(); null }
     }
 
     private fun description(code: Int): String = when (code) {

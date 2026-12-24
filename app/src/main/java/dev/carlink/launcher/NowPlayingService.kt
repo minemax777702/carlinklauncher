@@ -215,7 +215,7 @@ object BannerApps {
         dialog.window?.setLayout(-1, -1)
         data class Item(val id: String, val label: String, val sys: Boolean, val info: android.content.pm.ApplicationInfo)
         val pm = c.packageManager
-        LauncherWorkers.pool.execute {
+        LauncherWorkers.submit {
             val apps = pm.getInstalledApplications(0).filter { it.enabled }.map {
                 Item(it.packageName, runCatching { it.loadLabel(pm).toString() }.getOrDefault(it.packageName),
                     (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0, it)
@@ -336,6 +336,6 @@ object BannerApps {
                 })
                 refresh()
             }
-        }
+        } ?: run { dialog.dismiss(); android.widget.Toast.makeText(c, "Повторите позже", android.widget.Toast.LENGTH_SHORT).show() }
     }
 }
