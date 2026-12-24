@@ -224,6 +224,7 @@ public final class Dashboard extends Activity {
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
         }
         android.content.SharedPreferences prefsCar = getSharedPreferences("wireless", MODE_PRIVATE);
+        action(actions, "Диагностика ГУ", false, v -> startActivity(new android.content.Intent(this, HuDiagnostics.class)));
         action(actions, "CarbitLink · звук и диагностика", false, v -> startActivity(new android.content.Intent(this, LinkLab.class)));
         action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
             String target = prefsCar.getString("address", null);

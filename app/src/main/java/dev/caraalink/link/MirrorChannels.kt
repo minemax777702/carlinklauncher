@@ -132,6 +132,7 @@ class MirrorControlChannel(
     }
 
     private fun handle(stream: MirrorStream, type: Int, body: ByteArray) {
+        dev.carlink.launcher.HuTrace.mirror(type, body)
         if (type != REQ_SCREEN_EVENT && type != REQ_HEARTBEAT) {
             logger.log("MIRROR ctrl 0x%04X len=%d".format(type, body.size))
         }

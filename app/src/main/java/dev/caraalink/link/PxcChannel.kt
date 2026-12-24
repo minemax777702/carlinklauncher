@@ -94,6 +94,7 @@ class PxcChannel(
     }
 
     private fun handle(stream: MirrorStream, cmd: Int, extra: Int, body: ByteArray) {
+        dev.carlink.launcher.HuTrace.pxc(cmd, body)
         dev.carlink.launcher.LinkProbe.receive(this, cmd, body)
         if (channelOf[stream.localId] == null) {
             channelOf[stream.localId] = cmd
