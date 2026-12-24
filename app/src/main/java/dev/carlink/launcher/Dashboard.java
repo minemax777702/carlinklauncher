@@ -223,6 +223,26 @@ public final class Dashboard extends Activity {
             bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
         }
+        android.widget.CheckBox autoCar = new android.widget.CheckBox(this);
+        autoCar.setText("Автоподключение при GEELY_BT");
+        android.content.SharedPreferences wireless = getSharedPreferences("wireless", MODE_PRIVATE);
+        String savedCar = wireless.getString("geelyTarget", null);
+        autoCar.setChecked(savedCar != null && savedCar.equals(wireless.getString("address", null)));
+        autoCar.setOnClickListener(v -> {
+            String target = wireless.getString("address", null);
+            if (!autoCar.isChecked()) {
+                wireless.edit().remove("geelyTarget").apply();
+            } else if (target == null) {
+                autoCar.setChecked(false);
+                android.widget.Toast.makeText(this, "Сначала выберите автомобиль", android.widget.Toast.LENGTH_LONG).show();
+            } else if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                autoCar.setChecked(false);
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS);
+            } else {
+                wireless.edit().putString("geelyTarget", target).apply();
+            }
+        });
+        actions.addView(autoCar);
         action(actions, "Уведомления · Приложения", false, view -> BannerApps.show(this));
         notificationAccess = action(actions, "Доступ к уведомлениям", false, view ->
                 startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
