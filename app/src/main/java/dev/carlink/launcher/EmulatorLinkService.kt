@@ -146,6 +146,7 @@ class EmulatorLinkService : Service() {
             }
             val out = DataOutputStream(client.getOutputStream())
             val packet = ByteArrayOutputStream()
+            val scratch = ByteArray(64 * 1024)
             val info = MediaCodec.BufferInfo()
             try {
                 while (!stopped && !client.isClosed) {
@@ -157,10 +158,12 @@ class EmulatorLinkService : Service() {
                             val buffer = codec.getOutputBuffer(index) ?: throw IOException("Нет буфера H.264")
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
-                            val bytes = ByteArray(info.size)
-                            buffer.get(bytes)
-                            packet.write(bytes)
-                            if (packet.size() > 8_388_608) throw IOException("Слишком большой кадр H.264")
+                            if (info.size > 8_388_608 - packet.size()) throw IOException("Слишком большой кадр H.264")
+                            while (buffer.hasRemaining()) {
+                                val count = minOf(buffer.remaining(), scratch.size)
+                                buffer.get(scratch, 0, count)
+                                packet.write(scratch, 0, count)
+                            }
                         }
                     } finally {
                         codec.releaseOutputBuffer(index, false)
