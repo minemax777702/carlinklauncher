@@ -224,6 +224,53 @@ object BannerApps {
                 if (!dialog.isShowing || c.isDestroyed) return@runOnUiThread
                 var rows = apps
                 fun recount() { count.text = "Разрешено: " + apps.count { allowed(c,it.id) } + " из " + apps.size }
+                val iconSize = (pad * 2).coerceAtLeast(1)
+                val icons = object : android.util.LruCache<String, android.graphics.Bitmap>(4 * 1024 * 1024) {
+                    override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+                }
+                val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+                val requests = java.util.WeakHashMap<android.widget.Switch, java.util.concurrent.atomic.AtomicBoolean>()
+                val thread = android.os.HandlerThread("BannerIcons", android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                thread.start()
+                val worker = android.os.Handler(thread.looper)
+                dialog.setOnDismissListener {
+                    closed.set(true)
+                    worker.removeCallbacksAndMessages(null)
+                    thread.quit()
+                    icons.evictAll()
+                }
+                fun bindIcon(view: android.widget.Switch, item: Item) {
+                    val key = item.id
+                    requests.remove(view)?.set(false)
+                    view.tag = key
+                    fun display(bitmap: android.graphics.Bitmap?) {
+                        val icon = bitmap?.let {
+                            android.graphics.drawable.BitmapDrawable(c.resources, it)
+                        } ?: android.graphics.drawable.ColorDrawable(0)
+                        icon.setBounds(0, 0, iconSize, iconSize)
+                        view.setCompoundDrawables(icon, null, null, null)
+                    }
+                    val cached = icons.get(key)
+                    display(cached)
+                    if (cached != null) return
+                    val request = java.util.concurrent.atomic.AtomicBoolean(true)
+                    requests.put(view, request)?.set(false)
+                    worker.post {
+                        if (closed.get() || !request.get()) return@post
+                        val bitmap = icons.get(key) ?: runCatching {
+                            val drawable = item.info.loadIcon(pm).mutate()
+                            val result = android.graphics.Bitmap.createBitmap(
+                                iconSize, iconSize, android.graphics.Bitmap.Config.ARGB_8888
+                            )
+                            drawable.setBounds(0, 0, iconSize, iconSize)
+                            drawable.draw(android.graphics.Canvas(result))
+                            result
+                        }.getOrNull()?.also { icons.put(key, it) } ?: return@post
+                        c.runOnUiThread {
+                            if (!closed.get() && view.tag == key) display(bitmap)
+                        }
+                    }
+                }
                 val adapter = object : android.widget.BaseAdapter() {
                     override fun getCount() = rows.size
                     override fun getItem(position: Int) = rows[position]
@@ -235,9 +282,7 @@ object BannerApps {
                         toggle.text = item.label
                         toggle.setPadding(0,pad/2,0,pad/2)
                         toggle.compoundDrawablePadding = pad
-                        val icon = runCatching { item.info.loadIcon(pm).mutate() }.getOrNull()
-                        icon?.setBounds(0,0,pad*2,pad*2)
-                        toggle.setCompoundDrawables(icon,null,null,null)
+                        bindIcon(toggle, item)
                         toggle.isChecked = allowed(c,item.id)
                         toggle.setOnCheckedChangeListener { _, value ->
                             p.edit().putBoolean("app:" + item.id,value).apply()
