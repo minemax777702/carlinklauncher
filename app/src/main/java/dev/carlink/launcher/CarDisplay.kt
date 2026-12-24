@@ -76,7 +76,28 @@ internal class CarDisplay(context: Context, surface: Surface, width: Int, height
         val frame = contacts.update(action, slot,
             x.coerceIn(0, width - 1) * panel.width.toFloat() / width,
             y.coerceIn(0, height - 1) * panel.height.toFloat() / height) ?: return
+        if (frame.action == MotionEvent.ACTION_MOVE) {
+            val schedule = pendingMove == null
+            pendingMove = frame
+            if (schedule) android.view.Choreographer.getInstance().postFrameCallback(moveCallback)
+            return
+        }
+        clearMove(true)
         dispatch(frame)
+    }
+
+    private var pendingMove: dev.caraalink.video.TouchFrame? = null
+    private val moveCallback = android.view.Choreographer.FrameCallback {
+        val frame = pendingMove
+        pendingMove = null
+        if (!closed && frame != null) dispatch(frame)
+    }
+
+    private fun clearMove(deliver: Boolean) {
+        val frame = pendingMove ?: return
+        pendingMove = null
+        android.view.Choreographer.getInstance().removeFrameCallback(moveCallback)
+        if (deliver && !closed) dispatch(frame)
     }
 
     private fun dispatch(frame: dev.caraalink.video.TouchFrame) {
@@ -93,7 +114,7 @@ internal class CarDisplay(context: Context, surface: Surface, width: Int, height
         try { panel.dispatchTouchEvent(event) } finally { event.recycle() }
     }
 
-    fun cancelTouch() { if (!closed) contacts.cancel()?.let(::dispatch) }
+    fun cancelTouch() { clearMove(false); if (!closed) contacts.cancel()?.let(::dispatch) }
     fun home() { cancelTouch(); Dashboard.resetPanel(panel) }
     fun redraw() { if (!closed) panel.invalidate() }
 

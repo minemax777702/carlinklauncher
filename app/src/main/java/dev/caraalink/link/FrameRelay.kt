@@ -97,7 +97,6 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             frames.clear()
             waitingForKey = true
             sentConfig = false
-            askKey()
             return
         }
         if (waitingForKey && !isKey) {
@@ -139,7 +138,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
 
     private fun askKey() {
         val now = System.nanoTime()
-        if (lastKeyRequest == 0L || now - lastKeyRequest >= 250_000_000L) {
+        if (lastKeyRequest == 0L || now - lastKeyRequest >= 150_000_000L) {
             lastKeyRequest = now
             requestKey()
         }
