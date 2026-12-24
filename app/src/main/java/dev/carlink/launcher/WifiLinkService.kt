@@ -48,6 +48,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         stopService(Intent(this, UsbLinkService::class.java))
         val address = intent?.getStringExtra("address")
         if (address != null) {
+            bluetoothAbsent = false
             selected = address
             getSharedPreferences("wireless", MODE_PRIVATE).edit().putString("address", address).putBoolean("enabled", true).apply()
             restartDiscovery()
@@ -135,6 +136,11 @@ class WifiLinkService : Service(), WirelessLink.Listener {
 
     private fun retry(reason: String) {
         if (stopped || retryPending) return
+        if (bluetoothAbsent && getSharedPreferences("wireless", MODE_PRIVATE).getString("geelyTarget", null) == selected && selected != null) {
+            stopped = true
+            stopSelf()
+            return
+        }
         retryPending = true
         if (wake.isHeld) wake.release()
         streaming = false
@@ -188,6 +194,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile internal var bluetoothAbsent = false
         @Volatile var active = false
             private set
         @Volatile var streaming = false
