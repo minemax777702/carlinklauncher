@@ -1476,6 +1476,9 @@ internal class MapsCheck(private val ctx:Context){
     private var busy=false
     private var again=false
     private var retriesLeft = 0
+    private val restoreRetryBudget = Runnable {
+        if (connection != null && !waitingForFirstFrame && panel.isAttachedToWindow) retriesLeft = 2
+    }
     private var waitingForFirstFrame = false
     private val retryStartup = Runnable {
         if (panel.isAttachedToWindow && panel.width > 0) connectMap()
@@ -1484,6 +1487,7 @@ internal class MapsCheck(private val ctx:Context){
     private val restart=Runnable{if(panel.isAttachedToWindow && panel.width>0)start()}
     private fun schedule(){handler.removeCallbacks(restart);handler.postDelayed(restart,250)}
     fun close(){
+        handler.removeCallbacks(restoreRetryBudget)
         handler.removeCallbacks(bindAfterLaunch)
         waitingForFirstFrame = false
         cancelSurfaceRecovery()
@@ -1517,14 +1521,14 @@ internal class MapsCheck(private val ctx:Context){
         connection?.let { runCatching { ctx.unbindService(it) } }
         connection=null
     }
-    private fun finish(message:String){
+    private fun finish(message:String, disconnected:Boolean = false){
         android.util.Log.i("CarLinkMaps",message)
         loader.visibility=View.GONE;status.visibility=View.VISIBLE;status.text=message
-        val retry = waitingForFirstFrame && retriesLeft > 0 && panel.isAttachedToWindow
+        val retry = (waitingForFirstFrame || disconnected) && retriesLeft > 0 && panel.isAttachedToWindow
         close()
         if (retry) {
             retriesLeft--
-            handler.postDelayed(retryStartup, 1800L)
+            handler.postDelayed(retryStartup, if (retriesLeft == 0) 3600L else 1800L)
         }
     }
     fun start(){
@@ -1543,7 +1547,10 @@ internal class MapsCheck(private val ctx:Context){
         val intent=Intent("androidx.car.app.CarAppService")
             .setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService")
         val client=object:ServiceConnection{
-            override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился")}
+            override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился", true)}
+            override fun onBindingDied(name:ComponentName){
+                if(connection === this) finish("Связь с сервисом 2ГИС потеряна", true)
+            }
             override fun onNullBinding(name:ComponentName){if(connection===this) finish("Сервис не предоставил Binder")}
             override fun onServiceConnected(name:ComponentName,binder:android.os.IBinder){
                 val owner=this
@@ -1711,7 +1718,10 @@ internal class MapsCheck(private val ctx:Context){
                                                 return@use
                                             }
                                             if (waitingForFirstFrame || awaitingRouteFrame) cancelSurfaceRecovery()
-                                            waitingForFirstFrame = false
+                                            if (waitingForFirstFrame) {
+                                                waitingForFirstFrame = false
+                                                handler.postDelayed(restoreRetryBudget, 60_000L)
+                                            }
                                             frameSerial++
                                             frameFingerprint=mapContentFingerprint(target)
                                             if(awaitingRouteFrame){
