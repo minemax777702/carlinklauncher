@@ -20,6 +20,8 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     private var connecting = false
     private var stopped = false
     private var epoch = 0L
+    private var retryPending = false
+    private var retryDelay = 3000L
     private var hello: Thread? = null
     private lateinit var wake: PowerManager.WakeLock
     private val timeout = Runnable { if (connecting) retry("ГУ не ответило") }
@@ -42,7 +44,6 @@ class WifiLinkService : Service(), WirelessLink.Listener {
                 startForeground(10930, notification("Поиск ГУ"), base)
             }
         }
-        if (!wake.isHeld) wake.acquire()
         active = true
         stopService(Intent(this, UsbLinkService::class.java))
         val address = intent?.getStringExtra("address")
@@ -58,6 +59,8 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     private fun restartDiscovery() {
+        retryPending = true
+        if (wake.isHeld) wake.release()
         streaming = false
         epoch++
         main.removeCallbacksAndMessages(null)
@@ -70,6 +73,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         link?.close()
         connecting = false
         peers = emptyList()
+        retryPending = false
         report("Поиск ГУ")
         try {
             link = WirelessLink(this, DiagnosticLogger(), this).also { it.scan() }
@@ -77,10 +81,11 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     override fun onPeers(peers: List<NearbyDevice>) {
-        if (stopped) return
+        if (stopped || retryPending) return
         Companion.peers = peers
         val target = selected ?: return
         if (connecting || session != null || peers.none { it.address.equals(target, true) }) return
+        if (!wake.isHeld) wake.acquire()
         connecting = true
         report("Подключение к ГУ")
         link?.connect(target)
@@ -101,6 +106,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
             if (!stopped && session === current) {
                 report(message)
                 if (message.contains("видеопоток активен")) {
+                    retryDelay = 3000L
                     streaming = true
                     connecting = false
                     main.removeCallbacks(timeout)
@@ -116,11 +122,9 @@ class WifiLinkService : Service(), WirelessLink.Listener {
                 hello = Thread({
                     try {
                         for (pkg in listOf(packageName, CarHello.CARBITLINK_PACKAGE)) {
+                            if (Thread.currentThread().isInterrupted || transport.accepted.get() > 0) return@Thread
                             CarHello.send(host, address, pkg)
-                            repeat(30) {
-                                if (transport.accepted.get() > 0) return@Thread
-                                Thread.sleep(100)
-                            }
+                            if (pkg == packageName) Thread.sleep(3000L)
                         }
                     } catch (_: InterruptedException) {
                     }
@@ -130,7 +134,9 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     private fun retry(reason: String) {
-        if (stopped) return
+        if (stopped || retryPending) return
+        retryPending = true
+        if (wake.isHeld) wake.release()
         streaming = false
         report("Переподключение: $reason")
         connecting = false
@@ -140,7 +146,8 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         hello?.interrupt()
         link?.disconnect()
         main.removeCallbacksAndMessages(null)
-        main.postDelayed({ if (!stopped) restartDiscovery() }, 3000)
+        main.postDelayed({ if (!stopped) restartDiscovery() }, retryDelay)
+        retryDelay = (retryDelay * 2).coerceAtMost(30000L)
     }
 
     override fun onGroupLost() = retry("Соединение потеряно")
