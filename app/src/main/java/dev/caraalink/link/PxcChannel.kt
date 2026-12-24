@@ -142,7 +142,7 @@ class PxcChannel(
         .toString().toByteArray(Charsets.UTF_8)
 
     private fun head(cmd: Int, body: ByteArray, extra: Int): ByteArray {
-        dev.carlink.launcher.HuTrace.packet("PXC_TX",cmd,body.size)
+        dev.carlink.launcher.HuTrace.pxc(cmd,body,true)
         val total = 16 + body.size
         return ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(cmd).putInt(total).putInt(cmd xor total).putInt(extra).put(body).array()

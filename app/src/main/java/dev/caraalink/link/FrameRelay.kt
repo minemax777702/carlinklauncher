@@ -91,6 +91,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         encoded(java.nio.ByteBuffer.wrap(data), isConfig, isKey)
 
     @Synchronized fun encoded(source: java.nio.ByteBuffer, isConfig: Boolean, isKey: Boolean) {
+        if (!isConfig) dev.carlink.launcher.HuTrace.video(true,source.remaining(),0L)
         if (!source.hasRemaining()) return
         if (isConfig) {
             val data = ByteArray(source.remaining()).also { source.get(it) }
@@ -141,6 +142,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
 
     private fun send(target: MirrorStream, data: ByteArray) {
         fun writeVideo(bytes: ByteArray) {
+            dev.carlink.launcher.HuTrace.video(false,bytes.size,target.backlogAgeMs())
             if (target is SocketTransport.SocketStream) target.enqueue(bytes, minimumGapNs, pull)
             else target.write(bytes)
         }

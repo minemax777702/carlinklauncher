@@ -13,6 +13,70 @@ import java.nio.ByteOrder
 internal object HuTrace {
     @Volatile private var active = false
     private var start = 0L
+    private var worker: java.util.concurrent.ScheduledExecutorService? = null
+    private var file: java.io.File? = null
+    private var frames = LongArray(6)
+    private var last = 0L
+    private var cpu = 0L
+    private val samples = java.util.ArrayDeque<JSONObject>()
+    private val pending = mutableMapOf<String,Long>()
+    private var lost = 0L
+    fun video(encoded:Boolean, bytes:Int, age:Long) {
+        if (!active) return
+        synchronized(this) {
+            if (!active) return
+            if (encoded) frames[0]++ else {
+                frames[1]++
+                frames[2] += bytes.toLong()
+                frames[3] = maxOf(frames[3],age)
+            }
+        }
+    }
+    private fun tick(c:android.content.Context) {
+        if (!active) return
+        val row = JSONObject()
+        val runtime = Runtime.getRuntime()
+        row.put("heapBytes",runtime.totalMemory()-runtime.freeMemory())
+        row.put("nativeHeapBytes",android.os.Debug.getNativeHeapAllocatedSize())
+        runCatching { row.put("thermal",c.getSystemService(android.os.PowerManager::class.java).currentThermalStatus) }
+        runCatching {
+            val a = c.getSystemService(android.media.AudioManager::class.java)
+            row.put("mode",a.mode).put("music",a.isMusicActive)
+            row.put("inputs",JSONArray(a.getDevices(1).map { it.type }))
+            row.put("outputs",JSONArray(a.getDevices(2).map { it.type }))
+            if (android.os.Build.VERSION.SDK_INT >= 31) row.put("communicationDevice",a.communicationDevice?.type ?: 0)
+            row.put("sco",a.isBluetoothScoOn)
+        }
+        runCatching {
+            val links = JSONArray()
+            for (n in java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                if (n.isUp && n.name.startsWith("p2p")) links.put(n.mtu)
+            row.put("p2pMtu",links)
+        }
+        synchronized(this) {
+            if (!active || worker?.isShutdown != false) return
+            val now = SystemClock.elapsedRealtime()
+            val dt = maxOf(1L,now-last)
+            val t = android.os.Process.getElapsedCpuTime()
+            row.put("ms",now-start).put("windowMs",dt).put("cpuOneCorePct",100.0*(t-cpu)/dt)
+                .put("encoded",frames[0]).put("submitted",frames[1]).put("videoBytes",frames[2])
+                .put("maxBacklogMs",frames[3]).put("touchPackets",frames[4]).put("videoRequests",frames[5])
+            last=now; cpu=t; frames.fill(0)
+            if (samples.size >= 900) samples.removeFirst()
+            samples.addLast(row)
+        }
+    }
+    private fun checkpoint(target:java.io.File) {
+        runCatching {
+            val tmp = java.io.File(target.parentFile,target.name+".tmp")
+            tmp.writeText(snapshot())
+            tmp.renameTo(target)
+        }
+    }
+    @Synchronized fun export(c:android.content.Context):String {
+        val f = java.io.File(c.noBackupFilesDir,"hu-last.json")
+        return if (start==0L && f.isFile) f.readText() else snapshot()
+    }
     private var end = 0L
     private val timeline = java.util.ArrayDeque<String>()
     private val stats = linkedMapOf<String,LongArray>()
@@ -44,8 +108,11 @@ internal object HuTrace {
             a[1] += size.toLong()
             a[4] = maxOf(a[4],now-a[3])
             a[3] = now
-            if (a[0] <= 3 || channel.contains("Open") || channel.contains("Close")) {
-                if (timeline.size >= 400) timeline.removeFirst()
+            if (channel=="VIDEO_RX") frames[5]++
+            if (channel=="MIRROR_RX" && code==32) frames[4]++
+            if (channel.endsWith("_Close")) file?.let { f -> worker?.execute { checkpoint(f) } }
+            if (a[0] <= 3 || (channel!="VIDEO_RX" && code!=32 && code!=0x60000030)) {
+                if (timeline.size >= 4096) { timeline.removeFirst(); lost++ }
                 timeline.addLast("$now $id $size")
             }
         }
@@ -58,7 +125,10 @@ internal object HuTrace {
             if (k.contains(Regex("(?i)(uuid|serial|password|token|address|number|secret|mac|phoneId)"))) continue
             val v = obj.opt(k)
             when (v) {
-                is Boolean, is Number -> out.put(k,v)
+                is Boolean, is Number -> {
+                    out.put(k,v)
+                    if (k=="supportFunction" && v is Number) out.put("setBits",JSONArray((0..31).filter { v.toInt() and (1 shl it) != 0 }))
+                }
                 is JSONObject -> out.put(k,capabilities(v,depth+1))
                 is String -> if (v.length <= 8192) {
                     if (v.trimStart().startsWith("{")) runCatching { out.put(k,capabilities(JSONObject(v),depth+1)) }
@@ -71,7 +141,8 @@ internal object HuTrace {
     private val counts = linkedMapOf<String, Long>()
     private val details = linkedMapOf<String, JSONObject>()
     private val keys = java.util.ArrayDeque<String>()
-    @Synchronized fun begin() {
+    @Synchronized fun begin(c:android.content.Context) {
+        worker?.shutdownNow(); samples.clear(); pending.clear(); lost=0; frames.fill(0)
         end = 0L
         stats.clear()
         timeline.clear()
@@ -81,21 +152,39 @@ internal object HuTrace {
         keys.clear()
         start = SystemClock.elapsedRealtime()
         active = true
+        last=start; cpu=android.os.Process.getElapsedCpuTime()
+        val app = c.applicationContext
+        val target = java.io.File(app.noBackupFilesDir,"hu-last.json")
+        file=target
+        val exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        worker=exec
+        exec.scheduleWithFixedDelay({runCatching { tick(app) }},0,2,java.util.concurrent.TimeUnit.SECONDS)
+        exec.scheduleWithFixedDelay({if (worker===exec) checkpoint(target)},3,10,java.util.concurrent.TimeUnit.SECONDS)
     }
-    @Synchronized fun stop() { if (active) end = SystemClock.elapsedRealtime(); active = false }
+    @Synchronized fun stop() { if (active) end = SystemClock.elapsedRealtime(); active = false
+        worker?.let { e -> file?.let { f -> e.execute { checkpoint(f) } }; e.shutdown() }
+        worker=null
+    }
     private fun count(id: String) {
         if (counts.size < 256 || counts.containsKey(id)) counts[id] = (counts[id] ?: 0L) + 1L
     }
-    @Synchronized fun pxc(cmd: Int, body: ByteArray) {
+    @Synchronized fun pxc(cmd: Int, body: ByteArray, tx:Boolean=false) {
         if (!active) return
-        packet("PXC_RX",cmd,body.size)
-        val id = "PXC 0x" + cmd.toUInt().toString(16)
+        packet(if(tx) "PXC_TX" else "PXC_RX",cmd,body.size)
+        if(cmd==0x60000030 || cmd==0x103A0) return
+        val id = (if(tx) "TX PXC 0x" else "PXC 0x") + cmd.toUInt().toString(16)
         count(id)
         if (details.size >= 128 && id !in details) return
         val row = JSONObject().put("bytes", body.size)
+        val now=SystemClock.elapsedRealtime()
+        if (cmd and 1 == 0 && pending.size < 256) pending["$tx:$cmd"]=now
+        else pending.remove("${!tx}:${cmd-1}")?.let { row.put("estimatedPairMs",now-it) }
         if (body.size in 2..65536) runCatching {
             val obj = JSONObject(String(body, Charsets.UTF_8))
             row.put("capabilities",capabilities(obj))
+            if (cmd in listOf(0x20090,0x20091,0x200d0,0x200d1,0x10020))
+                for (field in listOf("type","sampleRate","channel","format","result","code","error","success","enabled"))
+                    obj.opt(field)?.let { if (it is Boolean || it is Number) row.put(field,it) }
             val names = JSONArray()
             for (name in obj.keys().asSequence().take(80)) {
                 if (!name.matches(Regex("[A-Za-z_][A-Za-z_0-9]{0,39}"))) continue
@@ -135,6 +224,7 @@ internal object HuTrace {
         details[id] = row
     }
     @Synchronized fun snapshot() = JSONObject().put("recording",active)
+        .put("samples",JSONArray(samples)).put("timelineEvictions",lost)
         .put("durationMs",if (start == 0L) 0L else (if (active) SystemClock.elapsedRealtime() else end)-start)
         .put("packetColumns","count,payloadBytes,firstMs,lastMs,maxGapMs")
         .put("packets",JSONObject(stats.mapValues { JSONArray(it.value.toList()) }))
@@ -148,23 +238,23 @@ class HuDiagnostics : Activity() {
         super.onCreate(state)
         title = "Диагностика ГУ"
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32,32,32,32) }
-        val view = TextView(this).apply { text = HuTrace.snapshot(); setTextIsSelectable(true) }
+        val view = TextView(this).apply { text = HuTrace.snapshot().take(1800); setTextIsSelectable(true) }
         box.addView(TextView(this).apply {
-            text = "Начните запись до подключения. Вернитесь назад и подключите ГУ. После проверки остановите запись и сохраните JSON. Данные хранятся до закрытия процесса. Новая запись удалит предыдущую."
+            text = "Начните запись до подключения. Вернитесь назад и подключите ГУ. После проверки остановите запись и сохраните ZIP. Автосохранение каждые 10 секунд. Новая запись удалит предыдущую."
         })
         fun button(label: String, action: () -> Unit) {
             box.addView(Button(this).apply { text = label; setOnClickListener { action(); view.text = HuTrace.snapshot() } })
         }
-        button("Начать новую запись") { HuTrace.begin(); HuTrace.sample(this,"start") }
+        button("Начать новую запись") { HuTrace.begin(this); HuTrace.sample(this,"start") }
         button("Обновить") { HuTrace.sample(this,"refresh") }
         for (label in listOf("ГУ подключено","Кнопки руля","Музыка","Звук Wi-Fi","Голосовой ввод","Звонок","Штатный экран","Возврат в CarbitLink"))
             button("Метка: " + label) { HuTrace.sample(this,label) }
         button("Остановить запись") { HuTrace.sample(this,"stop"); HuTrace.stop() }
-        button("Сохранить JSON") {
+        button("Экспорт ZIP · текущая или последняя запись") {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE,"CarLink-HU.json")
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE,"CarLink-HU.zip")
             },42)
         }
         box.addView(view)
@@ -174,12 +264,20 @@ class HuDiagnostics : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode != 42 || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        val snapshot = HuTrace.snapshot()
+        
         Thread {
             val ok = runCatching {
-                requireNotNull(contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use { it.write(snapshot) }
+                val root=JSONObject(HuTrace.export(applicationContext))
+                java.util.zip.ZipOutputStream(requireNotNull(contentResolver.openOutputStream(uri,"wt"))).use { zip ->
+                    for (key in listOf("samples","received","packets","sampledTimeline","phoneAudioSnapshots","keys","summary")) {
+                        val value=if(key=="summary") root else root.remove(key)
+                        zip.putNextEntry(java.util.zip.ZipEntry("$key.json"))
+                        zip.write(value.toString().toByteArray())
+                        zip.closeEntry()
+                    }
+                }
             }.isSuccess
-            runOnUiThread { Toast.makeText(this, if (ok) "JSON сохранён" else "Ошибка сохранения JSON",Toast.LENGTH_LONG).show() }
+            runOnUiThread { Toast.makeText(this, if (ok) "ZIP сохранён" else "Ошибка сохранения JSON",Toast.LENGTH_LONG).show() }
         }.start()
     }
 }
