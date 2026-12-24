@@ -1208,6 +1208,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
+    private var photoJob: java.util.concurrent.Future<*>? = null
     private var loadedPhoto: String? = null
     private var loadedWallpaper = -1
     private fun decodeMenuPhoto(file: java.io.File, width: Int, height: Int): Bitmap? {
@@ -1238,6 +1239,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val photo=preferences.getString("photo","").orEmpty()
         val wallpaper=preferences.getInt("wallpaper",0)
         if(photo!=loadedPhoto || wallpaper!=loadedWallpaper){
+            photoJob?.cancel(true)
             loadedPhoto=photo
             loadedWallpaper=wallpaper
             appGrid.background=menuWallpaper(wallpaper)
@@ -1246,10 +1248,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val metrics = resources.displayMetrics
             val targetWidth = appGrid.width.takeIf { it > 0 } ?: metrics.widthPixels
             val targetHeight = appGrid.height.takeIf { it > 0 } ?: metrics.heightPixels
-            Thread {
+            photoJob = LauncherWorkers.pool.submit {
                 val bitmap = decodeMenuPhoto(java.io.File(context.filesDir, "menu.jpg"), targetWidth, targetHeight)
-                if(bitmap!=null) post {
-                    if(loadedPhoto==photo && context.getSharedPreferences("appearance",0).getString("photo","").orEmpty()==photo) appGrid.background=object:android.graphics.drawable.BitmapDrawable(resources,bitmap){
+                if(bitmap!=null && !Thread.currentThread().isInterrupted) post {
+                    if(isAttachedToWindow && loadedPhoto==photo && context.getSharedPreferences("appearance",0).getString("photo","").orEmpty()==photo) appGrid.background=object:android.graphics.drawable.BitmapDrawable(resources,bitmap){
                         override fun draw(canvas:android.graphics.Canvas){
                             val scale=maxOf(bounds.width().toFloat()/bitmap.width,bounds.height().toFloat()/bitmap.height)
                             val x=(bounds.width()-bitmap.width*scale)/2
@@ -1259,7 +1261,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                         }
                     }
                 }
-            }.start()
+            }
         }
     }
 
@@ -1819,6 +1821,9 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     override fun onDetachedFromWindow() {
         NowPlayingService.removeBannerListener(bannerListener)
         clearNotificationBanners()
+        photoJob?.cancel(true)
+        photoJob = null
+        loadedPhoto = null
         weather.stop()
         removeCallbacks(tick)
         DisplayPanels.detach(this)
@@ -3881,7 +3886,7 @@ class MenuPhotoActivity: android.app.Activity(){
         if(requestCode!=71) return
         val uri=data?.data
         if(resultCode!=RESULT_OK || uri==null){ finish(); return }
-        Thread {
+        LauncherWorkers.pool.execute {
             val ok=runCatching {
                 val options=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
                 contentResolver.openInputStream(uri)?.use{android.graphics.BitmapFactory.decodeStream(it,null,options)}
@@ -3903,7 +3908,7 @@ class MenuPhotoActivity: android.app.Activity(){
                 Toast.makeText(this,if(ok)"Фон меню сохранён" else "Не удалось открыть фото",Toast.LENGTH_SHORT).show()
                 finish()
             }
-        }.start()
+        }
     }
 }
 
@@ -4355,7 +4360,7 @@ private class WeatherPanel(
         loading = true
         status = ""
         render()
-        Thread {
+        LauncherWorkers.pool.execute {
             val result = runCatching {
                 val current = "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m"
                 val hourly = "temperature_2m,dew_point_2m,precipitation_probability,snow_depth,weather_code,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,uv_index,uv_index_clear_sky,is_day,wet_bulb_temperature_2m,freezing_level_height,soil_temperature_0cm"
@@ -4405,7 +4410,7 @@ private class WeatherPanel(
                     if (serial == requestId && forecastAllowed && running) { place = city; render() }
                 }
             }
-        }.start()
+        }
     }
 
     private fun description(code: Int): String = when (code) {
@@ -4446,4 +4451,17 @@ private class WeatherSymbol(context: Context, code: Int, day: Boolean) : ImageVi
         setColorFilter(0xffd5ecff.toInt())
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+}
+
+internal object LauncherWorkers {
+    val pool = java.util.concurrent.ThreadPoolExecutor(
+        2, 2, 30L, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue<Runnable>(),
+        java.util.concurrent.ThreadFactory { task ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                task.run()
+            }, "CarLink-worker")
+        }
+    ).apply { allowCoreThreadTimeOut(true) }
 }
