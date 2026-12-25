@@ -876,7 +876,21 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             column.addView(row,LayoutParams(-1,dp(64)).apply{topMargin=dp(7)})
             return row
         }
-        val appearance=section("Оформление")
+        fun subsection(parent:LinearLayout,title:String,glyph:String):LinearLayout{
+            val content=vertical().apply{visibility=GONE;gravity=Gravity.TOP}
+            val button=option(parent,title,glyph){
+                content.visibility=if(content.visibility==VISIBLE)GONE else VISIBLE
+            }
+            button.setOnClickListener{
+                val expanded=content.visibility!=VISIBLE
+                content.visibility=if(expanded)VISIBLE else GONE
+                button.text=if(expanded)"$title  −" else "$title  +"
+            }
+            button.text="$title  +"
+            parent.addView(content,LayoutParams(-1,-2))
+            return content
+        }
+        val appearance=section("Интерфейс")
         val prefsUi=context.getSharedPreferences("appearance",0)
         weatherSwitch=settingSwitch(appearance,"Погода","cloud",weatherPreferences.getBoolean("enabled",true)){ checked ->
             if(weatherPreferences.getBoolean("enabled",true)!=checked)
@@ -951,7 +965,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(8)})
-        val navigation=section("Навигация")
+        val navigation=subsection(appearance,"Навигация","map")
         val navigationPrefs=context.getSharedPreferences("navigation",0)
         val navigatorRows=vertical()
         navigation.addView(navigatorRows)
@@ -978,7 +992,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         option(navigation,"Обновить список","refresh-cw"){refreshNavigators()}
         refreshNavigators()
         navigation.addView(label("Совместимость проверяется при подключении к сервису",18f))
-        val notifications=section("Уведомления")
+        val notifications=subsection(appearance,"Уведомления","bell")
         settingSwitch(notifications,"Уведомления","bell",notificationBannersEnabled()){ enabled ->
             prefsUi.edit().putBoolean("notification_banners",enabled).apply()
             if(!enabled){
@@ -986,6 +1000,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 setNotificationTest(false)
             }else refreshNotificationTest()
         }
+        val sound = section("Звук")
         val tests = section("Тесты")
         notificationTestSwitch=settingSwitch(tests,"Системный тест · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
             setNotificationTest(enabled)
@@ -1025,10 +1040,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             setPadding(dp(10),dp(10),dp(10),dp(10))
             background=rounded(0xff101820.toInt(),14)
         }
-        option(notifications,"Кастомное уведомление","bell"){
+        option(tests,"Своё уведомление","bell"){
             custom.visibility=if(custom.visibility==VISIBLE)GONE else VISIBLE
         }
-        notifications.addView(custom,LayoutParams(-1,-2).apply{topMargin=dp(7)})
+        tests.addView(custom,LayoutParams(-1,-2).apply{topMargin=dp(7)})
         val customText=EditText(context).apply{
             hint="Текст уведомления"
             setTextColor(ink)
@@ -1051,7 +1066,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             },LayoutParams(0,dp(52),1f).apply{marginStart=dp(8)})
         }
         custom.addView(sendButtons,LayoutParams(-1,-2).apply{topMargin=dp(8)})
-        val sound = section("Звук")
         val audioPrefs = context.getSharedPreferences("wireless", 0)
         fun bindAudioSettings() {
             sound.removeAllViews()
@@ -1208,7 +1222,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             }
         }
         bindAudioSettings()
-        val permissions=section("Разрешения")
+        val permissions=subsection(connections,"Разрешения","settings")
         fun appSettings(pkg:String){
             launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
         }
