@@ -6,7 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
-import dev.caraalink.diagnostics.DiagnosticLogger
+
 import dev.caraalink.usb.UsbAccessoryConnection
 import dev.caraalink.video.CarVideoEncoder
 import dev.carlink.launcher.CarDisplay
@@ -24,7 +24,7 @@ internal class Session(
     private val ended: (String) -> Unit
 ) : MirrorHost {
     private var wirelessChannel: PxcChannel? = null
-    private val logger = DiagnosticLogger()
+
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean(false)
     private val lifecycle = Any()
@@ -78,19 +78,19 @@ internal class Session(
     fun start(device: UsbAccessory): Boolean = synchronized(lifecycle) {
         if (closed.get()) return false
         val connection = UsbAccessoryConnection.open(context, device) ?: return false
-        transport = AdbTransport(connection, logger, channels(), ::finish).also { it.start() }
+        transport = AdbTransport(connection, channels(), ::finish).also { it.start() }
         true
     }
 
     fun startWireless(local: java.net.InetAddress, car: java.net.InetAddress): SocketTransport? = synchronized(lifecycle) {
         if (closed.get()) return null
-        val socket = SocketTransport(logger, channels(), ::finish, local, car)
+        val socket = SocketTransport(channels(), ::finish, local, car)
         transport = socket
         if (socket.start()) socket else null
     }
 
     private fun channels(): (String) -> AdbTransport.StreamHandler? {
-        val pxc = PxcChannel(logger, { status("CarbitLink: ГУ подключено") }, ::featureReply).apply {
+        val pxc = PxcChannel({ status("CarbitLink: ГУ подключено") }, ::featureReply).apply {
             if (context is dev.carlink.launcher.WifiLinkService) {
                 val prefs = context.getSharedPreferences("wireless", 0)
                 if (prefs.getInt("audioRoute", 0) == 2 && prefs.getBoolean("pxcExperiment", false)) {
@@ -100,8 +100,8 @@ internal class Session(
             }
         }
         if (context is dev.carlink.launcher.WifiLinkService) wirelessChannel = pxc
-        val control = MirrorControlChannel(logger, this)
-        val data = MirrorDataChannel(logger, this)
+        val control = MirrorControlChannel(this)
+        val data = MirrorDataChannel(this)
         return { service -> when (service) {
             "tcp:10922" -> pxc
             "tcp:10921" -> control
@@ -118,8 +118,8 @@ internal class Session(
         if (!closed.compareAndSet(false, true)) return
         synchronized(lifecycle) {
             generation.incrementAndGet()
-            runCatching { relay.release() }.onFailure { logger.log("Relay release failed: $it") }
-            runCatching { releaseVideo() }.onFailure { logger.log("Display release failed: $it") }
+            runCatching { relay.release() }
+            runCatching { releaseVideo() }
             main.removeCallbacksAndMessages(null)
         }
         ended(reason)
@@ -177,8 +177,8 @@ internal class Session(
                         if (!codecConfig) lastEncoded.set(android.os.SystemClock.elapsedRealtime())
                         relay.encoded(bytes, codecConfig, key)
                     }
-                }, logger::log, { error ->
-                    logger.log(error)
+                }, { error ->
+
                     if (!closed.get() && generation.get() == epoch) Thread { close(error) }.start()
                 })
             candidate = video
@@ -199,7 +199,7 @@ internal class Session(
             val installed = encoder
             runCatching { releaseVideo() }
             if (candidate !== installed) candidate?.release()
-            logger.log("Capture failed: $e")
+
             status("CarbitLink: ошибка запуска видео")
             false
         }
