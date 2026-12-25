@@ -188,32 +188,56 @@ class WifiAudio : Service() {
         }
     }
 
-    private fun bufferedReader(queue: java.util.concurrent.ArrayBlockingQueue<ByteArray>): () -> ByteArray {
-        val prime = getSharedPreferences("wireless", MODE_PRIVATE).getInt("pcmPrime", 60).coerceIn(40, 100) / 20
+    private fun bufferedReader(
+        queue: java.util.concurrent.ArrayBlockingQueue<ByteArray>,
+        dropped: java.util.concurrent.atomic.AtomicInteger
+    ): () -> ByteArray {
+        val base = soundPrefs.getInt("pcmPrime", 60).coerceIn(40, 100) / 20
+        var target = base
         var deadline = 0L
+        var stableSince = System.nanoTime()
+        var lastDrops = 0
+        HuTrace.note("PCM buffer start targetMs=${base * 20} capacityMs=240")
         return {
-            if (deadline == 0L || queue.isEmpty()) {
-                while (queue.size < prime) Thread.sleep(2)
+            val wait = deadline - System.nanoTime()
+            if (deadline != 0L && wait > 0) TimeUnit.NANOSECONDS.sleep(wait)
+            val now = System.nanoTime()
+            val empty = queue.isEmpty()
+            val losses = dropped.get()
+            if (deadline != 0L && (empty || losses != lastDrops)) {
+                target = if (empty) minOf(8, target + 1) else maxOf(base, target - 1)
+                stableSince = now
+                HuTrace.note("PCM buffer empty=$empty dropped=$losses targetMs=${target * 20}")
+            } else if (target > base && now - stableSince >= 10_000_000_000L) {
+                target--
+                stableSince = now
+                HuTrace.note("PCM buffer stable targetMs=${target * 20}")
+            }
+            lastDrops = losses
+            if (deadline == 0L || empty) {
+                while (queue.size < target) Thread.sleep(2)
+                if (deadline != 0L) HuTrace.note("PCM refillMs=${(System.nanoTime()-now)/1_000_000L}")
                 deadline = System.nanoTime()
             }
+            val depth = queue.size
             val packet = queue.take()
-            val wait = deadline - System.nanoTime()
-            if (wait > 0) TimeUnit.NANOSECONDS.sleep(wait)
+            val duration = packet.size * 1_000_000_000L / 192_000L
+            val correction = (depth - target).coerceIn(-1, 2)
             deadline = maxOf(deadline, System.nanoTime() - 2_000_000L) +
-                packet.size * 1_000_000_000L / 192_000L
+                duration * (100 - correction) / 100
             packet
         }
     }
 
     private fun streamPcm(audio: AudioRecord, p: PxcChannel, packetBytes: Int, limit: Long) {
-        val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(6)
+        val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(12)
         val owner = Thread.currentThread()
         val dropped = java.util.concurrent.atomic.AtomicInteger()
         fun active() = !owner.isInterrupted && !LinkProbe.denied &&
             LinkProbe.channel === p && SystemClock.elapsedRealtime() < limit
 
         val sendPacket = recoveringSender(p, packetBytes)
-        val nextPacket = bufferedReader(queue)
+        val nextPacket = bufferedReader(queue, dropped)
         val sender = Thread({
             var sent = 0
             var skipped = 0
