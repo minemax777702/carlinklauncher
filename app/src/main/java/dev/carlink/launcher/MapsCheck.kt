@@ -611,7 +611,7 @@ internal class MapsCheck(private val ctx:Context){
         val step=info?.currentStep ?: routeTrip?.steps?.firstOrNull()
         val distance=routeTrip?.stepTravelEstimates?.firstOrNull()?.remainingDistance ?: info?.currentDistance
         val cue=step?.cue?.toString()?.takeIf{it.isNotBlank()} ?: step?.road?.toString()
-        val maneuver=listOfNotNull(formatDistance(distance),cue?.let(RoutePresentation::localize)).joinToString(" · ")
+        val maneuver=listOfNotNull(formatDistance(distance),cue?.let{mapLabel(it)}).joinToString(" · ")
         routeManeuver.text=maneuver
         val glyph=icon(step?.maneuver?.icon)?.apply{setBounds(0,0,mp(34),mp(34))}
         if(glyph==null){
@@ -1032,9 +1032,11 @@ internal class MapsCheck(private val ctx:Context){
             }.getOrNull()
         return drawable?.mutate()?.apply{setBounds(0,0,42,42)}
     }
+    private fun yandexUi()=Dashboard.mapPackage(ctx)=="ru.yandex.yandexmaps"
+    private fun mapLabel(value:String)=if(yandexUi())value else RoutePresentation.localize(value)
     private fun key(parent:LinearLayout,title:String,image:Any?=null,semanticIcon:String?=null,action:()->Unit):View{
         val side=parent===controls
-        val displayTitle=RoutePresentation.localize(title)
+        val displayTitle=mapLabel(title)
         val mapped=semanticIcon ?: MapActionGlyph.resolve(displayTitle)
         val primary=!side && displayTitle in setOf("Найти","Начать маршрут")
         val danger=displayTitle=="Завершить"
@@ -1042,7 +1044,7 @@ internal class MapsCheck(private val ctx:Context){
             primary->0xff12324b.toInt()
             else->textColor
         }
-        val glyph=mapped?.let{Lucide(it,mp(if(side)31 else 25)).apply{
+        val glyph=(if(yandexUi())icon(image)?.apply{val size=mp(if(side)31 else 25);setBounds(0,0,size,size)} else null) ?: mapped?.let{Lucide(it,mp(if(side)31 else 25)).apply{
             setBounds(0,0,mp(if(side)31 else 25),mp(if(side)31 else 25))
             colorFilter=PorterDuffColorFilter(ink,PorterDuff.Mode.SRC_IN)
         }} ?: icon(image)?.apply {
@@ -1180,7 +1182,7 @@ internal class MapsCheck(private val ctx:Context){
             }
         }
         line.addView(TextView(ctx).apply{
-            text=RoutePresentation.localize(title)
+            text=mapLabel(title)
             setTextColor(Color.WHITE)
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(23).toFloat())
             includeFontPadding=false
@@ -1268,7 +1270,7 @@ internal class MapsCheck(private val ctx:Context){
         val content=read(tabContents,"getTemplate") ?: read(t,"getContentTemplate") ?: t
         fullPage=!mapScreen || content is androidx.car.app.model.SearchTemplate || content is androidx.car.app.model.GridTemplate
         picture.visibility=if(fullPage)View.INVISIBLE else View.VISIBLE
-        val screenTitle=RoutePresentation.localize((read(read(content,"getHeader"),"getTitle") ?: read(content,"getTitle") ?: "").toString())
+        val screenTitle=mapLabel((read(read(content,"getHeader"),"getTitle") ?: read(content,"getTitle") ?: "").toString())
         scroll.background=tile(if(fullPage)screenColor else overlayColor,24)
         scroll.clipToOutline=true
         scroll.isFillViewport=fullPage
@@ -1373,7 +1375,7 @@ internal class MapsCheck(private val ctx:Context){
         android.util.Log.i("CarLinkMaps","Действия шаблона: ${seen.size}; кнопок карты: ${controls.childCount}")
         if(mapScreen && content !is androidx.car.app.model.SearchTemplate && content !is androidx.car.app.model.GridTemplate){
             // 2GIS also sends unlabelled bitmap buttons. Keep its original zoom callbacks.
-            if(nativeMapButtons==0){
+            if(!yandexUi() && nativeMapButtons==0){
                 key(controls,"+"){scaleBy(1.5f)}
                 key(controls,"−"){scaleBy(1f/1.5f)}
             }
@@ -1400,7 +1402,7 @@ internal class MapsCheck(private val ctx:Context){
         fun note(value:Any?){
             if(value==null)return
             menu.addView(TextView(ctx).apply{
-                text=RoutePresentation.localize(value.toString());setTextColor(secondaryColor)
+                text=mapLabel(value.toString());setTextColor(secondaryColor)
                 setPadding(mp(16),mp(12),mp(16),mp(12));setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(20).toFloat())
                 if(content is androidx.car.app.model.MessageTemplate || content.javaClass.simpleName=="LongMessageTemplate")gravity=Gravity.CENTER
             })
@@ -1415,9 +1417,9 @@ internal class MapsCheck(private val ctx:Context){
         val emptyRoute=routePreview && navigate==null && read(content,"isLoading")!=true
         val emptyPlaces=mapScreen && (read(content,"getItemList") as? ItemList)?.let{it.items.isEmpty() && it.noItemsMessage!=null}==true
         if(!emptyMessage && !emptyRoute && !emptyPlaces)addressOnly=false
-        if(emptyMessage && activeSearch!=null && query.isNotBlank())addressOnly=true
+        if(!yandexUi() && emptyMessage && activeSearch!=null && query.isNotBlank())addressOnly=true
         if(content !is androidx.car.app.model.SearchTemplate && !addressOnly)note(providerMessage)
-        if((emptyMessage || emptyRoute) && !addressOnly && content !is androidx.car.app.model.SearchTemplate){
+        if(!yandexUi() && (emptyMessage || emptyRoute) && !addressOnly && content !is androidx.car.app.model.SearchTemplate){
             key(menu,"Указать адрес"){addressOnly=true;showKeyboard(true);redrawChoices()}
         }
         if(navigate!=null && read(content,"isLoading")==true)note("Построение маршрута…")
@@ -1651,7 +1653,7 @@ internal class MapsCheck(private val ctx:Context){
                         scaleType=ImageView.ScaleType.FIT_CENTER
                     },LinearLayout.LayoutParams(mp(54),mp(54)))
                     category.addView(TextView(ctx).apply{
-                        text=RoutePresentation.localize(title)
+                        text=mapLabel(title)
                         setTextColor(textColor)
                         gravity=Gravity.CENTER
                         setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(21).toFloat())
@@ -1677,7 +1679,7 @@ internal class MapsCheck(private val ctx:Context){
                 android.util.Log.i("CarLinkMaps","Пустой список: ${content.javaClass.simpleName}; показано сообщение: ${list.noItemsMessage!=null}")
                 if(search==null && navigate==null && !addressOnly){
                     note(list.noItemsMessage)
-                    if(!emptyMessage && !emptyRoute && mapScreen && list.noItemsMessage!=null){
+                    if(!yandexUi() && !emptyMessage && !emptyRoute && mapScreen && list.noItemsMessage!=null){
                         key(menu,"Указать адрес"){addressOnly=true;showKeyboard(true);redrawChoices()}
                     }
                 }
@@ -1724,7 +1726,7 @@ internal class MapsCheck(private val ctx:Context){
             child.contentDescription?.toString()?.contains("Избранное", true)==true ||
                 (child as? TextView)?.text?.contains("Избранное", true)==true
         }
-        if (!routePreview && navigate==null && search==null && !addressOnly &&
+        if (!yandexUi() && !routePreview && navigate==null && search==null && !addressOnly &&
             (historyShown || favorites || (hasPlaces && mapScreen && !activeNavigation &&
                 listsSeen.none { it.onSelectedDelegate!=null }))) collapsePlacesMenu()
         else historyExpanded=false
@@ -1749,7 +1751,7 @@ internal class MapsCheck(private val ctx:Context){
             topControls.visibility=View.GONE
         }else{
             if(!collapsedMenu && menu.childCount>0 && screenTitle.isNotBlank() && routeTemplate==null)addPageHeader(screenTitle)
-            if(!hasBack && routeTemplate==null && controls.childCount>0)key(controls,"‹"){goBack()}
+            if(!yandexUi() && !hasBack && routeTemplate==null && controls.childCount>0)key(controls,"‹"){goBack()}
             controls.visibility=View.VISIBLE
             topControls.visibility=View.VISIBLE
             arrangeMapActions()
