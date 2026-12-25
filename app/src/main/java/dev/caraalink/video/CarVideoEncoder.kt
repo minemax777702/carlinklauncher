@@ -44,7 +44,7 @@ class CarVideoEncoder(
             setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
             // Repeating every frame interval can slip copies between AA's frames and overflow the pull queue.
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
-            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, maxOf(150_000L, 1_000_000L / fps))
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, maxOf(350_000L, 1_000_000L / fps))
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
             // 1920-wide frames exceed Level 3.1. QDLink 1.9.8 switches to 4.0 there too.
             val level = if (maxOf(width, height) >= 1920) MediaCodecInfo.CodecProfileLevel.AVCLevel4 else MediaCodecInfo.CodecProfileLevel.AVCLevel31
