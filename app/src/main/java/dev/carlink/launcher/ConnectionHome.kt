@@ -208,7 +208,7 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
         }
         permissionDenied=false
         val intent=Intent(host,WifiLinkService::class.java)
-        if(address!=null) intent.putExtra("address",address)
+        if(address!=null) intent.putExtra("address",address) else intent.putExtra("manual",true)
         host.startForegroundService(intent)
     }
 
@@ -238,20 +238,37 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
             cable -> "CarbitLink обнаружен. Подтвердите доступ на телефоне."
             else -> "Подключите телефон к автомобилю кабелем USB."
         },if(wired) "Отключить" else if(cable) "Подключить" else "Инструкция",wired)
+        val target=WifiLinkService.targetName
+        val live=WifiLinkService.streaming
         wifi.display(when {
+            live -> "Подключено: ${target ?: "автомобиль"}. Изображение передаётся."
+            wireless && target!=null -> "Подключаемся: $target\n${WifiLinkService.status}. Подтвердите запрос, если он появится."
+            wireless && WifiLinkService.peers.isNotEmpty() -> "Выберите автомобиль из списка ниже."
+            wireless && WifiLinkService.status=="Поиск ГУ" -> "Ищем автомобили… Откройте CarbitLink на экране автомобиля."
             wireless -> WifiLinkService.status
             permissionDenied -> "Разрешите поиск устройств в настройках телефона."
             else -> "Откройте CarbitLink на ГУ и запустите поиск."
-        },if(wireless) "Отключить" else "Найти ГУ",wireless)
+        },when { live -> "Отключить"; wireless && target!=null -> "Отменить подключение"; wireless -> "Остановить поиск"; else -> "Найти автомобиль" },wireless)
 
-        val peers=if(wireless && !streaming) listOrder(WifiLinkService.peers,null) else emptyList()
-        val key=peers.joinToString { it.address + it.name }
+        val peers=if(wireless && !streaming && target==null) listOrder(WifiLinkService.peers.distinctBy{it.address.lowercase()},null) else emptyList()
+        val key="$wireless:$live:$target:" + peers.joinToString { it.address + it.name }
         if(deviceKey==key)return
         deviceKey=key
         devices.removeAllViews()
+        if(wireless && !live && target!=null)devices.addView(pill("Выбрать другой автомобиль"){
+            devices.removeAllViews()
+            host.startForegroundService(Intent(host,WifiLinkService::class.java).putExtra("chooseAnother",true))
+        },row(8))
         if(peers.isNotEmpty())devices.addView(label("Выберите автомобиль",16,soft),row(16))
         peers.forEach { peer ->
-            devices.addView(pill(peer.name.ifBlank { "CarbitLink" }) { discover(peer.address) },row(8))
+            devices.addView(pill(peer.name.ifBlank { "CarbitLink" }) {
+                if(WifiLinkService.targetName==null && WifiLinkService.active){
+                    devices.removeAllViews()
+                    devices.addView(label("Подключаемся: ${peer.name}",16,blue),row(8))
+                    postDelayed({deviceKey="";refresh()},1500L)
+                    discover(peer.address)
+                }
+            },row(8))
         }
     }
 
