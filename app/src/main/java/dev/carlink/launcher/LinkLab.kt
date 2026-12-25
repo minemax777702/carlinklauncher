@@ -53,6 +53,15 @@ internal object LinkProbe {
 }
 
 open class LinkLab : Activity() {
+    private fun openBluetoothProfiles() {
+        Toast.makeText(this, "Выберите автомобиль и отключите только «Мультимедиа». Проверьте кнопки руля: они могут отключиться вместе со звуком.", Toast.LENGTH_LONG).show()
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+        }.onFailure {
+            Toast.makeText(this, "Откройте настройки Bluetooth вручную", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     protected fun launchAudio() {
         HuTrace.note("Запрос Wi-Fi Audio")
         if (LinkProbe.channel == null) { HuTrace.note("Нет PXC"); Toast.makeText(this,"Подключите ГУ по Wi-Fi",1).show() }
@@ -79,6 +88,7 @@ open class LinkLab : Activity() {
                 requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 1)
             else startActivityForResult(manager.createScreenCaptureIntent(), 2)
         }
+        button("Bluetooth · настройка профилей автомобиля") { openBluetoothProfiles() }
         button("Остановить звук") { stopService(Intent(this, WifiAudio::class.java)) }
         button("Передать текущий размер ГУ · 0x20020") { LinkProbe.display() }
         button("Обновить журнал") {}
