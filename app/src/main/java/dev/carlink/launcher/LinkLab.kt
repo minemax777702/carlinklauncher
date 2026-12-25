@@ -45,7 +45,7 @@ internal object LinkProbe {
         record("0x20020: $sent $dimensions")
     }
     @Synchronized fun record(line: String) {
-        if (!line.startsWith("RX ")) HuTrace.note(line)
+
         if (events.size >= 100) events.removeFirst()
         events.addLast("${SystemClock.elapsedRealtime()} $line")
     }
@@ -58,14 +58,14 @@ internal object LinkProbe {
                 mic = flag(config,"supportMic") ?: flag(obj,"supportMic")
                 calls = flag(config,"supportBTCall") ?: flag(obj,"supportBTCall")
             }
-            if (cmd == 0x10010) HuTrace.note("HU mic=$mic calls=$calls")
-            flag(obj,"night")?.let { if (night != it) HuTrace.note("HU night=$it"); night = it }
-            flag(obj,"reversing")?.let { if (reverse != it) HuTrace.note("HU reversing=$it"); reverse = it }
+
+            flag(obj,"night")?.let { night = it }
+            flag(obj,"reversing")?.let { reverse = it }
         }
         if (source === channel && cmd == 0x20091) {
             val reply = runCatching { org.json.JSONObject(String(body)) }.getOrNull()
             denied = reply?.optBoolean("success",true)==false || reply?.optBoolean("enabled",true)==false || (reply?.optInt("error",0) ?: 0)!=0
-            HuTrace.note("ACK 0x20091 · явный отказ: $denied")
+
             ack?.countDown()
         }
         if (!logging || cmd == 0x70000000 || cmd == 0x70000001) return
@@ -84,27 +84,29 @@ class WifiAudioPermissionActivity : Activity() {
             Toast.makeText(this, "Wi-Fi Audio отключён: Настройки → Звук → Bluetooth", Toast.LENGTH_LONG).show()
             return
         }
-        HuTrace.note("Запрос Wi-Fi Audio")
-        if (LinkProbe.channel == null) { HuTrace.note("Нет PXC"); Toast.makeText(this,"Подключите ГУ по Wi-Fi",1).show() }
+
+        if (LinkProbe.channel == null) { Toast.makeText(this,"Подключите ГУ по Wi-Fi",1).show() }
         else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),1)
         else startActivityForResult(manager.createScreenCaptureIntent(),2)
     }
     private val manager get() = getSystemService(MediaProjectionManager::class.java)
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if(state==null) launchAudio()
-        if (state == null && intent.getBooleanExtra("requestWifiAudio", false)) launchAudio()
+        if(state==null) {
+            launchAudio()
+            if(LinkProbe.channel==null || getSharedPreferences("wireless",0).getInt("audioRoute",0)==1) finish()
+        }
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code==1 && results.firstOrNull()!=0) HuTrace.note("Нет разрешения RECORD_AUDIO")
+        if (code==1 && results.firstOrNull()!=0) finish()
         if (code == 1 && results.firstOrNull() == 0) startActivityForResult(manager.createScreenCaptureIntent(), 2)
     }
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
-        if (code==2 && result!=RESULT_OK) HuTrace.note("Захват отменён")
+        if(code==2) finish()
         if (code == 2 && result == RESULT_OK && data != null)
-            runCatching { startForegroundService(Intent(this, WifiAudio::class.java).putExtra("grant", data)) }.onFailure { HuTrace.note("Ошибка запуска: "+it.javaClass.simpleName) }
+            runCatching { startForegroundService(Intent(this, WifiAudio::class.java).putExtra("grant", data)) }
     }
 }
 
@@ -145,7 +147,7 @@ class WifiAudio : Service() {
                 attempts++
                 retryAt = now + (soundPrefs.getInt("pcmDelay", 1000).coerceIn(250, 2000).toLong() shl (attempts - 1))
                 val started = p.sendP2C(0x20090, musicConfig(size))
-                HuTrace.note("PCM retry=$attempts queued=$started")
+
             }
             val sent = !LinkProbe.denied && LinkProbe.channel === p &&
                 p.sendP2C(0x60000030, data)
@@ -154,7 +156,7 @@ class WifiAudio : Service() {
                 LinkProbe.lastPcm = SystemClock.elapsedRealtime()
             }
             if (sent) {
-                if (failures >= 10) HuTrace.note("PCM: отправка возобновлена")
+
                 failures = 0
                 if (now >= retryAt) attempts = 0
             } else failures++
@@ -171,7 +173,7 @@ class WifiAudio : Service() {
         var deadline = 0L
         var stableSince = System.nanoTime()
         var lastDrops = 0
-        HuTrace.note("PCM buffer start targetMs=${base * 20} capacityMs=240")
+
         return {
             val wait = deadline - System.nanoTime()
             if (deadline != 0L && wait > 0) TimeUnit.NANOSECONDS.sleep(wait)
@@ -181,16 +183,16 @@ class WifiAudio : Service() {
             if (deadline != 0L && (empty || losses != lastDrops)) {
                 target = if (empty) minOf(8, target + 1) else maxOf(base, target - 1)
                 stableSince = now
-                HuTrace.note("PCM buffer empty=$empty dropped=$losses targetMs=${target * 20}")
+
             } else if (target > base && now - stableSince >= 10_000_000_000L) {
                 target--
                 stableSince = now
-                HuTrace.note("PCM buffer stable targetMs=${target * 20}")
+
             }
             lastDrops = losses
             if (deadline == 0L || empty) {
                 while (queue.size < target) Thread.sleep(2)
-                if (deadline != 0L) HuTrace.note("PCM refillMs=${(System.nanoTime()-now)/1_000_000L}")
+
                 deadline = System.nanoTime()
             }
             val depth = queue.size
@@ -234,10 +236,10 @@ class WifiAudio : Service() {
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } catch (e: Exception) {
-                HuTrace.note("PCM TX: ${e.javaClass.simpleName}")
+
             } finally {
                 gaps.finish()
-                HuTrace.note("PCM end sent=$sent skipped=$skipped dropped=${dropped.get()}")
+
             }
         }, "CarLinkPCM-TX")
         sender.start()
@@ -350,7 +352,7 @@ class WifiAudio : Service() {
                         recorder = audio
                         audio.startRecording()
                         LinkProbe.record("Захват MEDIA запущен")
-                        HuTrace.note("PCM rate=${audio.sampleRate} channels=${audio.channelCount} encoding=${audio.audioFormat} force=$force")
+
                         LinkProbe.pcmStatus = "Wi-Fi: нет отправки PCM"
                         streamPcm(audio, p, packetBytes, limit)
                     } catch (e: Exception) {
@@ -374,14 +376,14 @@ class WifiAudio : Service() {
                         if (LinkProbe.channel === current || closing ||
                             soundPrefs.getInt("audioRoute", 0) != 2) break
                         LinkProbe.pcmStatus = "Wi-Fi: ожидание ГУ"
-                        HuTrace.note("PCM: ожидание нового канала ГУ до 120 с")
+
                         val deadline = SystemClock.elapsedRealtime() + 120_000L
                         while (!closing && SystemClock.elapsedRealtime() < deadline &&
                             soundPrefs.getInt("audioRoute", 0) == 2) {
                             val next = LinkProbe.channel
                             if (next != null && next !== current) {
                                 current = next
-                                HuTrace.note("PCM: повторное согласование с ГУ")
+
                                 break
                             }
                             Thread.sleep(250)
@@ -443,11 +445,11 @@ internal class PcmGapMeter(private val source: String) {
         count++
         total += gap
         peak = maxOf(peak, gap)
-        HuTrace.note("PCM gap source=$source durationMs=${gap / 1_000_000L} rejected=$rejects open=$open")
+
     }
 
     fun finish() {
         measure(android.os.SystemClock.elapsedRealtimeNanos(), true)
-        HuTrace.note("PCM gaps source=$source count=$count totalMs=${total / 1_000_000L} maxMs=${peak / 1_000_000L}")
+
     }
 }
