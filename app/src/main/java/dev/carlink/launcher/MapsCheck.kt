@@ -618,8 +618,8 @@ internal class MapsCheck(private val ctx:Context){
             val arrow=when(step?.maneuver?.type){
                 androidx.car.app.navigation.model.Maneuver.TYPE_TURN_NORMAL_LEFT->"←"
                 androidx.car.app.navigation.model.Maneuver.TYPE_TURN_NORMAL_RIGHT->"→"
-                androidx.car.app.navigation.model.Maneuver.TYPE_TURN_U_TURN_LEFT->"↶"
-                androidx.car.app.navigation.model.Maneuver.TYPE_TURN_U_TURN_RIGHT->"↷"
+                androidx.car.app.navigation.model.Maneuver.TYPE_U_TURN_LEFT->"↶"
+                androidx.car.app.navigation.model.Maneuver.TYPE_U_TURN_RIGHT->"↷"
                 androidx.car.app.navigation.model.Maneuver.TYPE_STRAIGHT->"↑"
                 else->""
             }
