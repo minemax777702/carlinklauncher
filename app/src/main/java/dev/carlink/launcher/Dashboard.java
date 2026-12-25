@@ -125,7 +125,7 @@ public final class Dashboard extends Activity {
             throws java.io.IOException, java.security.GeneralSecurityException {
         javax.net.ssl.SSLContext context;
         try{
-            context=dev.caraalink.aa.AaIdentity.INSTANCE.load(this).getSslContext();
+            context=dev.caraalink.aa.AaIdentity.INSTANCE.load(this).getSslContextLeafOnly();
         }catch(Exception e){throw new java.security.GeneralSecurityException(e);}
         javax.net.ssl.SSLEngine engine=context.createSSLEngine();
         engine.setUseClientMode(true);
@@ -203,11 +203,11 @@ public final class Dashboard extends Activity {
             try{
                 negotiateAutoTls(in,out);
             }catch(javax.net.ssl.SSLException | java.security.GeneralSecurityException error){
-                return "AAP "+major+"."+minor+": TLS не установлен. Проверьте сертификаты сервера и клиента.";
+                return "Ошибка TLS · "+error.getClass().getSimpleName();
             }
             out.write(new byte[]{0,3,0,4,0,4,8,0});
             out.flush();
-            return "TLS установлен. Отправлен AuthComplete. Ответ Android Auto: AAP "+major+"."+minor+". Проверка завершена. Проекция ещё недоступна.";
+            return "Сервер готов · AAP "+major+"."+minor;
         }catch(java.net.ConnectException e){
             return "Запустите сервер ГУ в Android Auto и повторите проверку.";
         }catch(java.net.SocketTimeoutException e){
@@ -303,18 +303,25 @@ public final class Dashboard extends Activity {
                     recreate();
                 }).show());
             if(aa){
-                actions.addView(caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Выберите USB или Wi-Fi для подключения к CarbitLink.",16,0xffabe0ff,false));
+                TextView help=caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Выберите USB или Wi-Fi для подключения к CarbitLink.",14,0xffabe0ff,false);
+                help.setVisibility(View.GONE);
+                action(actions,"Как подключиться  ▾",false,v->{
+                    boolean show=help.getVisibility()!=View.VISIBLE;
+                    help.setVisibility(show?View.VISIBLE:View.GONE);
+                    ((Button)v).setText(show?"Скрыть подсказку  ▴":"Как подключиться  ▾");
+                });
+                actions.addView(help);
                 action(actions,"Настройки Android Auto",false,v->{
                     try{startActivity(new Intent("com.google.android.projection.gearhead.SETTINGS").setPackage("com.google.android.projection.gearhead"));}
                     catch(android.content.ActivityNotFoundException | SecurityException ex){
                         startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
                     }
                 });
-                TextView result=caption("Проекция пока недоступна",16,0xffabe0ff,false);
-                actions.addView(result);
-                action(actions,"Проверить протокол Android Auto",false,v->{
+                TextView result=caption("",14,0xffabe0ff,false);
+                result.setVisibility(View.GONE); actions.addView(result);
+                action(actions,"Проверить сервер",false,v->{
                     v.setEnabled(false);
-                    result.setText("Согласование версии Android Auto…");
+                    result.setVisibility(View.VISIBLE); result.setText("Проверяем сервер…");
                     new Thread(()->{
                         String message=checkAutoVersion();
                         runOnUiThread(()->{
@@ -335,7 +342,7 @@ public final class Dashboard extends Activity {
         }
         if(!emulator){
         android.content.SharedPreferences prefsCar = getSharedPreferences("wireless", MODE_PRIVATE);
-        bluetoothStatus=action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
+        bluetoothStatus=action(actions, "Bluetooth · " + prefsCar.getString("btLabel", "Выбрать").split(" · ")[0], false, v -> {
             String target = prefsCar.getString("address", null);
             if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS);
@@ -365,7 +372,7 @@ public final class Dashboard extends Activity {
                         editor.putString("carTarget", target).putString("btAddress", devices.get(index - 1).getAddress())
                             .putString("btLabel", labels.get(index)).apply();
                     }
-                    ((Button)v).setText("Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"));
+                    ((Button)v).setText("Bluetooth · " + prefsCar.getString("btLabel", "Выбрать").split(" · ")[0]);
                 }).show();
         });
         action(actions, "Поиск ГУ · " + prefsCar.getInt("searchSeconds", 120) + " с", false, v -> {
