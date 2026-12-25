@@ -1000,6 +1000,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 setNotificationTest(false)
             }else refreshNotificationTest()
         }
+        val appList=vertical().apply{visibility=GONE}
+        option(notifications,"Приложения","layout-grid"){
+            val open=appList.visibility!=VISIBLE
+            appList.removeAllViews()
+            appList.visibility=if(open)VISIBLE else GONE
+            if(open)BannerApps.mount(appList)
+        }
+        notifications.addView(appList,LayoutParams(-1,-2))
         val sound = section("Звук")
         val tests = section("Тесты")
         notificationTestSwitch=settingSwitch(tests,"Системный тест · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
