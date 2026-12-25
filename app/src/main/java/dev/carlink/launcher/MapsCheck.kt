@@ -784,16 +784,21 @@ internal class MapsCheck(private val ctx:Context){
             showActionError("Поиск",it)
         }
     }
+    private fun widgetUnit(value:Int):Int{
+        val scale=minOf(panel.height/500f,panel.width/560f).coerceIn(.68f,2f)
+        return (value*scale+.5f).toInt().coerceAtLeast(1)
+    }
     private fun layoutOverlays(){
         if(panel.width<=0 || panel.height<=0)return
         compactMap=panel.width.toFloat()/panel.height<1.6f
         val original=yandexUi()
-        val gap=if(original)(panel.height*.019f).toInt().coerceIn(mp(7),mp(12)) else mp(10)
+        val gap=if(original)widgetUnit(10) else mp(10)
+        val safeWidth=(panel.width-gap*3-widgetUnit(56)).coerceAtLeast(1)
         val keyboardHeight=if(keyboardOpen)(panel.height*0.56f).toInt() else 0
         if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
         findButton?.visibility=if(keyboardOpen)View.GONE else View.VISIBLE
         keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
-        val cardWidth=(if(compactMap && original)minOf((panel.width*.72f).toInt(),panel.width-mp(120)-gap*2) else if(compactMap)panel.width-gap*2 else (panel.width*.40f).toInt()).coerceAtLeast(1)
+        val cardWidth=(if(original)minOf(safeWidth,(panel.width*(if(compactMap) .68f else .43f)).toInt(),widgetUnit(440)) else if(compactMap)panel.width-gap*2 else (panel.width*.40f).toInt()).coerceAtLeast(1)
         val cardLayout=routeCard.layoutParams as FrameLayout.LayoutParams
         if(cardLayout.width!=cardWidth || cardLayout.topMargin!=gap){
             routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.TOP or Gravity.START).apply{setMargins(gap,gap,0,0)}
@@ -806,8 +811,8 @@ internal class MapsCheck(private val ctx:Context){
                 setMargins(if(compactMap && !yandexUi())0 else gap,0,0,gap)
             }
         }
-        routeManeuver.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(compactMap)22 else 28).toFloat())
-        routeEstimate.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(compactMap)20 else 22).toFloat())
+        routeManeuver.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,(if(original)widgetUnit(if(compactMap)21 else 24) else mp(if(compactMap)22 else 28)).toFloat())
+        routeEstimate.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,(if(original)widgetUnit(if(compactMap)18 else 20) else mp(if(compactMap)20 else 22)).toFloat())
         updateRouteCard()
         val topLayout=topControls.layoutParams as FrameLayout.LayoutParams
         val topMargin=if(compactMap && routeCard.visibility==View.VISIBLE)maxOf(routeCard.height,mp(72))+gap*2 else gap
@@ -820,7 +825,7 @@ internal class MapsCheck(private val ctx:Context){
         val width=when{
             fullPage->panel.width
             collapsedMenu->mp(64)
-            original->minOf((panel.width*(if(compactMap).72f else .48f)).toInt(),panel.width-mp(82)-gap*2)
+            original->minOf(safeWidth,(panel.width*(if(compactMap) .73f else .49f)).toInt(),widgetUnit(490))
             else->(panel.width*(if(compactMap)0.72f else 0.48f)).toInt()
         }.coerceAtLeast(1)
         val current=scroll.layoutParams as FrameLayout.LayoutParams
@@ -832,8 +837,8 @@ internal class MapsCheck(private val ctx:Context){
                 setMargins(margin,margin,0,bottom)
             }
         }
-        val horizontal=if(fullPage && original)(panel.width*.10f).toInt() else if(fullPage)minOf(mp(72),(panel.width*.10f).toInt()) else 0
-        val vertical=if(fullPage)mp(10) else 0
+        val horizontal=if(fullPage && original)minOf(widgetUnit(64),(panel.width*.075f).toInt()) else if(fullPage)minOf(mp(72),(panel.width*.10f).toInt()) else 0
+        val vertical=if(fullPage && original)widgetUnit(8) else if(fullPage)mp(10) else 0
         if(menu.paddingLeft!=horizontal || menu.paddingTop!=vertical)menu.setPadding(horizontal,vertical,horizontal,vertical)
         requestMapAreas()
     }
@@ -1090,13 +1095,14 @@ internal class MapsCheck(private val ctx:Context){
         val count=controls.childCount
         if(panel.height<=0 || count==0)return
         if(yandexUi()){
-            val edge=(panel.height*.019f).toInt().coerceIn(mp(7),mp(12))
-            val spacing=(panel.height*.014f).toInt().coerceAtLeast(1)
+            val edge=widgetUnit(10)
+            val spacing=widgetUnit(7)
             val rail=controls.parent as? android.widget.ScrollView ?: return
             val frame=rail.layoutParams as FrameLayout.LayoutParams
             val reserve=if(topControls.childCount>0)mp(66) else 0
             val usable=(panel.height-edge*2-reserve).coerceAtLeast(1)
-            val size=minOf(mp(58),(usable-spacing*(count-1))/count).coerceAtLeast(mp(40))
+            val size=minOf(widgetUnit(56),(usable-spacing*(count-1))/count).coerceAtLeast(widgetUnit(48))
+            rail.isVerticalScrollBarEnabled=size*count+spacing*(count-1)>usable
             if(frame.width!=size || frame.topMargin!=edge+reserve || frame.rightMargin!=edge || frame.bottomMargin!=edge){
                 frame.width=size
                 frame.setMargins(0,edge+reserve,edge,edge)
