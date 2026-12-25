@@ -289,39 +289,71 @@ class WifiAudio : Service() {
             runCatching { am.registerAudioDeviceCallback(devices, Handler(mainLooper)) }
             runCatching { am.registerAudioPlaybackCallback(playback, Handler(mainLooper)) }
             worker = Thread({
-                val latch = CountDownLatch(1)
-                var recorder: AudioRecord? = null
-                try {
-                    LinkProbe.denied=false
-                    LinkProbe.ack = latch
-                    val packetBytes = 3840
-                    check(p.sendP2C(0x20090, musicConfig(packetBytes)))
-                    if (!latch.await(2, TimeUnit.SECONDS)) {
-                        LinkProbe.record("Нет ответа 0x20091 за 2 с")
-                        if (!force || LinkProbe.channel !== p) return@Thread
-                        LinkProbe.record("Пробная передача без ACK · 30 минут")
+                fun transmit(p: PxcChannel) {
+                    val latch = CountDownLatch(1)
+                    var recorder: AudioRecord? = null
+                    try {
+                        LinkProbe.denied=false
+                        LinkProbe.ack = latch
+                        val packetBytes = 3840
+                        if (!p.sendP2C(0x20090, musicConfig(packetBytes))) return
+                        if (!latch.await(2, TimeUnit.SECONDS)) {
+                            LinkProbe.record("Нет ответа 0x20091 за 2 с")
+                            if (!force || LinkProbe.channel !== p) return
+                            LinkProbe.record("Пробная передача без ACK · 30 минут")
+                        }
+                        if (LinkProbe.denied) return
+                        val limit = if (latch.count>0) SystemClock.elapsedRealtime() + 30L * 60_000L else Long.MAX_VALUE
+                        val capture = AudioPlaybackCaptureConfiguration.Builder(mp)
+                            .addMatchingUsage(AudioAttributes.USAGE_MEDIA).build()
+                        val audio = AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
+                            .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build())
+                            .setBufferSizeInBytes(maxOf(15360, AudioRecord.getMinBufferSize(48000, 12, 2))).build()
+                        recorder = audio
+                        audio.startRecording()
+                        LinkProbe.record("Захват MEDIA запущен")
+                        HuTrace.note("PCM rate=${audio.sampleRate} channels=${audio.channelCount} encoding=${audio.audioFormat} force=$force")
+                        streamPcm(audio, p, packetBytes, limit)
+                    } catch (e: Exception) {
+                        LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
+                    } finally {
+                        if (LinkProbe.ack === latch) LinkProbe.ack = null
+                        LinkProbe.record("Завершение PCM")
+                        restorePhone()
+                        runCatching { recorder?.release() }
+                        runCatching { p.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
                     }
-                    if (LinkProbe.denied) return@Thread
-                    val limit = if (latch.count>0) SystemClock.elapsedRealtime() + 30L * 60_000L else Long.MAX_VALUE
-                    val capture = AudioPlaybackCaptureConfiguration.Builder(mp)
-                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA).build()
-                    val audio = AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
-                        .setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build())
-                        .setBufferSizeInBytes(maxOf(15360, AudioRecord.getMinBufferSize(48000, 12, 2))).build()
-                    recorder = audio
-                    audio.startRecording()
-                    LinkProbe.record("Захват MEDIA запущен")
-                    HuTrace.note("PCM rate=${audio.sampleRate} channels=${audio.channelCount} encoding=${audio.audioFormat} force=$force")
-                    streamPcm(audio, p, packetBytes, limit)
+                }
+                try {
+                    var current = requireNotNull(p)
+                    while (!Thread.currentThread().isInterrupted && !closing) {
+                        try {
+                            transmit(current)
+                        } catch (e: Exception) {
+                            if (e is InterruptedException || LinkProbe.channel === current) throw e
+                        }
+                        if (LinkProbe.channel === current || closing ||
+                            soundPrefs.getInt("audioRoute", 0) != 2) break
+                        HuTrace.note("PCM: ожидание нового канала ГУ до 120 с")
+                        val deadline = SystemClock.elapsedRealtime() + 120_000L
+                        while (!closing && SystemClock.elapsedRealtime() < deadline &&
+                            soundPrefs.getInt("audioRoute", 0) == 2) {
+                            val next = LinkProbe.channel
+                            if (next != null && next !== current) {
+                                current = next
+                                HuTrace.note("PCM: повторное согласование с ГУ")
+                                break
+                            }
+                            Thread.sleep(250)
+                        }
+                        if (LinkProbe.channel !== current || soundPrefs.getInt("audioRoute", 0) != 2) break
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
                 } catch (e: Exception) {
-                    LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
+                    LinkProbe.record("PCM: ${e.javaClass.simpleName}")
                 } finally {
-                    if (LinkProbe.ack === latch) LinkProbe.ack = null
-                    LinkProbe.record("Завершение PCM")
-                    restorePhone()
-                    recorder?.release()
-                    runCatching { p.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
                     stopSelf()
                 }
             }, "CarLinkPCM").apply { start() }
