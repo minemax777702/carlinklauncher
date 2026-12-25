@@ -985,6 +985,13 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         option(navigation,"Обновить список","refresh-cw"){refreshNavigators()}
         refreshNavigators()
         navigation.addView(label("Совместимость проверяется при подключении к сервису",18f))
+        val rendererPermission="android.car.permission.TEMPLATE_RENDERER"
+        val rendererStatus=if(context.checkSelfPermission(rendererPermission)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+            "Разрешение TEMPLATE_RENDERER предоставлено"
+        else if(runCatching{context.packageManager.getPermissionInfo(rendererPermission,0)}.isSuccess)
+            "Разрешение TEMPLATE_RENDERER не предоставлено"
+        else "Разрешение TEMPLATE_RENDERER отсутствует в системе"
+        navigation.addView(label(rendererStatus,18f))
         val notifications=section("Уведомления")
         settingSwitch(notifications,"Уведомления","bell",notificationBannersEnabled()){ enabled ->
             prefsUi.edit().putBoolean("notification_banners",enabled).apply()
