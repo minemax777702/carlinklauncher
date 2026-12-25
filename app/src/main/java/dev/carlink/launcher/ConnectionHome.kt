@@ -114,7 +114,7 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
         setBackgroundColor(dark)
         addView(root,FrameLayout.LayoutParams(-1,-2))
         root.gravity = Gravity.CENTER_VERTICAL
-        root.setPadding(dp(22),dp(14),dp(22),dp(16))
+        root.setPadding(dp(8),dp(6),dp(8),dp(6))
         val header = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(ImageView(host).apply { setImageResource(R.mipmap.ic_launcher) },
             LinearLayout.LayoutParams(dp(46),dp(46)))
@@ -171,9 +171,15 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
                 method.action.setPadding(dp(10),dp(6),dp(10),dp(6))
                 line.addView(method.action,LinearLayout.LayoutParams(-2,-2))
                 panel.addView(line,row())
-                method.description.minLines=1
+                method.description.minLines=0
                 method.description.textSize=13f
                 panel.addView(method.description,row(4))
+                method.description.addTextChangedListener(object:android.text.TextWatcher{
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){method.description.visibility=if(s.isNullOrBlank()) GONE else VISIBLE}
+                    override fun afterTextChanged(s:android.text.Editable?)=Unit
+                })
+                method.description.visibility=if(method.description.text.isBlank()) GONE else VISIBLE
             }
         }
         cards.orientation=if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -236,8 +242,8 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
         usb.display(when {
             wired -> UsbLinkService.status
             cable -> "CarbitLink обнаружен. Подтвердите доступ на телефоне."
-            else -> "Подключите телефон к автомобилю кабелем USB."
-        },if(wired) "Отключить" else if(cable) "Подключить" else "Инструкция",wired)
+            else -> ""
+        },if(wired) "Отключить" else if(cable) "Подключить" else "Помощь",wired)
         val target=WifiLinkService.targetName
         val live=WifiLinkService.streaming
         wifi.display(when {
@@ -247,8 +253,8 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
             wireless && WifiLinkService.status=="Поиск ГУ" -> "Ищем автомобили… Откройте CarbitLink на экране автомобиля."
             wireless -> WifiLinkService.status
             permissionDenied -> "Разрешите поиск устройств в настройках телефона."
-            else -> "Откройте CarbitLink на ГУ и запустите поиск."
-        },when { live -> "Отключить"; wireless && target!=null -> "Отменить подключение"; wireless -> "Остановить поиск"; else -> "Найти автомобиль" },wireless)
+            else -> ""
+        },when { live -> "Отключить"; wireless && target!=null -> "Отменить подключение"; wireless -> "Остановить поиск"; else -> "Найти авто" },wireless)
 
         val peers=if(wireless && !streaming && target==null) listOrder(WifiLinkService.peers.distinctBy{it.address.lowercase()},null) else emptyList()
         val key="$wireless:$live:$target:" + peers.joinToString { it.address + it.name }
