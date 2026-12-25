@@ -1078,11 +1078,24 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             option(experiments, "CarbitLink · проверка звука и экрана", "settings") {
                 launch(Intent(context, LinkLab::class.java))
             }
+            val pxcRows = mutableMapOf<String, Switch>()
+            fun refreshPxc() {
+                val wifi = audioPrefs.getInt("audioRoute", 0) == 2
+                val master = audioPrefs.getBoolean("pxcExperiment", false)
+                pxcRows.forEach { (key, row) ->
+                    val enabled = wifi && (key == "pxcExperiment" || master)
+                    row.isEnabled = enabled
+                    row.alpha = if (enabled) 1f else 0.45f
+                    if (!enabled && row.isChecked) row.isChecked = false
+                }
+            }
             fun toggle(key: String, title: String, initial: Boolean) {
-                settingSwitch(if (key.startsWith("pxc")) experiments else sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
+                val control = settingSwitch(if (key.startsWith("pxc")) experiments else sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
                     audioPrefs.edit().putBoolean(key, it).apply()
                     HuTrace.note("CONFIG $key=$it")
+                    if (key == "pxcExperiment") refreshPxc()
                 }
+                if (key.startsWith("pxc")) pxcRows[key] = control
             }
             fun choice(key: String, title: String, values: List<Int>, initial: Int, unit: String) {
                 var index = values.indexOf(audioPrefs.getInt(key, initial))
@@ -1132,6 +1145,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val rows = mutableListOf<TextView>()
             fun selectRoute(mode: Int) {
                 audioPrefs.edit().putInt("audioRoute", mode).apply()
+                refreshPxc()
                 HuTrace.note("CONFIG audioRoute=$mode")
                 rows.forEachIndexed { index, row ->
                     row.text = (if (mode == index) "✓ " else "") + modes[index]
@@ -1155,6 +1169,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             toggle("pxcExperiment", "Эксперимент 0x10021 · только режим Wi-Fi, после переподключения", false)
             toggle("pxcMusic", "Запрашивать MUSIC по Wi-Fi", false)
             toggle("pxcNoBt", "Запрашивать отключение автоперехода на Bluetooth", false)
+            refreshPxc()
             toggle("wifiAudioPriority", "Ускорять восстановление после изменения Bluetooth", false)
             toggle("pcmMute", "Обнулять системную громкость медиа при запуске Wi-Fi Audio", true)
             choice("pcmPrime", "Буфер со следующего запуска", listOf(40,60,80,100),60,"мс")
