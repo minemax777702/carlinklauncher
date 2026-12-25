@@ -777,18 +777,28 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             column.addView(row,LayoutParams(-1,dp(64)).apply{topMargin=dp(7)})
             return row
         }
-        fun subsection(parent:LinearLayout,title:String,glyph:String):LinearLayout{
-            val content=vertical().apply{visibility=GONE;gravity=Gravity.TOP}
-            val button=option(parent,title,glyph){
-                content.visibility=if(content.visibility==VISIBLE)GONE else VISIBLE
+        fun subsection(parent:LinearLayout,title:String,glyph:String,onToggle:((LinearLayout,Boolean)->Unit)?=null):LinearLayout{
+            val content=vertical().apply{
+                visibility=GONE
+                gravity=Gravity.TOP
+                setPadding(dp(10),dp(10),dp(10),dp(10))
+                background=rounded(0xff101820.toInt(),14)
             }
-            button.setOnClickListener{
-                val expanded=content.visibility!=VISIBLE
-                content.visibility=if(expanded)VISIBLE else GONE
-                button.text=if(expanded)"$title  −" else "$title  +"
+            lateinit var row:TextView
+            fun refresh(){
+                val arrow=Lucide(if(content.visibility==VISIBLE)"chevron-up" else "chevron-down",dp(25)).apply{
+                    colorFilter=PorterDuffColorFilter(accent,PorterDuff.Mode.SRC_IN)
+                }
+                row.setCompoundDrawablesWithIntrinsicBounds(row.compoundDrawables[0],null,arrow,null)
             }
-            button.text="$title  +"
-            parent.addView(content,LayoutParams(-1,-2))
+            row=option(parent,title,glyph){
+                val open=content.visibility!=VISIBLE
+                content.visibility=if(open)VISIBLE else GONE
+                refresh()
+                onToggle?.invoke(content,open)
+            }
+            refresh()
+            parent.addView(content,LayoutParams(-1,-2).apply{topMargin=dp(7)})
             return content
         }
         val appearance=section("Интерфейс")
@@ -895,15 +905,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 clearNotificationBanners()
             }
         }
-        val appList=vertical().apply{visibility=GONE}
-        option(notifications,"Приложения","layout-grid"){
-            val open=appList.visibility!=VISIBLE
-            appList.removeAllViews()
-            appList.visibility=if(open)VISIBLE else GONE
-            if(open)BannerApps.mount(appList)
+        subsection(notifications,"Приложения","layout-grid"){ list,open ->
+            list.removeAllViews()
+            if(open) BannerApps.mount(list)
         }
-        notifications.addView(appList,LayoutParams(-1,-2))
-        val sound = section("Звук")
         fun durationSetting(title:String,key:String,initial:Int) {
             val value=label(prefsUi.getInt(key,initial).coerceIn(2,30).toString()+" с",20f).apply{gravity=Gravity.CENTER}
             val line=LinearLayout(context).apply{
@@ -930,99 +935,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         durationSetting("Все уведомления","notification_seconds",5)
         durationSetting("Уведомления с ответом","notification_reply_seconds",10)
-        val audioPrefs = context.getSharedPreferences("wireless", 0)
-        fun bindAudioSettings() {
-            sound.removeAllViews()
-            audioPrefs.edit().remove("pxcExperiment").remove("huDisplay").remove("huMic").remove("huCalls").apply()
-            fun toggle(key: String, title: String, initial: Boolean) {
-                settingSwitch(sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
-                    audioPrefs.edit().putBoolean(key, it).apply()
-                }
-            }
-            fun choice(key: String, title: String, values: List<Int>, initial: Int, unit: String) {
-                var index = values.indexOf(audioPrefs.getInt(key, initial))
-                if (index < 0) index = values.indexOf(initial)
-                fun caption() = "$title: ${values[index]} $unit"
-                lateinit var row: TextView
-                fun change(step: Int) {
-                    index = (index + step + values.size) % values.size
-                    audioPrefs.edit().putInt(key, values[index]).apply()
-                    row.text = caption()
-                }
-                row = option(sound, caption(), "settings") { change(1) }
-                row.setOnLongClickListener { change(-1); true }
-            }
-            val indicator = android.widget.TextView(context).apply {
-                setTextColor(android.graphics.Color.WHITE)
-                textSize = 15f
-                setPadding(16, 12, 16, 12)
-            }
-            sound.addView(indicator)
-            val manager = context.getSystemService(android.media.AudioManager::class.java)
-            val refresh = object : Runnable {
-                override fun run() {
-                    if (!indicator.isAttachedToWindow) return
-                    if (indicator.isShown) {
-                        val source = LinkProbe.pcmSource
-                        val sending = source != null && source === LinkProbe.channel &&
-                            android.os.SystemClock.elapsedRealtime() - LinkProbe.lastPcm in 0L..1000L
-                        val wifi = if (sending) "Wi-Fi: отправка PCM" else LinkProbe.pcmStatus
-                        val bt = runCatching {
-                            if (manager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
-                                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                            }) "A2DP доступен" else "A2DP недоступен"
-                        }.getOrDefault("A2DP неизвестен")
-                        val label = "$wifi  ·  $bt"
-                        if (indicator.text.toString() != label) indicator.text = label
-                    }
-                    indicator.postDelayed(this, 1000L)
-                }
-            }
-            indicator.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: android.view.View) { v.post(refresh) }
-                override fun onViewDetachedFromWindow(v: android.view.View) { v.removeCallbacks(refresh) }
-            })
-            if (indicator.isAttachedToWindow) indicator.post(refresh)
-            val modes = listOf("Обычный", "Bluetooth · остановить Wi-Fi Audio", "Wi-Fi · запросить захват на телефоне")
-            val rows = mutableListOf<TextView>()
-            fun selectRoute(mode: Int) {
-                audioPrefs.edit().putInt("audioRoute", mode).apply()
-                rows.forEachIndexed { index, row ->
-                    row.text = (if (mode == index) "✓ " else "") + modes[index]
-                }
-                val app = context.applicationContext
-                if (mode == 1) app.stopService(android.content.Intent(app, WifiAudio::class.java))
-                if (mode == 2) runCatching {
-                    val request = android.content.Intent(app, WifiAudioPermissionActivity::class.java)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .putExtra("requestWifiAudio", true)
-                    app.startActivity(request, android.app.ActivityOptions.makeBasic()
-                        .setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle())
-                }
-            }
-            modes.forEachIndexed { index, title ->
-                val selected = audioPrefs.getInt("audioRoute", 0) == index
-                rows.add(option(sound, (if (selected) "✓ " else "") + title, "settings") {
-                    selectRoute(index)
-                })
-            }
-            toggle("wifiAudioPriority", "Ускорять восстановление после изменения Bluetooth", false)
-            toggle("pcmMute", "Обнулять системную громкость медиа при запуске Wi-Fi Audio", true)
-            choice("pcmPrime", "Буфер со следующего запуска", listOf(40,60,80,100),60,"мс")
-            choice("pcmCache", "Кэш ГУ при запуске · cacheTime", listOf(100,200,300,500,750,1000),500,"")
-            choice("pcmRetries", "Попытки восстановления · 0 = выкл.", (0..5).toList(),3,"")
-            choice("pcmDelay", "Начальная задержка между повторами", listOf(250,500,1000,1500,2000),1000,"мс")
-            choice("pcmWindow", "Ускоренное восстановление после Bluetooth", listOf(2,5,10,15),5,"с")
-            val keys = listOf("pxcExperiment","pxcMusic","pxcNoBt","audioRoute","wifiAudioPriority","pcmMute","pcmPrime","pcmCache","pcmRetries","pcmDelay","pcmWindow")
-            option(sound, "Удерживайте для сброса настроек звука", "settings") {}.setOnLongClickListener {
-                val editor = audioPrefs.edit()
-                keys.forEach { editor.remove(it) }
-                editor.apply()
-                sound.post { bindAudioSettings() }
-                true
-            }
-        }
-        bindAudioSettings()
         val permissions=subsection(connections,"Разрешения","settings")
         fun appSettings(pkg:String){
             launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
