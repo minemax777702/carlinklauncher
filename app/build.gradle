@@ -31,3 +31,5 @@ dependencies { testImplementation 'junit:junit:4.13.2' }
 dependencies { implementation 'androidx.core:core:1.13.1' }
 
 dependencies { implementation 'androidx.car.app:app:1.8.0' }
+
+dependencies { implementation 'com.google.zxing:core:3.5.3' }
