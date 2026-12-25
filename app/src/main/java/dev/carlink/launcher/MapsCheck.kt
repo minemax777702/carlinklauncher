@@ -1017,7 +1017,7 @@ internal class MapsCheck(private val ctx:Context){
         val previousType=lastScreenType
         lastScreenType=t.javaClass
         routeTemplate=t as? NavigationTemplate
-        val mapScreen=t.javaClass.simpleName in setOf("NavigationTemplate","MapTemplate","MapWithContentTemplate","PlaceListNavigationTemplate","RoutePreviewNavigationTemplate")
+        val mapScreen=t.javaClass.simpleName in setOf("NavigationTemplate","MapTemplate","MapWithContentTemplate","PlaceListNavigationTemplate","RoutePreviewNavigationTemplate","PlaceListMapTemplate")
         if(mapScreen && previousType!=null && previousType!=lastScreenType &&
             (activeNavigation || routeTemplate!=null || previousType==NavigationTemplate::class.java)){
             expectRouteFrame("смена шаблона навигации")
@@ -1152,6 +1152,9 @@ internal class MapsCheck(private val ctx:Context){
                 text=RoutePresentation.localize(value.toString());setTextColor(0xffc7d1dc.toInt());background=tile()
                 setPadding(mp(14),mp(11),mp(14),mp(11));setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(17).toFloat())
             })
+        }
+        if(content.javaClass.simpleName=="LongMessageTemplate"){
+            note(read(read(content,"getHeader"),"getTitle") ?: read(content,"getTitle"))
         }
         val providerMessage=read(content,"getMessage")
         if(providerMessage!=null)android.util.Log.i("CarLinkMaps","Сообщение от Навигатор: ${content.javaClass.simpleName}; длина=${providerMessage.toString().length}")
