@@ -1045,6 +1045,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 row = option(sound, caption(), "settings") { change(1) }
                 row.setOnLongClickListener { change(-1); true }
             }
+            val modes = listOf("Обычный", "Bluetooth · отключить Wi-Fi Audio", "Wi-Fi · подтвердите захват на телефоне")
+            var mode = audioPrefs.getInt("audioRoute", 0).coerceIn(0, 2)
+            lateinit var route: TextView
+            route = option(sound, "Звук: " + modes[mode], "settings") {
+                mode = (mode + 1) % modes.size
+                audioPrefs.edit().putInt("audioRoute", mode).apply()
+                route.text = "Звук: " + modes[mode]
+                if (mode == 1) context.stopService(android.content.Intent(context, WifiAudio::class.java))
+            }
             toggle("wifiAudioPriority", "Ускорять восстановление после изменения Bluetooth", false)
             toggle("pcmMute", "Обнулять системную громкость медиа при запуске Wi-Fi Audio", true)
             choice("pcmPrime", "Буфер со следующего запуска", listOf(40,60,80,100),60,"мс")
@@ -1052,7 +1061,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             choice("pcmRetries", "Попытки восстановления · 0 = выкл.", (0..5).toList(),3,"")
             choice("pcmDelay", "Начальная задержка между повторами", listOf(250,500,1000,1500,2000),1000,"мс")
             choice("pcmWindow", "Ускоренное восстановление после Bluetooth", listOf(2,5,10,15),5,"с")
-            val keys = listOf("wifiAudioPriority","pcmMute","pcmPrime","pcmCache","pcmRetries","pcmDelay","pcmWindow")
+            val keys = listOf("audioRoute","wifiAudioPriority","pcmMute","pcmPrime","pcmCache","pcmRetries","pcmDelay","pcmWindow")
             option(sound, "Удерживайте для сброса настроек звука", "settings") {}.setOnLongClickListener {
                 val editor = audioPrefs.edit()
                 keys.forEach { editor.remove(it) }

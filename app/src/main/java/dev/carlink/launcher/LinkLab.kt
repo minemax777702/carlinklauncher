@@ -63,6 +63,10 @@ open class LinkLab : Activity() {
     }
 
     protected fun launchAudio() {
+        if (getSharedPreferences("wireless", MODE_PRIVATE).getInt("audioRoute", 0) == 1) {
+            Toast.makeText(this, "Wi-Fi Audio отключён: Настройки → Звук → Bluetooth", Toast.LENGTH_LONG).show()
+            return
+        }
         HuTrace.note("Запрос Wi-Fi Audio")
         if (LinkProbe.channel == null) { HuTrace.note("Нет PXC"); Toast.makeText(this,"Подключите ГУ по Wi-Fi",1).show() }
         else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),1)
@@ -82,12 +86,7 @@ open class LinkLab : Activity() {
             isChecked = LinkProbe.logging
             setOnCheckedChangeListener { _, value -> LinkProbe.logging = value }
         })
-        button("Звук Wi-Fi · эксперимент: захват воспроизведения") {
-            if (LinkProbe.channel == null) Toast.makeText(this, "Подключите ГУ по Wi-Fi", Toast.LENGTH_SHORT).show()
-            else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0)
-                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 1)
-            else startActivityForResult(manager.createScreenCaptureIntent(), 2)
-        }
+        button("Запустить Wi-Fi Audio · разрешить захват") { launchAudio() }
         button("Bluetooth · настройка профилей автомобиля") { openBluetoothProfiles() }
         button("Остановить звук") { stopService(Intent(this, WifiAudio::class.java)) }
         button("Передать текущий размер ГУ · 0x20020") { LinkProbe.display() }
@@ -267,7 +266,9 @@ class WifiAudio : Service() {
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
         if (worker != null) return START_NOT_STICKY
-        val force = intent?.getBooleanExtra("force",false)==true
+        val route = soundPrefs.getInt("audioRoute", 0)
+        if (route == 1) { stopSelf(); return START_NOT_STICKY }
+        val force = route == 2 || intent?.getBooleanExtra("force",false)==true
         val grant = intent?.getParcelableExtra<Intent>("grant")
         val p = LinkProbe.channel
         if (grant == null || p == null) { stopSelf(); return START_NOT_STICKY }
