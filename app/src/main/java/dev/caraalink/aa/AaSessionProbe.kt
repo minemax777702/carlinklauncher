@@ -135,6 +135,8 @@ class AaSessionProbe(
     @Volatile
     var hasReceivedVideo: Boolean = false
         private set
+    @Volatile var connectionStatus = "Подключение…"
+        private set
 
     /** Like [hasReceivedVideo] but for the current connection only; the watchdog keeps using the session-wide flag. */
     @Volatile private var videoThisConnection = false
@@ -394,7 +396,7 @@ class AaSessionProbe(
         try {
             while (running.get() && (everEstablished || attempt < config.maxAttempts)) {
                 attempt++
-                Unit
+                connectionStatus = if (attempt == 1 && !everEstablished) "Подключение…" else "Повторное подключение…"
                 attemptOnce()
                 if (!running.get()) return
                 if (everEstablished) attempt = 0
@@ -413,7 +415,7 @@ class AaSessionProbe(
                 }
             }
             Unit
-            if (running.get()) runCatching { onGaveUp?.invoke() }
+            if (running.get()) { connectionStatus = "Сервер недоступен · Повторить"; runCatching { onGaveUp?.invoke() } }
         } finally {
             running.set(false)
             runCatching { socket?.close() }
@@ -473,6 +475,7 @@ class AaSessionProbe(
             val session = engine.session
             Unit
             Log.i(TAG, "TLS established ${session.protocol} ${session.cipherSuite}")
+            connectionStatus = "Ожидание видео…"
             logPeer(engine)
 
             // --- rung 3: control channel is live, wait for the phone ---
