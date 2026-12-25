@@ -41,7 +41,7 @@ public final class Dashboard extends Activity {
 
     public static final class SignalPermission extends Activity {
         @Override protected void onCreate(Bundle state) {
-            super.onCreate(state); HuTrace.note(getClass().getSimpleName()+" create");
+            super.onCreate(state);
             if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
                 finish();
             } else if (state == null) {
@@ -103,7 +103,7 @@ public final class Dashboard extends Activity {
     }
 
     @Override protected void onCreate(Bundle state) {
-        super.onCreate(state); HuTrace.note(getClass().getSimpleName()+" create");
+        super.onCreate(state);
         boolean emulator = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 && getIntent().getBooleanExtra("emulator", false);
         showStartScreen(emulator);
@@ -284,7 +284,7 @@ public final class Dashboard extends Activity {
     }
 
     @Override protected void onResume() {
-        super.onResume(); HuTrace.note("Dashboard resume");
+        super.onResume();
         refreshNotificationAccess();
         if (signalPermission != null) {
             signalPermission.setVisibility(checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
