@@ -78,14 +78,6 @@ open class LinkLab : Activity() {
             box.addView(Button(this).apply { text = label; setOnClickListener { run(); log.text = LinkProbe.report() } })
         }
         box.addView(CheckBox(this).apply {
-            text = "Приоритет Wi-Fi Audio · ускоренное восстановление после изменения A2DP"
-            val prefs = getSharedPreferences("wireless", MODE_PRIVATE)
-            isChecked = prefs.getBoolean("wifiAudioPriority", false)
-            setOnCheckedChangeListener { _, enabled ->
-                prefs.edit().putBoolean("wifiAudioPriority", enabled).apply()
-            }
-        })
-        box.addView(CheckBox(this).apply {
             text = "Журнал PXC · до 100 событий в памяти"
             isChecked = LinkProbe.logging
             setOnCheckedChangeListener { _, value -> LinkProbe.logging = value }
@@ -147,7 +139,7 @@ class WifiAudio : Service() {
             val threshold = if (failures >= 3 && bluetoothChanged > 0L &&
                 now - bluetoothChanged < 5000L && priority &&
                 getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL) 3 else 10
-            if (failures >= threshold && now >= retryAt && attempts < 3 &&
+            if (failures >= threshold && now >= retryAt && attempts < getSharedPreferences("wireless", MODE_PRIVATE).getInt("pcmRetries", 3).coerceIn(0, 5) &&
                 LinkProbe.channel === p && !LinkProbe.denied) {
                 attempts++
                 retryAt = now + (1000L shl (attempts - 1))
@@ -166,10 +158,11 @@ class WifiAudio : Service() {
     }
 
     private fun bufferedReader(queue: java.util.concurrent.ArrayBlockingQueue<ByteArray>): () -> ByteArray {
+        val prime = getSharedPreferences("wireless", MODE_PRIVATE).getInt("pcmPrime", 60).coerceIn(40, 100) / 20
         var deadline = 0L
         return {
             if (deadline == 0L || queue.isEmpty()) {
-                while (queue.size < 3) Thread.sleep(2)
+                while (queue.size < prime) Thread.sleep(2)
                 deadline = System.nanoTime()
             }
             val packet = queue.take()

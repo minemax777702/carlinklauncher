@@ -1023,6 +1023,24 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             },LayoutParams(0,dp(52),1f).apply{marginStart=dp(8)})
         }
         custom.addView(sendButtons,LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        val sound = section("Звук")
+        val audioPrefs = context.getSharedPreferences("wireless", 0)
+        settingSwitch(sound, "Приоритет Wi-Fi · ускорять восстановление после изменения Bluetooth", "settings",
+            audioPrefs.getBoolean("wifiAudioPriority", false)) {
+            audioPrefs.edit().putBoolean("wifiAudioPriority", it).apply()
+        }
+        fun audioChoice(key: String, title: String, values: List<Int>, initial: Int, unit: String) {
+            var index = values.indexOf(audioPrefs.getInt(key, initial)).coerceAtLeast(0)
+            fun caption() = "$title: ${values[index]} $unit"
+            lateinit var row: TextView
+            row = option(sound, caption(), "settings") {
+                index = (index + 1) % values.size
+                audioPrefs.edit().putInt(key, values[index]).apply()
+                row.text = caption()
+            }
+        }
+        audioChoice("pcmPrime", "Буфер при следующем запуске", listOf(40,60,80,100), 60, "мс")
+        audioChoice("pcmRetries", "Повторный запуск потока", listOf(0,1,2,3,4,5), 3, "попыток")
         val permissions=section("Разрешения")
         fun appSettings(pkg:String){
             launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
