@@ -67,54 +67,6 @@ internal class MapsCheck(private val ctx:Context){
     private var frameSerial=0L
     private var currentLocation:android.location.Location?=null
     private var providerLocation:android.location.Location?=null
-    private val locationDetails=TextView(ctx).apply{
-        visibility=View.GONE
-        setTextColor(Color.WHITE)
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(16).toFloat())
-        background=tile()
-        setPadding(mp(16),mp(12),mp(16),mp(12))
-        setOnClickListener{toggleLocationDetails()}
-    }
-    private val updateDetails=object:Runnable{
-        override fun run(){
-            if(locationDetails.visibility!=View.VISIBLE)return
-            fun permission(pkg:String):String{
-                fun has(name:String)=ctx.packageManager.checkPermission(name,pkg)==android.content.pm.PackageManager.PERMISSION_GRANTED
-                return when{
-                    has(android.Manifest.permission.ACCESS_FINE_LOCATION)->"точная"
-                    has(android.Manifest.permission.ACCESS_COARSE_LOCATION)->"приблизительная"
-                    else->"нет доступа"
-                }
-            }
-            fun describe(fix:android.location.Location?):String{
-                if(fix==null)return "нет данных"
-                val age=((android.os.SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos)/1000000000L).coerceAtLeast(0)
-                val accuracy=if(fix.hasAccuracy())"±${fix.accuracy.toInt()} м · " else ""
-                return "$accuracy$age с назад"
-            }
-            val pkg=Dashboard.mapPackage(ctx)
-            val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,pkg)==android.content.pm.PackageManager.PERMISSION_GRANTED
-            val details=listOf(
-                "Геолокация CarLink · ${permission(ctx.packageName)}",
-                "Геолокация Навигатор · ${permission(pkg)}",
-                "Фоновый доступ Навигатор · "+if(background)"есть" else "нет",
-                "Последняя позиция · ${describe(currentLocation)}",
-                "От Навигатор · ${describe(providerLocation)}"
-            ).joinToString("\n")
-            if (locationDetails.text.toString() != details) locationDetails.text = details
-            handler.postDelayed(this, 5_000L)
-        }
-    }
-    fun toggleLocationDetails(){
-        handler.removeCallbacks(updateDetails)
-        if(locationDetails.visibility==View.VISIBLE){
-            locationDetails.visibility=View.GONE
-            return
-        }
-        locationDetails.visibility=View.VISIBLE
-        locationDetails.bringToFront()
-        updateDetails.run()
-    }
     fun hasFreshLocation():Boolean {
         val location=currentLocation ?: return false
         val age=android.os.SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
@@ -1151,7 +1103,6 @@ internal class MapsCheck(private val ctx:Context){
         for(v in listOf<View>(routeCard,routeFooter,scroll,controls,topControls,panel)){
             v.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->placeSpeed()}
         }
-        panel.addView(locationDetails,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
     }
@@ -2023,8 +1974,6 @@ internal class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(staleSpeed)
         moving=false
         hiddenForMotion=false
-        handler.removeCallbacks(updateDetails)
-        locationDetails.visibility=View.GONE
         providerLocation=null
         currentLocation=null;visibleMapArea=null;cancelAddressSearch();addressOnly=false;navigateTo=null;searchSubmitAfter=0L;waitingForSearchResult=false
         frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
