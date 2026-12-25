@@ -1099,12 +1099,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 if (enabled) TestPlayer(playerBox)
             }
             experiments.addView(playerBox)
-            option(experiments, "Диагностика ГУ · запись и экспорт", "settings") {
-                launch(Intent(context, HuDiagnostics::class.java))
-            }
-            option(experiments, "CarbitLink · проверка звука и экрана", "settings") {
-                launch(Intent(context, LinkLab::class.java))
-            }
             val pxcRows = mutableMapOf<String, Switch>()
             fun refreshPxc() {
                 val wifi = audioPrefs.getInt("audioRoute", 0) == 2
