@@ -272,6 +272,7 @@ internal class MapsCheck(private val ctx:Context){
             callback.onSurfaceDestroyed(
                 Bundleable.create(SurfaceContainer(old.surface,old.width,old.height,160)),
                 object:IOnDoneCallback.Stub(){
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
                     override fun onSuccess(response:Bundleable?){finishRelease()}
                     override fun onFailure(error:Bundleable){finishRelease()}
                 }
@@ -1459,11 +1460,13 @@ internal class MapsCheck(private val ctx:Context){
         showKeyboard(false)
         val done=actionDone("Назад")
         manager?.onBackPressed(object:IOnDoneCallback.Stub(){
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
             override fun onSuccess(response:Bundleable?){done.onSuccess(response)}
             override fun onFailure(error:Bundleable){done.onFailure(error)}
         })
     }
     private fun silentDone()=object:IOnDoneCallback.Stub(){
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
         override fun onSuccess(response:Bundleable?){}
         override fun onFailure(error:Bundleable){android.util.Log.w("CarLinkMaps","Ответ сервиса: "+runCatching{(error.get() as? FailureResponse)?.stackTrace}.getOrNull())}
     }
@@ -1561,6 +1564,7 @@ internal class MapsCheck(private val ctx:Context){
                 }
                 fun callback(stage:String,success:(androidx.car.app.serialization.Bundleable?)->Unit)=
                     object:androidx.car.app.IOnDoneCallback.Stub(){
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
                         override fun onSuccess(response:androidx.car.app.serialization.Bundleable?){step{success(response)}}
                         override fun onFailure(error:androidx.car.app.serialization.Bundleable){
                             step {
@@ -1581,6 +1585,7 @@ internal class MapsCheck(private val ctx:Context){
                 navigateTo={point->
                     val intent=Intent("androidx.car.app.action.NAVIGATE",android.net.Uri.parse("geo:${point.lat},${point.lon}"))
                     app.onNewIntent(intent,object:IOnDoneCallback.Stub(){
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
                         override fun onSuccess(response:Bundleable?){step{refresh();refreshResults()}}
                         override fun onFailure(error:Bundleable){step{
                             Toast.makeText(ctx,"Навигатор отклонил маршрут",Toast.LENGTH_LONG).show()
@@ -1643,6 +1648,7 @@ internal class MapsCheck(private val ctx:Context){
                                     val box=Bundleable.create(SurfaceContainer(source.surface,w,h,dpi))
                                     android.util.Log.i("CarLinkMaps","Передача поверхности Навигатор: ${w}x${h}")
                                     cb.onSurfaceAvailable(box,object:IOnDoneCallback.Stub(){
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
                                         override fun onSuccess(response:Bundleable?){
                                             step{
                                                 if(reader===source && surfaceCallback===cb && serial==surfaceAnnouncement){
@@ -1851,6 +1857,7 @@ internal class MapsCheck(private val ctx:Context){
                                     }
                                 }
                                 val constraints=object:IConstraintHost.Stub(){
+            override fun getInterfaceVersion(): Int = IConstraintHost.VERSION
                                     override fun getContentLimit(contentType:Int):Int{
                                         val limit=MapHostConstraints.limit(contentType)
                                         android.util.Log.i("CarLinkMaps","Ограничение списка Навигатор: тип=$contentType, лимит=$limit")
@@ -1859,6 +1866,7 @@ internal class MapsCheck(private val ctx:Context){
                                     override fun isAppDrivenRefreshEnabled()=true
                                 }
                                 val car=object:ICarHost.Stub(){
+            override fun getInterfaceVersion(): Int = ICarHost.VERSION
                                     override fun getHost(type:String):IBinder?=when(type){
                                         "app"->appHost
                                         "navigation"->nav
@@ -1882,6 +1890,7 @@ internal class MapsCheck(private val ctx:Context){
                                                     if(connection===owner && !receivedLocation)android.util.Log.w("CarLinkMaps","Навигатор не передал данные геолокации за 15 секунд")
                                                 },15000)
                                                 runCatching { manager?.startLocationUpdates(object:IOnDoneCallback.Stub(){
+            override fun getInterfaceVersion(): Int = IOnDoneCallback.VERSION
                                                     override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Запрос геолокации принят")}
                                                     override fun onFailure(error:Bundleable){android.util.Log.w("CarLinkMaps","GPS: "+(error.get() as? FailureResponse)?.stackTrace)}
                                                 }) }.onFailure{android.util.Log.w("CarLinkMaps","GPS",it)}
