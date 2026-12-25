@@ -354,8 +354,17 @@ internal class MapsCheck(private val ctx:Context){
     private fun displayControls(){
         val state=if(hiddenForMotion && !keyboardOpen && !fullPage)View.INVISIBLE else View.VISIBLE
         if(!fullPage){
-            controls.visibility=state
-            topControls.visibility=state
+            for(view in listOf(controls,topControls)){
+                view.animate().cancel()
+                if(state==View.VISIBLE && view.alpha<1f){
+                    view.visibility=View.VISIBLE
+                    view.animate().alpha(1f).setDuration(180L).start()
+                }else{
+                    view.alpha=if(state==View.VISIBLE)1f else 0f
+                    view.visibility=state
+                }
+            }
+            placeSpeed()
         }
         requestMapAreas()
     }
@@ -371,7 +380,39 @@ internal class MapsCheck(private val ctx:Context){
         displayControls()
         if(moving && !touching)handler.postDelayed(hideControls,5000L)
     }
+    private val speedBadge by lazy {
+        TextView(ctx).apply{
+            gravity=Gravity.CENTER
+            setTextColor(Color.BLACK)
+            typeface=Typeface.DEFAULT_BOLD
+            background=tile(Color.WHITE,100)
+            elevation=mp(2).toFloat()
+            visibility=View.GONE
+        }
+    }
+    private fun placeSpeed(){
+        val badge=speedBadge
+        badge.visibility=View.GONE
+        if(fullPage || keyboardOpen || badge.text.isBlank() || panel.height<=0)return
+        val d=minOf(mp(60),panel.height/6)
+        val gap=mp(10)
+        val x=panel.width-gap-d
+        val y=if(topControls.visibility==View.VISIBLE && topControls.childCount>0)
+            maxOf(topControls.bottom,mp(66))+gap else gap
+        if(d<32 || x<0 || y+d>panel.height-gap)return
+        for(v in listOf<View>(routeCard,routeFooter,scroll,controls,topControls)){
+            if(v.visibility==View.VISIBLE && v.width>0 && v.height>0 &&
+                v.left<x+d && v.right>x && v.top<y+d && v.bottom>y)return
+        }
+        val lp=badge.layoutParams as? FrameLayout.LayoutParams ?: return
+        if(lp.width!=d || lp.topMargin!=y || lp.leftMargin!=x){
+            badge.layoutParams=FrameLayout.LayoutParams(d,d,Gravity.LEFT or Gravity.TOP).apply{leftMargin=x;topMargin=y}
+        }
+        badge.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,d*.43f)
+        badge.visibility=View.VISIBLE
+    }
     private val staleSpeed=Runnable{
+        speedBadge.text=""
         moving=false
         revealControls()
     }
@@ -381,6 +422,8 @@ internal class MapsCheck(private val ctx:Context){
         if(age !in 0L..9999L)return
         handler.removeCallbacks(staleSpeed)
         handler.postDelayed(staleSpeed,10000L-age)
+        speedBadge.text=(fix.speed*3.6f+.5f).toInt().coerceAtLeast(0).toString()
+        placeSpeed()
         val next=fix.speed*3.6f >= (if(moving)2f else 5f)
         if(next!=moving){
             moving=next
@@ -477,7 +520,7 @@ internal class MapsCheck(private val ctx:Context){
         gravity=Gravity.CENTER_VERTICAL
         includeFontPadding=false
         setPadding(mp(16),mp(12),mp(16),mp(12))
-        background=tile(0xff174497.toInt(),20)
+        background=tile(0xff103f9e.toInt(),20)
         minimumHeight=mp(68)
     }
     private val routeLanes=ImageView(ctx).apply{
@@ -571,9 +614,20 @@ internal class MapsCheck(private val ctx:Context){
         val maneuver=listOfNotNull(formatDistance(distance),cue?.let(RoutePresentation::localize)).joinToString(" · ")
         routeManeuver.text=maneuver
         val glyph=icon(step?.maneuver?.icon)?.apply{setBounds(0,0,mp(34),mp(34))}
+        if(glyph==null){
+            val arrow=when(step?.maneuver?.type){
+                androidx.car.app.navigation.model.Maneuver.TYPE_TURN_NORMAL_LEFT->"←"
+                androidx.car.app.navigation.model.Maneuver.TYPE_TURN_NORMAL_RIGHT->"→"
+                androidx.car.app.navigation.model.Maneuver.TYPE_TURN_U_TURN_LEFT->"↶"
+                androidx.car.app.navigation.model.Maneuver.TYPE_TURN_U_TURN_RIGHT->"↷"
+                androidx.car.app.navigation.model.Maneuver.TYPE_STRAIGHT->"↑"
+                else->""
+            }
+            if(arrow.isNotEmpty())routeManeuver.text=arrow+"  "+maneuver
+        }
         routeManeuver.setCompoundDrawables(glyph,null,null,null)
         routeManeuver.compoundDrawablePadding=mp(12)
-        routeManeuver.visibility=if(maneuver.isNotBlank() || glyph!=null)View.VISIBLE else View.GONE
+        routeManeuver.visibility=if(routeManeuver.text.isNotBlank() || glyph!=null)View.VISIBLE else View.GONE
         val lanes=icon(step?.lanesImage)
         routeLanes.setImageDrawable(lanes)
         routeLanes.visibility=if(lanes!=null)View.VISIBLE else View.GONE
@@ -761,6 +815,7 @@ internal class MapsCheck(private val ctx:Context){
             topControls.layoutParams=topLayout
         }
         fitMapControls()
+        placeSpeed()
         val width=when{
             fullPage->panel.width
             collapsedMenu->mp(64)
@@ -958,6 +1013,10 @@ internal class MapsCheck(private val ctx:Context){
         panel.addView(routeFooter,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(mp(10),0,0,mp(10))})
         routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas();if(compactMap)panel.post{layoutOverlays()}}
         routeFooter.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
+        panel.addView(speedBadge,FrameLayout.LayoutParams(1,1))
+        for(v in listOf<View>(routeCard,routeFooter,scroll,controls,topControls,panel)){
+            v.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->placeSpeed()}
+        }
         panel.addView(locationDetails,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
@@ -1420,7 +1479,22 @@ internal class MapsCheck(private val ctx:Context){
                 click!=null->key(menu,title,row.image){
                     showKeyboard(false)
                     click.sendClick(actionDone("Строка",onAccepted={refreshResults()}))
-                }.isEnabled=row.isEnabled
+                }.apply{
+                    isEnabled=row.isEnabled
+                    if(this is TextView && !routePreview){
+                        isAllCaps=false
+                        maxLines=3
+                        ellipsize=android.text.TextUtils.TruncateAt.END
+                        minHeight=mp(82)
+                        val label=android.text.SpannableString(text)
+                        val split=label.toString().indexOf('\n')
+                        if(split>=0 && split+1<label.length){
+                            label.setSpan(android.text.style.ForegroundColorSpan(secondaryColor),split+1,label.length,33)
+                            label.setSpan(android.text.style.RelativeSizeSpan(.85f),split+1,label.length,33)
+                        }
+                        text=label
+                    }
+                }
                 else->note(title)
             }
         }
@@ -1727,6 +1801,8 @@ internal class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(resultRefresh);handler.removeCallbacks(resultRefreshLate)
         handler.removeCallbacks(clearSearchWaiting)
         stopPhoneLocation()
+        speedBadge.text=""
+        speedBadge.visibility=View.GONE
         handler.removeCallbacks(hideControls)
         handler.removeCallbacks(staleSpeed)
         moving=false
