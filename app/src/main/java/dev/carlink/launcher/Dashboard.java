@@ -160,7 +160,8 @@ public final class Dashboard extends Activity {
         button.setPadding(dp(12), dp(10), dp(12), dp(10));
         button.setOnClickListener(click);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(9);
+        button.setMinimumHeight(dp(48));
+        params.topMargin = parent.getChildCount() == 0 ? 0 : dp(10);
         parent.addView(button, params);
         return button;
     }
@@ -171,7 +172,7 @@ public final class Dashboard extends Activity {
         boolean wide = getResources().getConfiguration().screenWidthDp >= 650
                 && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         layout.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        layout.setPadding(wide ? 0 : dp(12), dp(8), dp(14), dp(12));
+        layout.setPadding(dp(16), dp(16), dp(16), dp(16));
         layout.setBaselineAligned(false);
         connectionHome = new ConnectionHome(this, false);
         boolean aa=getSharedPreferences("projection",0).getBoolean("aa",false);
@@ -184,13 +185,14 @@ public final class Dashboard extends Activity {
         controls.setBackground(surface(0xff13232f, 20));
         LinearLayout.LayoutParams controlParams = wide ? new LinearLayout.LayoutParams(0, -1, 1f)
                 : new LinearLayout.LayoutParams(-1, -2);
-        if (!wide) controlParams.topMargin = dp(12);
+        if (!wide) controlParams.topMargin = dp(16);
+        else if (!emulator) controlParams.setMarginStart(dp(16));
         layout.addView(controls, controlParams);
         controls.setNestedScrollingEnabled(wide);
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.VERTICAL);
         actions.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.TOP);
-        actions.setPadding(dp(14), dp(14), dp(14), dp(14));
+        actions.setPadding(dp(16), dp(16), dp(16), dp(16));
         controls.addView(actions);
         if(!emulator){
             action(actions,"Режим · "+(aa?"Android Auto":"CarbitLink"),false,v->
@@ -207,22 +209,19 @@ public final class Dashboard extends Activity {
                     recreate();
                 }).show());
             if(aa){
-                TextView help=caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Выберите USB или Wi-Fi для подключения к CarbitLink.",14,0xffabe0ff,false);
-                help.setVisibility(View.GONE);
-                action(actions,"Как подключиться  ▾",false,v->{
-                    boolean show=help.getVisibility()!=View.VISIBLE;
-                    help.setVisibility(show?View.VISIBLE:View.GONE);
-                    ((Button)v).setText(show?"Скрыть подсказку  ▴":"Как подключиться  ▾");
-                });
-                actions.addView(help);
-                action(actions,"Настройки Android Auto",false,v->{
+                action(actions,"Настройка Android Auto",false,v->
+                    new android.app.AlertDialog.Builder(this)
+                        .setTitle("Как подключиться")
+                        .setMessage("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n\n2. В меню ⋮ запустите сервер головного устройства.\n\n3. Вернитесь в CarLink и выберите USB или Wi-Fi.")
+                        .setNegativeButton("Закрыть",null)
+                        .setPositiveButton("Открыть настройки",(dialog,which)->{
                     try{startActivity(new Intent("com.google.android.projection.gearhead.SETTINGS").setPackage("com.google.android.projection.gearhead"));}
                     catch(android.content.ActivityNotFoundException | SecurityException ex){
                         startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
                     }
-                });
+                        }).show());
             }
-            action(actions,"Эмулятор",false,v->startActivity(new Intent(this,aa ? dev.caraalink.aa.AaPreviewActivity.class : CarPreviewActivity.class)));
+            action(actions,"Запустить эмулятор",false,v->startActivity(new Intent(this,aa ? dev.caraalink.aa.AaPreviewActivity.class : CarPreviewActivity.class)));
         }
         action(actions, updateButtonTitle(), false, view -> Updates.INSTANCE.check(this, true));
 
