@@ -1025,22 +1025,43 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         custom.addView(sendButtons,LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val sound = section("Звук")
         val audioPrefs = context.getSharedPreferences("wireless", 0)
-        settingSwitch(sound, "Приоритет Wi-Fi · ускорять восстановление после изменения Bluetooth", "settings",
-            audioPrefs.getBoolean("wifiAudioPriority", false)) {
-            audioPrefs.edit().putBoolean("wifiAudioPriority", it).apply()
-        }
-        fun audioChoice(key: String, title: String, values: List<Int>, initial: Int, unit: String) {
-            var index = values.indexOf(audioPrefs.getInt(key, initial)).coerceAtLeast(0)
-            fun caption() = "$title: ${values[index]} $unit"
-            lateinit var row: TextView
-            row = option(sound, caption(), "settings") {
-                index = (index + 1) % values.size
-                audioPrefs.edit().putInt(key, values[index]).apply()
-                row.text = caption()
+        fun bindAudioSettings() {
+            sound.removeAllViews()
+            fun toggle(key: String, title: String, initial: Boolean) {
+                settingSwitch(sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
+                    audioPrefs.edit().putBoolean(key, it).apply()
+                }
+            }
+            fun choice(key: String, title: String, values: List<Int>, initial: Int, unit: String) {
+                var index = values.indexOf(audioPrefs.getInt(key, initial))
+                if (index < 0) index = values.indexOf(initial)
+                fun caption() = "$title: ${values[index]} $unit"
+                lateinit var row: TextView
+                fun change(step: Int) {
+                    index = (index + step + values.size) % values.size
+                    audioPrefs.edit().putInt(key, values[index]).apply()
+                    row.text = caption()
+                }
+                row = option(sound, caption(), "settings") { change(1) }
+                row.setOnLongClickListener { change(-1); true }
+            }
+            toggle("wifiAudioPriority", "Ускорять восстановление после изменения Bluetooth", false)
+            toggle("pcmMute", "Обнулять системную громкость медиа при запуске Wi-Fi Audio", true)
+            choice("pcmPrime", "Буфер со следующего запуска", listOf(40,60,80,100),60,"мс")
+            choice("pcmCache", "Кэш ГУ при запуске · cacheTime", listOf(100,200,300,500,750,1000),500,"")
+            choice("pcmRetries", "Попытки восстановления · 0 = выкл.", (0..5).toList(),3,"")
+            choice("pcmDelay", "Начальная задержка между повторами", listOf(250,500,1000,1500,2000),1000,"мс")
+            choice("pcmWindow", "Ускоренное восстановление после Bluetooth", listOf(2,5,10,15),5,"с")
+            val keys = listOf("wifiAudioPriority","pcmMute","pcmPrime","pcmCache","pcmRetries","pcmDelay","pcmWindow")
+            option(sound, "Удерживайте для сброса настроек звука", "settings") {}.setOnLongClickListener {
+                val editor = audioPrefs.edit()
+                keys.forEach { editor.remove(it) }
+                editor.apply()
+                sound.post { bindAudioSettings() }
+                true
             }
         }
-        audioChoice("pcmPrime", "Буфер при следующем запуске", listOf(40,60,80,100), 60, "мс")
-        audioChoice("pcmRetries", "Повторный запуск потока", listOf(0,1,2,3,4,5), 3, "попыток")
+        bindAudioSettings()
         val permissions=section("Разрешения")
         fun appSettings(pkg:String){
             launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))

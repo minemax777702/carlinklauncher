@@ -109,6 +109,7 @@ open class LinkLab : Activity() {
 }
 
 class WifiAudio : Service() {
+    private val soundPrefs by lazy { getSharedPreferences("wireless", MODE_PRIVATE) }
     private val priority get() = getSharedPreferences("wireless", MODE_PRIVATE)
         .getBoolean("wifiAudioPriority", false)
     @Volatile private var bluetoothChanged = 0L
@@ -137,12 +138,12 @@ class WifiAudio : Service() {
         return { data ->
             val now = SystemClock.elapsedRealtime()
             val threshold = if (failures >= 3 && bluetoothChanged > 0L &&
-                now - bluetoothChanged < 5000L && priority &&
+                now - bluetoothChanged < soundPrefs.getInt("pcmWindow", 5).coerceIn(2, 15) * 1000L && priority &&
                 getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL) 3 else 10
             if (failures >= threshold && now >= retryAt && attempts < getSharedPreferences("wireless", MODE_PRIVATE).getInt("pcmRetries", 3).coerceIn(0, 5) &&
                 LinkProbe.channel === p && !LinkProbe.denied) {
                 attempts++
-                retryAt = now + (1000L shl (attempts - 1))
+                retryAt = now + (soundPrefs.getInt("pcmDelay", 1000).coerceIn(250, 2000).toLong() shl (attempts - 1))
                 val started = p.sendP2C(0x20090, musicConfig(size))
                 HuTrace.note("PCM retry=$attempts queued=$started")
             }
@@ -197,7 +198,7 @@ class WifiAudio : Service() {
                     if (sendPacket(data)) sent++ else skipped++
                     if (!tested && sent >= 5 && audible) {
                         tested = true
-                        quietPhone()
+                        if (soundPrefs.getBoolean("pcmMute", true)) quietPhone()
                     }
                     if (tested && silent == 75) restorePhone()
                 }
@@ -235,7 +236,7 @@ class WifiAudio : Service() {
     }
 
     private fun musicConfig(packetBytes: Int): ByteArray =
-        """{"type":4,"sampleRate":48000,"channel":2,"format":3,"maxDataSize":$packetBytes,"cacheTime":500}""".toByteArray()
+        """{"type":4,"sampleRate":48000,"channel":2,"format":3,"maxDataSize":$packetBytes,"cacheTime":${soundPrefs.getInt("pcmCache", 500).coerceIn(100, 1000)}}""".toByteArray()
 
     private var savedVolume = 0
     private var closing = false
