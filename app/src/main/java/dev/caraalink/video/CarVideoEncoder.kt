@@ -22,7 +22,7 @@ class CarVideoEncoder(
     private val bitRate: Int,
     private val onFrame: (data: java.nio.ByteBuffer, isConfig: Boolean, isKey: Boolean) -> Unit,
     /** The session log file; some phones (vivo) cut off the app's logcat seconds after launch. */
-    private val log: (String) -> Unit,
+
     private val onFailure: (String) -> Unit,
 ) {
     private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -80,7 +80,7 @@ class CarVideoEncoder(
             }
 
             override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
-                log("encoder format: $format")
+
                 val config = (0..1).mapNotNull { format.getByteBuffer("csd-$it")?.duplicate()?.let { b -> ByteArray(b.remaining()).also { b.get(it) } } }
                     .fold(ByteArray(0)) { all, bytes -> all + bytes }
                 if (config.isNotEmpty() && !released) onFrame(java.nio.ByteBuffer.wrap(config), true, false)
@@ -92,7 +92,7 @@ class CarVideoEncoder(
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (e: Exception) {
             // Some encoders reject the baseline/level/low-latency hints; retry plain.
-            log("encoder configure with hints failed, retrying plain: $e")
+
             listOf(MediaFormat.KEY_MAX_FPS_TO_ENCODER, MediaFormat.KEY_PROFILE, MediaFormat.KEY_LEVEL, MediaFormat.KEY_MAX_B_FRAMES, MediaFormat.KEY_LATENCY).forEach { format.removeKey(it) }
             codec.reset()
             codec.setCallback(callback, handler)
@@ -100,7 +100,7 @@ class CarVideoEncoder(
         }
         inputSurface = codec.createInputSurface()
         codec.start()
-        log("encoder started: ${codec.name} hardware=${codec.codecInfo.isHardwareAccelerated} ${width}x$height ${fps}fps ${bitRate}bps")
+
     }
 
     fun preferInteractiveRate(active: Boolean) {
