@@ -23,14 +23,13 @@ class AaPreviewActivity : Activity() {
             finish()
             return
         }
-        val resolutions = AaServiceDiscovery.AaResolution.values()
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Разрешение эмулятора")
-            .setItems(resolutions.map { "${it.width} × ${it.height}" }.toTypedArray()) { _, index ->
-                showAaSession(resolutions[index])
-            }
-            .setOnCancelListener { finish() }
-            .show()
+        val metrics = resources.displayMetrics
+        val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
+        val longSide = maxOf(metrics.widthPixels, metrics.heightPixels)
+        val resolution = if (shortSide >= 720 && longSide >= 1280)
+            AaServiceDiscovery.AaResolution.R1280X720
+        else AaServiceDiscovery.AaResolution.R800X480
+        showAaSession(resolution)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -110,10 +109,22 @@ class AaPreviewActivity : Activity() {
             true
         }
 
+        val status = android.widget.Button(this).apply {
+            text = "Подключение к Android Auto…"
+            isEnabled = false
+            setOnClickListener { recreate() }
+        }
+        root.addView(status, FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
+        surfaceView.holder.setFixedSize(resolution.width,resolution.height)
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 val dec = AaVideoDecoder(config.resolution.width, config.resolution.height)
-                dec.start(holder.surface)
+                try { dec.start(holder.surface) } catch (error: Exception) {
+                    runCatching { dec.stop() }
+                    status.text = "Декодер недоступен · Повторить"
+                    status.isEnabled = true
+                    return
+                }
                 decoder = dec
 
                 if (AaSessionProbe.active != null) {
@@ -124,6 +135,22 @@ class AaPreviewActivity : Activity() {
                 target.attachVideoSink { ts, nal -> decoder?.feed(ts, nal) }
                 probe = target
                 target.start()
+                status.visibility = android.view.View.VISIBLE
+                val started = android.os.SystemClock.elapsedRealtime()
+                status.post(object:Runnable {
+                    override fun run(){
+                        if(isFinishing || isDestroyed || probe !== target)return
+                        if(target.hasReceivedVideo){
+                            status.visibility = android.view.View.GONE
+                            return
+                        }
+                        if(android.os.SystemClock.elapsedRealtime()-started >= 12000){
+                            status.text = "Нет видео. Проверьте сервер ГУ · Повторить"
+                            status.isEnabled = true
+                        }
+                        status.postDelayed(this,500)
+                    }
+                })
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {}
@@ -135,6 +162,7 @@ class AaPreviewActivity : Activity() {
                 // head-unit-server mode instead of leaving it connected.
                 probe?.stop()
                 probe?.videoSink = null
+                probe = null
                 decoder?.stop()
                 decoder = null
             }
