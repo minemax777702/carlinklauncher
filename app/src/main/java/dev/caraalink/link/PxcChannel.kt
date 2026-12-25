@@ -2,7 +2,7 @@
 package dev.caraalink.link
 
 import android.os.Build
-import dev.caraalink.diagnostics.DiagnosticLogger
+
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -16,7 +16,7 @@ import java.nio.ByteOrder
  * live test shows what the head unit expects.
  */
 class PxcChannel(
-    private val logger: DiagnosticLogger,
+
     private val onClientInfo: (JSONObject) -> Unit,
     /** Body for the reply to a car request, or null for an empty ack. */
     private val replyBody: (cmd: Int) -> ByteArray? = { null },
@@ -48,7 +48,7 @@ class PxcChannel(
     fun sendP2C(cmd: Int, body: ByteArray): Boolean {
         val s = p2cStream?.takeIf { !it.closed } ?: return false
         if (cmd == 0x60000030 && s.backlogAgeMs() > 80) return false
-        if (cmd != 0x60000030) logger.log("PXC P2C send 0x${hex(cmd)} len=${body.size}" + preview(body))
+
         s.write(head(cmd, body, 0))
         return true
     }
@@ -83,7 +83,7 @@ class PxcChannel(
             val cmd = bb.getInt(0)
             val total = bb.getInt(4)
             if (cmd xor total != bb.getInt(8) || total !in 16..1048576) {
-                logger.log("PXC bad head on ${stream.localId}, dropping ${buf.size} bytes")
+
                 buf = ByteArray(0)
                 break
             }
@@ -124,7 +124,7 @@ class PxcChannel(
         dev.carlink.launcher.LinkProbe.receive(this, cmd, body)
         if (channelOf[stream.localId] == null) {
             channelOf[stream.localId] = cmd
-            logger.log("PXC channel open 0x${hex(cmd)} on stream ${stream.localId}")
+
             stream.write(head(cmd + 1, ByteArray(0), extra))
             if (cmd == P2C_CHANNEL) {
                 p2cStream = stream
@@ -134,12 +134,12 @@ class PxcChannel(
         }
         if (channelOf[stream.localId] == P2C_CHANNEL) {
             // Replies to our requests; never answer these.
-            if (cmd != HEARTBEAT + 1) logger.log("PXC P2C reply 0x${hex(cmd)} len=${body.size}" + preview(body))
+
             return
         }
 
         if (cmd != HEARTBEAT && cmd != 0x10750 && cmd != 0x10430) {
-            logger.log("PXC C2P 0x${hex(cmd)} len=${body.size}" + preview(body))
+
         }
         when {
             cmd == CLIENT_INFO -> {
@@ -176,15 +176,7 @@ class PxcChannel(
     private fun needsReply(cmd: Int) = !(cmd == 0x40010 || cmd == 0x30030 || cmd == 0x30020 ||
         cmd == 0x30040 || cmd == 0x102B0 || (cmd and 0xFF000000.toInt()) == 0x60000000)
 
-    private fun preview(body: ByteArray): String {
-        if (body.isEmpty()) return ""
-        val text = String(body, Charsets.UTF_8)
-        return if (text.all { it == '\n' || it == '\r' || it == '\t' || it.code in 32..126 }) {
-            " " + text.replace(Regex("\\s+"), " ").take(300)
-        } else {
-            " hex=" + body.take(48).joinToString("") { "%02X".format(it) }
-        }
-    }
+
 
     private fun hex(v: Int) = "%08X".format(v)
 
