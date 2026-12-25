@@ -959,7 +959,8 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 setNotificationTest(false)
             }else refreshNotificationTest()
         }
-        notificationTestSwitch=settingSwitch(notifications,"Системный тест · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
+        val tests = section("Тесты")
+        notificationTestSwitch=settingSwitch(tests,"Системный тест · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
             setNotificationTest(enabled)
         }.apply {
             isEnabled=notificationBannersEnabled()
@@ -1027,8 +1028,22 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val audioPrefs = context.getSharedPreferences("wireless", 0)
         fun bindAudioSettings() {
             sound.removeAllViews()
+            val experiments = vertical()
+            tests.addView(experiments)
+            val playerBox = vertical()
+            settingSwitch(experiments, "Тестовый плеер", "settings", false) { enabled ->
+                playerBox.removeAllViews()
+                if (enabled) TestPlayer(playerBox)
+            }
+            experiments.addView(playerBox)
+            option(experiments, "Диагностика ГУ · запись и экспорт", "settings") {
+                launch(Intent(context, HuDiagnostics::class.java))
+            }
+            option(experiments, "CarbitLink · проверка звука и экрана", "settings") {
+                launch(Intent(context, LinkLab::class.java))
+            }
             fun toggle(key: String, title: String, initial: Boolean) {
-                settingSwitch(sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
+                settingSwitch(if (key.startsWith("pxc")) experiments else sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
                     audioPrefs.edit().putBoolean(key, it).apply()
                 }
             }
@@ -1076,15 +1091,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 override fun onViewDetachedFromWindow(v: android.view.View) { v.removeCallbacks(refresh) }
             })
             if (indicator.isAttachedToWindow) indicator.post(refresh)
-            var testPanel: android.widget.LinearLayout? = null
-            option(sound, "Тестовый плеер", "settings") {
-                if (testPanel != null) { sound.removeView(testPanel); testPanel = null } else {
-                val panel = android.widget.LinearLayout(context).apply { orientation = android.widget.LinearLayout.VERTICAL }
-                TestPlayer(panel)
-                sound.addView(panel, sound.indexOfChild(indicator) + 1)
-                testPanel = panel
-                }
-            }
             val modes = listOf("Обычный", "Bluetooth · остановить Wi-Fi Audio", "Wi-Fi · запросить захват на телефоне")
             val rows = mutableListOf<TextView>()
             fun selectRoute(mode: Int) {
@@ -1123,7 +1129,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 val editor = audioPrefs.edit()
                 keys.forEach { editor.remove(it) }
                 editor.apply()
-                sound.post { bindAudioSettings() }
+                sound.post { tests.removeView(experiments); bindAudioSettings() }
                 true
             }
         }
