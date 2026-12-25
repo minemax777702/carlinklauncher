@@ -80,6 +80,35 @@ class CarbitProtocolTest {
         wire.packets.forEach { assertArrayEquals(ByteArray(4), it) }
     }
 
+    @Test fun pushUsesOnlyTheRemainingEncoderBuffer() {
+        val wire = Wire()
+        val relay = FrameRelay({}, {})
+        relay.configure(false)
+        relay.open(wire)
+        relay.start()
+        relay.encoded(byteArrayOf(7, 8), true, false)
+        val source = ByteBuffer.wrap(byteArrayOf(9, 5, 6, 9)).apply { position(1); limit(3) }
+        relay.encoded(source, false, true)
+        assertArrayEquals(
+            MirrorDataChannel.frame(byteArrayOf(7, 8)) + MirrorDataChannel.frame(byteArrayOf(5, 6)),
+            wire.packets.single(),
+        )
+        assertEquals(3, source.position())
+    }
+
+    @Test fun queuedPullFrameSurvivesEncoderBufferReuse() {
+        val wire = Wire()
+        val relay = FrameRelay({}, {})
+        relay.configure(true)
+        relay.open(wire)
+        relay.start()
+        val data = byteArrayOf(5, 6)
+        relay.encoded(ByteBuffer.wrap(data), false, true)
+        data.fill(0)
+        assertNull(relay.request(wire))
+        assertArrayEquals(MirrorDataChannel.frame(byteArrayOf(5, 6)), wire.packets.single())
+    }
+
     @Test fun pushRecoversAtKeyWithoutTruncatingBacklog() {
         val wire = Wire()
         val relay = FrameRelay({}, {})

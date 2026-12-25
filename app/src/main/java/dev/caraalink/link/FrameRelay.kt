@@ -73,7 +73,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         }
         val next = frames.poll()
         if (next != null) {
-            send(value, next)
+            send(value, java.nio.ByteBuffer.wrap(next))
             return null
         }
         if (waitingForKey && requests.isEmpty()) askKey()
@@ -115,15 +115,14 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
             sentConfig = false
             if (!isKey) return
         }
-        val data = ByteArray(source.remaining()).also { source.get(it) }
         waitingForKey = false
         if (!pull) {
-            send(target, data)
+            send(target, source)
         } else if (requests.isNotEmpty()) {
             requests.removeFirst()
-            send(target, data)
+            send(target, source)
         } else {
-            frames.add(data)
+            frames.add(ByteArray(source.remaining()).also { source.get(it) })
         }
     }
 
@@ -140,20 +139,22 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         return congested
     }
 
-    private fun send(target: MirrorStream, data: ByteArray) {
+    private fun send(target: MirrorStream, data: java.nio.ByteBuffer) {
         fun writeVideo(bytes: ByteArray) {
 
             if (target is SocketTransport.SocketStream) target.enqueue(bytes, minimumGapNs, pull)
             else target.write(bytes)
         }
         val headers = config
-        val packet = MirrorDataChannel.frame(data)
-        if (!sentConfig && headers != null) {
-            writeVideo(MirrorDataChannel.frame(headers) + packet)
+        val includeHeaders = !sentConfig && headers != null
+        val packet = java.nio.ByteBuffer.allocate(4 + data.remaining() + if (includeHeaders) 4 + headers!!.size else 0)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        if (includeHeaders) {
+            packet.putInt(headers!!.size).put(headers)
             sentConfig = true
-        } else {
-            writeVideo(packet)
         }
+        packet.putInt(data.remaining()).put(data)
+        writeVideo(packet.array())
         if (!reported) {
             reported = true
             firstFrame()
