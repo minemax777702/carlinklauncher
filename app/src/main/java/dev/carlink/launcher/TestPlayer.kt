@@ -18,6 +18,7 @@ internal class TestPlayer(private val box: LinearLayout) {
     @Volatile private var gain = 0.18
     @Volatile private var repeat = true
     private var focus: AudioFocusRequest? = null
+    private var resumeWifi = false
     private var focusAt = 0L
     private val manager = ctx.getSystemService(AudioManager::class.java)
     private fun releaseFocus(reason: String) {
@@ -40,7 +41,23 @@ internal class TestPlayer(private val box: LinearLayout) {
                 }
                 HuTrace.note("FOCUS $event route=$route frame=$frame sinceLastMs=${now-focusAt} mode=${manager.mode}")
                 focusAt = now
-                if (change < 0) pause("focus_$event")
+                when {
+                    change == AudioManager.AUDIOFOCUS_GAIN && resumeWifi -> {
+                        resumeWifi = false
+                        if (route == 0 && LinkProbe.channel != null && label.isAttachedToWindow) {
+                            HuTrace.note("TEST WiFi resume requested after focus gain frame=$frame")
+                            play()
+                        } else stop("resume_unavailable")
+                    }
+                    route == 0 && (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                        change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) -> {
+                        if (job != null) {
+                            resumeWifi = true
+                            pause("focus_$event", keepFocus = true)
+                        }
+                    }
+                    change < 0 -> pause("focus_$event")
+                }
             }
         }
         val built = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -98,9 +115,12 @@ internal class TestPlayer(private val box: LinearLayout) {
         session?.setPlaybackState(PlaybackState.Builder().setActions(566L or PlaybackState.ACTION_STOP)
             .setState(value, frame * 20L, if (value == 3) 1f else 0f).build())
     }
-    private fun pause(reason: String = "ui_pause") {
+    private fun pause(reason: String = "ui_pause", keepFocus: Boolean = false) {
         job?.let { HuTrace.note("TEST request id=${it.id} reason=$reason frame=$frame") }
-        releaseFocus(reason)
+        if (!keepFocus) {
+            resumeWifi = false
+            releaseFocus(reason)
+        }
         job?.interrupt(); job = null
         state(2); label.text = "Пауза"
     }
@@ -114,7 +134,8 @@ internal class TestPlayer(private val box: LinearLayout) {
     }
     private fun play() {
         if (job != null) return
-        if (!acquireFocus()) {
+        if (resumeWifi) return
+        if (focus == null && !acquireFocus()) {
             label.text = "Android не предоставил аудиофокус"
             return
         }
