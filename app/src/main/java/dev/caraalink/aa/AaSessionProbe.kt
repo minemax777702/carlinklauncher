@@ -424,6 +424,7 @@ class AaSessionProbe(
 
     /** @return true if a full session ran (handshake + observation) rather than failing. */
     private fun attemptOnce(): Boolean {
+        require(config.host == "127.0.0.1" && config.port == 5277)
         return try {
             val identity = AaIdentity.load(context)
             val s = Socket().apply {
