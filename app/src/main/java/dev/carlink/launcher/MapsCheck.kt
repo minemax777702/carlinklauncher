@@ -393,7 +393,7 @@ internal class MapsCheck(private val ctx:Context){
     private fun placeSpeed(){
         val badge=speedBadge
         badge.visibility=View.GONE
-        if(fullPage || keyboardOpen || badge.text.isBlank() || panel.height<=0)return
+        if(yandexUi() || fullPage || keyboardOpen || badge.text.isBlank() || panel.height<=0)return
         val d=minOf(mp(60),panel.height/6)
         val gap=mp(10)
         val x=panel.width-gap-d
@@ -792,17 +792,17 @@ internal class MapsCheck(private val ctx:Context){
         if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
         findButton?.visibility=if(keyboardOpen)View.GONE else View.VISIBLE
         keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
-        val cardWidth=(if(compactMap)panel.width-gap*2 else (panel.width*.40f).toInt()).coerceAtLeast(1)
+        val cardWidth=(if(compactMap && yandexUi())(panel.width*.68f).toInt() else if(compactMap)panel.width-gap*2 else (panel.width*.40f).toInt()).coerceAtLeast(1)
         val cardLayout=routeCard.layoutParams as FrameLayout.LayoutParams
         if(cardLayout.width!=cardWidth){
             routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.TOP or Gravity.START).apply{setMargins(gap,gap,0,0)}
         }
-        val footerWidth=if(compactMap)(panel.width*.84f).toInt() else cardWidth
-        val footerGravity=Gravity.BOTTOM or (if(compactMap)Gravity.CENTER_HORIZONTAL else Gravity.START)
+        val footerWidth=if(compactMap && yandexUi())cardWidth else if(compactMap)(panel.width*.84f).toInt() else cardWidth
+        val footerGravity=Gravity.BOTTOM or (if(compactMap && !yandexUi())Gravity.CENTER_HORIZONTAL else Gravity.START)
         val footerLayout=routeFooter.layoutParams as FrameLayout.LayoutParams
         if(footerLayout.width!=footerWidth || footerLayout.gravity!=footerGravity){
             routeFooter.layoutParams=FrameLayout.LayoutParams(footerWidth.coerceAtLeast(1),-2,footerGravity).apply{
-                setMargins(if(compactMap)0 else gap,0,0,gap)
+                setMargins(if(compactMap && !yandexUi())0 else gap,0,0,gap)
             }
         }
         routeManeuver.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(compactMap)22 else 28).toFloat())
@@ -1053,6 +1053,7 @@ internal class MapsCheck(private val ctx:Context){
         val view:View=if(side && glyph!=null){
             ImageButton(ctx).apply{
                 setImageDrawable(glyph)
+                if(yandexUi())setColorFilter(Color.WHITE,PorterDuff.Mode.SRC_IN)
                 scaleType=ImageView.ScaleType.FIT_CENTER
                 setPadding(mp(13),mp(13),mp(13),mp(13))
                 contentDescription=displayTitle
@@ -1115,7 +1116,7 @@ internal class MapsCheck(private val ctx:Context){
         }
     }
     private fun addPageHeader(title:String,field:View?=null){
-        val existing=(0 until controls.childCount).map{controls.getChildAt(it)}.firstOrNull{it.tag=="chevron-left"}
+        val existing=listOf(controls,topControls).flatMap{group->(0 until group.childCount).map{group.getChildAt(it)}}.firstOrNull{it.tag=="chevron-left"}
         val back=existing ?: ImageButton(ctx).apply{
             setImageDrawable(Lucide("chevron-left",mp(28)))
             contentDescription="Назад"
@@ -1750,7 +1751,17 @@ internal class MapsCheck(private val ctx:Context){
             controls.visibility=View.GONE
             topControls.visibility=View.GONE
         }else{
-            if(!collapsedMenu && menu.childCount>0 && screenTitle.isNotBlank() && routeTemplate==null)addPageHeader(screenTitle)
+            if(!collapsedMenu && menu.childCount>0 && screenTitle.isNotBlank() && routeTemplate==null){
+                addPageHeader(screenTitle)
+                if(yandexUi()){
+                    for(group in listOf(controls,topControls)){
+                        for(i in group.childCount-1 downTo 0){
+                            val child=group.getChildAt(i)
+                            if(child.tag=="chevron-left" || child.contentDescription?.toString() in setOf("Назад","‹","←"))group.removeViewAt(i)
+                        }
+                    }
+                }
+            }
             if(!yandexUi() && !hasBack && routeTemplate==null && controls.childCount>0)key(controls,"‹"){goBack()}
             controls.visibility=View.VISIBLE
             topControls.visibility=View.VISIBLE
