@@ -1874,7 +1874,11 @@ internal class MapsCheck(private val ctx:Context){
                                         return
                                     }
                                     android.util.Log.i("CarLinkMaps","Поверхность Навигатор: ${w}x${h}")
-                                    val source=android.media.ImageReader.newInstance(w,h,PixelFormat.RGBX_8888,3)
+                                    val pixelFormat=when(connectedProviderPackage){
+                                        "ru.yandex.yandexnavi", "ru.yandex.yandexmaps" -> PixelFormat.RGBA_8888
+                                        else -> PixelFormat.RGBX_8888
+                                    }
+                                    val source=android.media.ImageReader.newInstance(w,h,pixelFormat,3)
                                     reader=source
                                     var bitmap:Bitmap?=null
                                     var firstFrame=true
