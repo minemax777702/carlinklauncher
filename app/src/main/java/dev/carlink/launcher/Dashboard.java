@@ -121,6 +121,66 @@ public final class Dashboard extends Activity {
         }
     }
 
+    private static void negotiateAutoTls(java.io.DataInputStream input, java.io.DataOutputStream output)
+            throws java.io.IOException, java.security.GeneralSecurityException {
+        javax.net.ssl.SSLContext context=javax.net.ssl.SSLContext.getInstance("TLS");
+        context.init(null,null,null);
+        javax.net.ssl.SSLEngine engine=context.createSSLEngine();
+        engine.setUseClientMode(true);
+        engine.setEnabledProtocols(new String[]{"TLSv1.2"});
+        java.nio.ByteBuffer incoming=java.nio.ByteBuffer.allocate(65536);
+        java.nio.ByteBuffer outgoing=java.nio.ByteBuffer.allocate(65536);
+        java.nio.ByteBuffer plain=java.nio.ByteBuffer.allocate(32768);
+        java.nio.ByteBuffer empty=java.nio.ByteBuffer.allocate(0);
+        engine.beginHandshake();
+        long deadline=android.os.SystemClock.elapsedRealtime()+10000;
+        boolean read=true;
+        for(int step=0;step<128 && android.os.SystemClock.elapsedRealtime()<deadline;step++){
+            javax.net.ssl.SSLEngineResult result;
+            switch(engine.getHandshakeStatus()){
+                case NEED_TASK:
+                    Runnable task;
+                    while((task=engine.getDelegatedTask())!=null)task.run();
+                    continue;
+                case NEED_WRAP:
+                    outgoing.clear();
+                    result=engine.wrap(empty,outgoing);
+                    int length=outgoing.position();
+                    if(length>65533)throw new java.io.IOException("Oversized handshake");
+                    if(length>0){
+                        output.writeShort(3);
+                        output.writeShort(length+2);
+                        output.writeShort(3);
+                        output.write(outgoing.array(),0,length);
+                        output.flush();
+                    }
+                    break;
+                case NEED_UNWRAP:
+                    if(read || incoming.position()==0){
+                        int header=input.readUnsignedShort();
+                        int size=input.readUnsignedShort();
+                        if(header!=3 || size<=2 || size-2>incoming.remaining() || input.readUnsignedShort()!=3)
+                            throw new java.io.IOException("Invalid AAP TLS frame");
+                        input.readFully(incoming.array(),incoming.position(),size-2);
+                        incoming.position(incoming.position()+size-2);
+                    }
+                    incoming.flip();
+                    plain.clear();
+                    result=engine.unwrap(incoming,plain);
+                    incoming.compact();
+                    read=result.getStatus()==javax.net.ssl.SSLEngineResult.Status.BUFFER_UNDERFLOW;
+                    if(read)continue;
+                    break;
+                default:
+                    throw new javax.net.ssl.SSLException("Unexpected handshake state");
+            }
+            if(result.getStatus()!=javax.net.ssl.SSLEngineResult.Status.OK)
+                throw new javax.net.ssl.SSLException("TLS handshake stopped");
+            if(result.getHandshakeStatus()==javax.net.ssl.SSLEngineResult.HandshakeStatus.FINISHED)return;
+        }
+        throw new java.net.SocketTimeoutException();
+    }
+
     private static String checkAutoVersion(){
         try(java.net.Socket socket=new java.net.Socket()){
             socket.connect(new java.net.InetSocketAddress("127.0.0.1",5277),1500);
@@ -138,7 +198,12 @@ public final class Dashboard extends Activity {
             int minor=in.readUnsignedShort();
             int status=in.readUnsignedShort();
             if(status!=0)return "Сервер отклонил версию протокола. Код: "+status;
-            return "Ответ Android Auto: AAP "+major+"."+minor+". Проверка завершена. Проекция ещё недоступна.";
+            try{
+                negotiateAutoTls(in,out);
+            }catch(javax.net.ssl.SSLException | java.security.GeneralSecurityException error){
+                return "AAP "+major+"."+minor+": TLS не установлен. Проверьте сертификаты сервера и клиента.";
+            }
+            return "TLS установлен. Ответ Android Auto: AAP "+major+"."+minor+". Проверка завершена. Проекция ещё недоступна.";
         }catch(java.net.ConnectException e){
             return "Запустите сервер ГУ в Android Auto и повторите проверку.";
         }catch(java.net.SocketTimeoutException e){
