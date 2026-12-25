@@ -114,7 +114,7 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
         setBackgroundColor(dark)
         addView(root,FrameLayout.LayoutParams(-1,-2))
         root.gravity = Gravity.CENTER_VERTICAL
-        root.setPadding(dp(8),dp(6),dp(8),dp(6))
+        if (picker) root.setPadding(dp(16),dp(16),dp(16),dp(16))
         val header = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(ImageView(host).apply { setImageResource(R.mipmap.ic_launcher) },
             LinearLayout.LayoutParams(dp(46),dp(46)))
@@ -164,11 +164,12 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
                 val panel=method.panel
                 val heading=panel.getChildAt(0)
                 panel.removeAllViews()
-                panel.setPadding(dp(12),dp(10),dp(12),dp(10))
+                panel.setPadding(dp(16),dp(12),dp(16),dp(12))
                 val line=LinearLayout(host).apply { gravity=Gravity.CENTER_VERTICAL }
                 line.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
                 method.action.textSize=13f
                 method.action.setPadding(dp(10),dp(6),dp(10),dp(6))
+                method.action.minimumHeight = dp(48)
                 line.addView(method.action,LinearLayout.LayoutParams(-2,-2))
                 panel.addView(line,row())
                 method.description.minLines=0
