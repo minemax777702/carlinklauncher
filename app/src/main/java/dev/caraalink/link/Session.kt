@@ -165,7 +165,12 @@ internal class Session(
             releaseVideo()
             lastEncoded.set(android.os.SystemClock.elapsedRealtime())
             val fps = if (config.wantFps == 0) 30 else config.wantFps.coerceIn(1, 60)
-            val rate = (if (config.bitRate == 0) 4_000_000 else config.bitRate).coerceIn(250_000, 20_000_000)
+            val requestedRate = (if (config.bitRate == 0) 4_000_000 else config.bitRate).coerceIn(250_000, 20_000_000)
+            val rate = if (transport is SocketTransport) {
+                val pixels = config.encodeWidth.toLong() * config.encodeHeight
+                val ceiling = (pixels * fps / 5).coerceIn(3_000_000L, 8_000_000L)
+                minOf(requestedRate, ceiling.toInt())
+            } else requestedRate
             val video = CarVideoEncoder(config.encodeWidth, config.encodeHeight, fps, rate,
                 { bytes, codecConfig, key ->
                     if (!closed.get() && generation.get() == epoch) {
