@@ -96,7 +96,7 @@ object AaIdentity {
             }
 
             return SSLContext.getInstance("TLS").apply {
-                init(kmf.keyManagers, null, SecureRandom())
+                init(kmf.keyManagers, arrayOf(trust), SecureRandom())
             }
         }
     }
