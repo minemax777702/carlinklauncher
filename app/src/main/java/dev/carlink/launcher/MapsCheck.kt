@@ -522,6 +522,7 @@ internal class MapsCheck(private val ctx:Context){
     private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     private val scroll=android.widget.ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
+    private var connectedProviderPackage:String?=null
     private val visibleLists=mutableListOf<()->Unit>()
     private val reportedRanges=mutableMapOf<Int,Triple<Int,Int,Int>>()
     private fun reportVisibleItems(){
@@ -1256,7 +1257,10 @@ internal class MapsCheck(private val ctx:Context){
             val media=ctx.getSystemService(android.media.session.MediaSessionManager::class.java)
             val controller=runCatching{
                 media.getActiveSessions(ComponentName(ctx,NowPlayingService::class.java))
-                    .firstOrNull{it.packageName=="ru.dublgis.dgismobile"}
+                    .filter{it.packageName==connectedProviderPackage}
+                    .let{sessions->sessions.firstOrNull{it.playbackState?.state==android.media.session.PlaybackState.STATE_PLAYING}
+                        ?: sessions.firstOrNull{it.playbackState!=null}
+                        ?: sessions.firstOrNull()}
             }.getOrNull()
             if(controller==null)note("Медиасессия приложения недоступна")
             else{
@@ -1702,6 +1706,7 @@ internal class MapsCheck(private val ctx:Context){
         cancelMapTimeout()
         connection?.let { runCatching { ctx.unbindService(it) } }
         connection=null
+        connectedProviderPackage=null
     }
     private fun finish(message:String, disconnected:Boolean = false){
         android.util.Log.i("CarLinkMaps",message)
@@ -1737,6 +1742,7 @@ internal class MapsCheck(private val ctx:Context){
             override fun onServiceConnected(name:ComponentName,binder:android.os.IBinder){
                 val owner=this
                 if(connection!==owner)return
+                connectedProviderPackage=name.packageName
                 armMapTimeout(owner, 20_000L, "2ГИС не передал шаблон или кадр за 20 секунд")
                 val app=androidx.car.app.ICarApp.Stub.asInterface(binder)
                 fun step(block:()->Unit){
