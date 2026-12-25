@@ -433,6 +433,12 @@ internal class MapsCheck(private val ctx:Context){
         scaleType=ImageView.ScaleType.FIT_CENTER
         visibility=View.GONE
     }
+    private val routeNext=TextView(ctx).apply{
+        setTextColor(Color.WHITE)
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,20f)
+        visibility=View.GONE
+    }
+    private val routeJunction=ImageView(ctx).apply{scaleType=ImageView.ScaleType.FIT_CENTER;visibility=View.GONE}
     private val routeEstimate=TextView(ctx).apply{
         setTextColor(0xffabe0ff.toInt())
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24f)
@@ -515,9 +521,29 @@ internal class MapsCheck(private val ctx:Context){
         routeLanes.setImageDrawable(lanes)
         routeLanes.visibility=if(lanes!=null)View.VISIBLE else View.GONE
         val estimate=routeTrip?.destinationTravelEstimates?.lastOrNull() ?: nav.destinationTravelEstimate
-        routeEstimate.text=formatEstimate(estimate)
+        val nativeUi=providerNativeUi()
+        val next=if(nativeUi)info?.nextStep else null
+        val nextIcon=icon(next?.maneuver?.icon)
+        routeNext.text=next?.cue?.let{rowText(it)} ?: next?.road?.let{rowText(it)} ?: ""
+        routeNext.setCompoundDrawables(nextIcon,null,null,null)
+        routeNext.visibility=if(next!=null && (routeNext.text.isNotBlank() || nextIcon!=null))View.VISIBLE else View.GONE
+        val junction=if(nativeUi)icon(info?.junctionImage) else null
+        routeJunction.setImageDrawable(junction)
+        routeJunction.visibility=if(junction!=null)View.VISIBLE else View.GONE
+        routeEstimate.text=if(nativeUi && estimate!=null){
+            val distanceText=formatDistance(estimate.remainingDistance).orEmpty()
+            val timeText=RoutePresentation.remainingTime(estimate.remainingTimeSeconds).orEmpty()
+            val result=android.text.SpannableStringBuilder()
+            fun appendColored(value:String,color:Int){if(value.isBlank())return;val start=result.length;result.append(value);result.setSpan(android.text.style.ForegroundColorSpan(color),start,result.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
+            appendColored(distanceText,providerColor(estimate.remainingDistanceColor,0xffabe0ff.toInt()))
+            if(distanceText.isNotBlank() && timeText.isNotBlank())result.append(" · ")
+            appendColored(timeText,providerColor(estimate.remainingTimeColor,0xffabe0ff.toInt()))
+            val arrival=formatEstimate(estimate).substringAfter("\n","")
+            if(arrival.isNotBlank())result.append("\n").append(arrival)
+            result
+        }else formatEstimate(estimate)
         routeEstimate.visibility=if(routeEstimate.text.isNotBlank())View.VISIBLE else View.GONE
-        routeCard.visibility=if(routeManeuver.visibility==View.VISIBLE || routeLanes.visibility==View.VISIBLE || routeEstimate.visibility==View.VISIBLE)View.VISIBLE else View.GONE
+        routeCard.visibility=if(routeManeuver.visibility==View.VISIBLE || routeLanes.visibility==View.VISIBLE || routeNext.visibility==View.VISIBLE || routeJunction.visibility==View.VISIBLE || routeEstimate.visibility==View.VISIBLE)View.VISIBLE else View.GONE
     }
     private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
     private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
@@ -817,14 +843,27 @@ internal class MapsCheck(private val ctx:Context){
             }
         }
     }
+    private fun providerColor(value:androidx.car.app.model.CarColor?,fallback:Int):Int {
+        val dark=(ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES
+        return when(value?.type){
+            0->if(dark)value.colorDark else value.color
+            2->0xffa5ddff.toInt()
+            3->0xffa4afbf.toInt()
+            4->if(dark)0xffff7777.toInt() else 0xffc62828.toInt()
+            5->if(dark)0xff81c784.toInt() else 0xff2e7d32.toInt()
+            6->if(dark)0xff90caf9.toInt() else 0xff1565c0.toInt()
+            7->if(dark)0xffffe082.toInt() else 0xfff9a825.toInt()
+            else->fallback
+        }
+    }
     private fun tile(color:Int=0xf019222b.toInt(),radius:Int=16)=GradientDrawable().apply{
         cornerRadius=mp(radius).toFloat()
         setColor(color)
         setStroke(1,0x337d93a3)
     }
-    private fun actionBackground(side:Boolean,primary:Boolean=false,danger:Boolean=false):android.graphics.drawable.Drawable{
+    private fun actionBackground(side:Boolean,primary:Boolean=false,danger:Boolean=false,providerBackground:Int?=null):android.graphics.drawable.Drawable{
         val radius=if(side)18 else 14
-        val normal=when{
+        val normal=providerBackground ?: when{
             primary->0xffa5ddff.toInt()
             danger->0xf04b2930.toInt()
             else->0xf019222b.toInt()
@@ -851,6 +890,8 @@ internal class MapsCheck(private val ctx:Context){
         },FrameLayout.LayoutParams(mp(55),-2,Gravity.END or Gravity.CENTER_VERTICAL).apply{setMargins(0,mp(9),mp(10),mp(9))})
         routeCard.addView(routeManeuver,LinearLayout.LayoutParams(-1,-2))
         routeCard.addView(routeLanes,LinearLayout.LayoutParams(-1,64))
+        routeCard.addView(routeNext,LinearLayout.LayoutParams(-1,-2))
+        routeCard.addView(routeJunction,LinearLayout.LayoutParams(-1,mp(90)))
         routeCard.addView(routeEstimate,LinearLayout.LayoutParams(-1,-2))
         panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)})
         routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
@@ -1062,12 +1103,14 @@ internal class MapsCheck(private val ctx:Context){
             val isBack=a.type==Action.TYPE_BACK
             val isPan=a.type==Action.TYPE_PAN
             if(isBack && hasBack || isPan && hasPan)return
-            if(click==null && !isBack && !(isPan && panDelegate!=null))return
+            val appIcon=a.type==Action.TYPE_APP_ICON
+            if(click==null && !isBack && !appIcon && !(isPan && panDelegate!=null) && !nativeUi)return
             if(isBack)hasBack=true
             if(isPan)hasPan=true
             val parent=target ?: if(title.isBlank())controls else menu
             val name=title.ifBlank{when{
                 isBack->"‹"
+                appIcon->""
                 isPan->"Перемещение карты"
                 else->"⋯"
             }}
@@ -1092,6 +1135,7 @@ internal class MapsCheck(private val ctx:Context){
                 else->MapActionGlyph.resolve(title,resourceName)
             }
             if(mapButton || glyph=="plus" || glyph=="minus")nativeMapButtons++
+            val providerIcon=if(appIcon && a.icon==null && nativeUi)runCatching{ctx.packageManager.getApplicationIcon(requireNotNull(connectedProviderPackage))}.getOrNull() else null
             val view=key(parent,if(locate)"Моё местоположение" else name,a.icon,glyph){
                 when{
                     isBack->goBack()
@@ -1110,8 +1154,18 @@ internal class MapsCheck(private val ctx:Context){
                     else->click?.sendClick(if(mapButton && !nativeUi)mapActionCallback(mapButtonName,locate) else actionDone(title.ifBlank{"Действие приложения"},onAccepted={refreshResults()}))
                 }
             }
-            view.isEnabled=a.isEnabled
-            view.alpha=if(a.isEnabled)1f else 0.48f
+            if(nativeUi){
+                val primary=(a.flags and Action.FLAG_PRIMARY)!=0
+                val background=providerColor(a.backgroundColor,if(primary)0xffa5ddff.toInt() else 0xf019222b.toInt())
+                view.background=actionBackground(parent===controls,primary,providerBackground=background)
+                if(view is TextView)view.setTextColor(if(androidx.core.graphics.ColorUtils.calculateLuminance(background)>0.45)Color.BLACK else Color.WHITE)
+                if(providerIcon!=null){
+                    if(view is ImageButton)view.setImageDrawable(providerIcon)
+                    else if(view is TextView){providerIcon.setBounds(0,0,mp(28),mp(28));view.setCompoundDrawables(providerIcon,null,null,null)}
+                }
+            }
+            view.isEnabled=a.isEnabled && (click!=null || isBack || (isPan && panDelegate!=null))
+            view.alpha=if(view.isEnabled || appIcon)1f else 0.48f
             view.isActivated=isPan && panMode
         }
         fun actions(obj:Any?,target:LinearLayout?=null){
