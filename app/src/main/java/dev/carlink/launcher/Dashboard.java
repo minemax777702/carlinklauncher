@@ -123,40 +123,10 @@ public final class Dashboard extends Activity {
 
     private void negotiateAutoTls(java.io.DataInputStream input, java.io.DataOutputStream output)
             throws java.io.IOException, java.security.GeneralSecurityException {
-        javax.net.ssl.SSLContext context=javax.net.ssl.SSLContext.getInstance("TLS");
-        String alias=getSharedPreferences("projection",0).getString("clientAlias",null);
-        javax.net.ssl.KeyManager[] managers=null;
-        if(alias!=null){
-            try{
-                java.security.PrivateKey key=android.security.KeyChain.getPrivateKey(getApplicationContext(),alias);
-                java.security.cert.X509Certificate[] chain=android.security.KeyChain.getCertificateChain(getApplicationContext(),alias);
-                if(key==null || chain==null || chain.length==0)throw new java.security.KeyStoreException();
-                for(java.security.cert.X509Certificate cert:chain)cert.checkValidity();
-                managers=new javax.net.ssl.KeyManager[]{new javax.net.ssl.X509ExtendedKeyManager(){
-                    private boolean matches(String type){return key.getAlgorithm().equalsIgnoreCase(type);}
-                    public String[] getClientAliases(String type,java.security.Principal[] issuers){
-                        return matches(type)?new String[]{alias}:null;
-                    }
-                    public String chooseClientAlias(String[] types,java.security.Principal[] issuers,java.net.Socket socket){
-                        if(types!=null)for(String type:types)if(matches(type))return alias;
-                        return null;
-                    }
-                    public String chooseEngineClientAlias(String[] types,java.security.Principal[] issuers,javax.net.ssl.SSLEngine tls){
-                        return chooseClientAlias(types,issuers,null);
-                    }
-                    public String[] getServerAliases(String type,java.security.Principal[] issuers){return null;}
-                    public String chooseServerAlias(String type,java.security.Principal[] issuers,java.net.Socket socket){return null;}
-                    public java.security.PrivateKey getPrivateKey(String id){return alias.equals(id)?key:null;}
-                    public java.security.cert.X509Certificate[] getCertificateChain(String id){return alias.equals(id)?chain.clone():null;}
-                }};
-            }catch(android.security.KeyChainException e){
-                throw new java.security.KeyStoreException("KeyChain",e);
-            }catch(InterruptedException e){
-                Thread.currentThread().interrupt();
-                throw new java.io.InterruptedIOException();
-            }
-        }
-        context.init(managers,null,null);
+        javax.net.ssl.SSLContext context;
+        try{
+            context=dev.caraalink.aa.AaIdentity.INSTANCE.load(this).getSslContext();
+        }catch(Exception e){throw new java.security.GeneralSecurityException(e);}
         javax.net.ssl.SSLEngine engine=context.createSSLEngine();
         engine.setUseClientMode(true);
         engine.setEnabledProtocols(new String[]{"TLSv1.2"});
@@ -219,7 +189,7 @@ public final class Dashboard extends Activity {
             socket.setSoTimeout(3000);
             java.io.DataOutputStream out=new java.io.DataOutputStream(socket.getOutputStream());
             java.io.DataInputStream in=new java.io.DataInputStream(socket.getInputStream());
-            out.write(new byte[]{0,3,0,6,0,1,0,1,0,1});
+            out.write(dev.caraalink.aa.AaFraming.INSTANCE.versionRequest(1,6));
             out.flush();
             int channel=in.readUnsignedByte();
             int flags=in.readUnsignedByte();
@@ -342,17 +312,6 @@ public final class Dashboard extends Activity {
                 });
                 TextView result=caption("Проекция пока недоступна",16,0xffabe0ff,false);
                 actions.addView(result);
-                android.content.SharedPreferences projection=getSharedPreferences("projection",0);
-                action(actions,projection.contains("clientAlias")?"Изменить сертификат ГУ":"Выбрать сертификат ГУ",false,v->
-                    android.security.KeyChain.choosePrivateKeyAlias(this,id->runOnUiThread(()->{
-                        if(id==null || isFinishing() || isDestroyed())return;
-                        projection.edit().putString("clientAlias",id).apply();
-                        recreate();
-                    }),new String[]{"RSA","EC"},null,"127.0.0.1",5277,projection.getString("clientAlias",null)));
-                if(projection.contains("clientAlias"))action(actions,"Сбросить выбор сертификата",false,v->{
-                    projection.edit().remove("clientAlias").apply();
-                    recreate();
-                });
                 action(actions,"Проверить протокол Android Auto",false,v->{
                     v.setEnabled(false);
                     result.setText("Согласование версии Android Auto…");
