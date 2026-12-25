@@ -17,6 +17,47 @@ internal class TestPlayer(private val box: LinearLayout) {
     private var frame = 0
     @Volatile private var gain = 0.18
     @Volatile private var repeat = true
+    private var focus: AudioFocusRequest? = null
+    private var focusAt = 0L
+    private val manager = ctx.getSystemService(AudioManager::class.java)
+    private fun releaseFocus(reason: String) {
+        val request = focus ?: return
+        focus = null
+        val status = runCatching { manager.abandonAudioFocusRequest(request) }.getOrNull()
+        HuTrace.note("FOCUS release reason=$reason status=$status")
+    }
+    private fun acquireFocus(): Boolean {
+        var request: AudioFocusRequest? = null
+        val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            if (focus != null && focus === request) {
+                val now = SystemClock.elapsedRealtime()
+                val event = when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS -> "LOSS"
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "TRANSIENT"
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "DUCK"
+                    AudioManager.AUDIOFOCUS_GAIN -> "GAIN"
+                    else -> change.toString()
+                }
+                HuTrace.note("FOCUS $event route=$route frame=$frame sinceLastMs=${now-focusAt} mode=${manager.mode}")
+                focusAt = now
+                if (change < 0) pause("focus_$event")
+            }
+        }
+        val built = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener(listener, Handler(Looper.getMainLooper())).build()
+        request = built
+        val status = runCatching { manager.requestAudioFocus(built) }.onFailure {
+            HuTrace.note("FOCUS error=${it.javaClass.simpleName}")
+        }.getOrNull()
+        HuTrace.note("FOCUS request route=$route status=$status")
+        if (status != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        focus = built
+        focusAt = SystemClock.elapsedRealtime()
+        return true
+    }
     private val names = listOf("Wi-Fi PCM", "Bluetooth", "Динамик", "Система")
     private fun button(title: String, action: () -> Unit): Button =
         Button(ctx).apply { text = title; setOnClickListener { action() }; box.addView(this) }
@@ -59,6 +100,7 @@ internal class TestPlayer(private val box: LinearLayout) {
     }
     private fun pause(reason: String = "ui_pause") {
         job?.let { HuTrace.note("TEST request id=${it.id} reason=$reason frame=$frame") }
+        releaseFocus(reason)
         job?.interrupt(); job = null
         state(2); label.text = "Пауза"
     }
@@ -72,6 +114,10 @@ internal class TestPlayer(private val box: LinearLayout) {
     }
     private fun play() {
         if (job != null) return
+        if (!acquireFocus()) {
+            label.text = "Android не предоставил аудиофокус"
+            return
+        }
         val mode = route
         val tune = song
         val start = frame
