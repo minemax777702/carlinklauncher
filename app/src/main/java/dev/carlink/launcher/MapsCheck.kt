@@ -715,6 +715,7 @@ internal class MapsCheck(private val ctx:Context){
         redrawChoices()
     }
     private var addressOnly=false
+    private val searchBar=LinearLayout(ctx).apply{gravity=Gravity.CENTER_VERTICAL;visibility=View.GONE;setBackgroundColor(0xff232428.toInt())}
     private var findButton:View?=null
     private var query=""
     private var activeSearch:androidx.car.app.model.SearchTemplate?=null
@@ -794,7 +795,14 @@ internal class MapsCheck(private val ctx:Context){
         val original=yandexUi()
         val gap=if(original)widgetUnit(10) else mp(10)
         val safeWidth=(panel.width-gap*3-widgetUnit(56)).coerceAtLeast(1)
-        val keyboardHeight=if(keyboardOpen)(panel.height*0.56f).toInt() else 0
+        val pinned=searchBar.visibility==View.VISIBLE && fullPage
+        val barHeight=if(pinned)widgetUnit(72) else 0
+        if(pinned){
+            val inset=widgetUnit(16)
+            searchBar.setPadding(inset,0,inset,0)
+            if(searchBar.layoutParams.height!=barHeight)searchBar.layoutParams=FrameLayout.LayoutParams(-1,barHeight,Gravity.TOP)
+        }
+        val keyboardHeight=if(keyboardOpen)minOf((panel.height*.52f).toInt(),(panel.height-barHeight-widgetUnit(76)).coerceAtLeast(0)) else 0
         if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
         findButton?.visibility=if(keyboardOpen)View.GONE else View.VISIBLE
         keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
@@ -831,13 +839,13 @@ internal class MapsCheck(private val ctx:Context){
         val current=scroll.layoutParams as FrameLayout.LayoutParams
         val margin=if(fullPage)0 else gap
         val bottom=keyboardHeight+margin
-        val height=if(fullPage)(panel.height-keyboardHeight).coerceAtLeast(1) else -2
-        if(current.width!=width || current.height!=height || current.bottomMargin!=bottom || current.topMargin!=margin || current.leftMargin!=margin){
+        val height=if(fullPage)(panel.height-keyboardHeight-barHeight).coerceAtLeast(1) else -2
+        if(current.width!=width || current.height!=height || current.bottomMargin!=bottom || current.topMargin!=margin+barHeight || current.leftMargin!=margin){
             scroll.layoutParams=FrameLayout.LayoutParams(width,height,Gravity.TOP or Gravity.START).apply{
-                setMargins(margin,margin,0,bottom)
+                setMargins(margin,margin+barHeight,0,bottom)
             }
         }
-        val horizontal=if(fullPage && original)minOf(widgetUnit(64),(panel.width*.075f).toInt()) else if(fullPage)minOf(mp(72),(panel.width*.10f).toInt()) else 0
+        val horizontal=if(pinned)widgetUnit(16) else if(fullPage && original)minOf(widgetUnit(64),(panel.width*.075f).toInt()) else if(fullPage)minOf(mp(72),(panel.width*.10f).toInt()) else 0
         val vertical=if(fullPage && original)widgetUnit(8) else if(fullPage)mp(10) else 0
         if(menu.paddingLeft!=horizontal || menu.paddingTop!=vertical)menu.setPadding(horizontal,vertical,horizontal,vertical)
         requestMapAreas()
@@ -1004,6 +1012,7 @@ internal class MapsCheck(private val ctx:Context){
         panel.background=tile(screenColor,24)
         panel.clipToOutline=true
         panel.addView(loader,FrameLayout.LayoutParams(54,54,Gravity.CENTER))
+        panel.addView(searchBar,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
         panel.addView(scroll,FrameLayout.LayoutParams(300,-2).apply{setMargins(mp(10),mp(10),0,mp(10))})
         scroll.setOnScrollChangeListener{_,_,_,_,_->reportVisibleItems()}
         scroll.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->reportVisibleItems();requestMapAreas()}
@@ -1191,7 +1200,24 @@ internal class MapsCheck(private val ctx:Context){
             maxLines=2
             ellipsize=android.text.TextUtils.TruncateAt.END
         },LinearLayout.LayoutParams(0,-2,1f))
-        menu.addView(header,0,LinearLayout.LayoutParams(-1,-2))
+        if(field is EditText && fullPage){
+            header.setPadding(0,0,0,0)
+            header.minimumHeight=0
+            back.layoutParams=LinearLayout.LayoutParams(widgetUnit(48),widgetUnit(48)).apply{marginEnd=widgetUnit(10)}
+            field.layoutParams=LinearLayout.LayoutParams(0,widgetUnit(52),1f)
+            field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,widgetUnit(20).toFloat())
+            field.setPadding(widgetUnit(14),0,widgetUnit(12),0)
+            val submit=ImageButton(ctx).apply{
+                contentDescription="Найти"
+                setImageDrawable(Lucide("search",widgetUnit(24)))
+                setColorFilter(Color.WHITE)
+                background=tile(0xff2166db.toInt(),100)
+                setOnClickListener{submitSearch()}
+            }
+            header.addView(submit,LinearLayout.LayoutParams(widgetUnit(48),widgetUnit(48)).apply{marginStart=widgetUnit(10)})
+            searchBar.addView(header,LinearLayout.LayoutParams(-1,-1))
+            searchBar.visibility=View.VISIBLE
+        }else menu.addView(header,0,LinearLayout.LayoutParams(-1,-2))
     }
     private fun checkableRow(title:String,checked:Boolean,enabled:Boolean,radio:Boolean,action:()->Unit){
         val line=LinearLayout(ctx).apply{
@@ -1308,7 +1334,7 @@ internal class MapsCheck(private val ctx:Context){
         visibleLists.clear()
         controls.removeAllViews()
         topControls.removeAllViews()
-        menu.removeAllViews()
+        menu.removeAllViews();searchBar.removeAllViews();searchBar.visibility=View.GONE
         collapsedMenu=false
         findButton=null
 
@@ -1617,7 +1643,7 @@ internal class MapsCheck(private val ctx:Context){
             })
             val point=destination
             if(point!=null){
-                menu.removeAllViews()
+                menu.removeAllViews();searchBar.removeAllViews();searchBar.visibility=View.GONE
                 note("Из текущего местоположения")
                 note(point.label)
                 key(menu,"Начать маршрут"){
@@ -1639,7 +1665,7 @@ internal class MapsCheck(private val ctx:Context){
                 return
             }
             menu.addView(field,0,LinearLayout.LayoutParams(-1,mp(54)).apply{bottomMargin=mp(6)})
-            findButton=key(menu,"Найти"){submitSearch()}
+            if(!fullPage)findButton=key(menu,"Найти"){submitSearch()}
             android.util.Log.i("CarLinkMaps","Результаты поиска: ${search?.itemList?.items?.size ?: 0}; загрузка: ${search?.isLoading==true}")
             if(search?.isLoading==false && !search?.itemList?.items.isNullOrEmpty() &&
                 !searchDispatch.hasPendingChange()){
@@ -1647,7 +1673,7 @@ internal class MapsCheck(private val ctx:Context){
                 handler.removeCallbacks(clearSearchWaiting)
             }
             if(search?.itemList?.items.isNullOrEmpty() || searchDispatch.hasPendingChange()){
-                if(query.isBlank())note(search?.itemList?.noItemsMessage ?: "Ничего нет")
+                if(query.isBlank())search?.itemList?.noItemsMessage?.let{note(it)}
                 else if(addresses.isNotEmpty()){
                     note("Адреса · Android")
                     for(address in addresses)key(menu,address.label){
@@ -1689,15 +1715,19 @@ internal class MapsCheck(private val ctx:Context){
             var line=LinearLayout(ctx)
             list.items.forEachIndexed{i,row->
                 if(row is androidx.car.app.model.GridItem){
-                    if(i%3==0){line=LinearLayout(ctx);menu.addView(line)}
+                    val columns=if(panel.width>0 && panel.width<widgetUnit(540))2 else 3
+                    if(i%columns==0){
+                        line=LinearLayout(ctx).apply{weightSum=columns.toFloat()}
+                        menu.addView(line,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=widgetUnit(8)})
+                    }
                     val cell=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
-                    line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=6})
+                    line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=widgetUnit(4);marginEnd=widgetUnit(4)})
                     val title=listOfNotNull(row.title?.toString(),row.text?.toString()).joinToString("\n").ifBlank{"⋯"}
                     val click=row.onClickDelegate
                     val category=LinearLayout(ctx).apply{
                         orientation=LinearLayout.VERTICAL
                         gravity=Gravity.CENTER
-                        minimumHeight=mp(118)
+                        minimumHeight=widgetUnit(116)
                         background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x24ffffff),null,tile(Color.WHITE,18))
                         isEnabled=click!=null
                         contentDescription=title
@@ -1708,13 +1738,15 @@ internal class MapsCheck(private val ctx:Context){
                     if(image!=null)category.addView(ImageView(ctx).apply{
                         setImageDrawable(image)
                         scaleType=ImageView.ScaleType.FIT_CENTER
-                    },LinearLayout.LayoutParams(mp(54),mp(54)))
+                    },LinearLayout.LayoutParams(widgetUnit(46),widgetUnit(46)))
                     category.addView(TextView(ctx).apply{
                         text=mapLabel(title)
+                        maxLines=2
+                        ellipsize=android.text.TextUtils.TruncateAt.END
                         setTextColor(textColor)
                         gravity=Gravity.CENTER
-                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(21).toFloat())
-                        setPadding(mp(4),mp(8),mp(4),0)
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,widgetUnit(19).toFloat())
+                        setPadding(widgetUnit(4),widgetUnit(6),widgetUnit(4),0)
                     },LinearLayout.LayoutParams(-1,-2))
                     cell.addView(category,LinearLayout.LayoutParams(-1,-2))
                     rowViews.add(i to line)
@@ -1807,7 +1839,7 @@ internal class MapsCheck(private val ctx:Context){
                     isHorizontalScrollBarEnabled=true
                     addView(actions,android.widget.FrameLayout.LayoutParams(-2,-2))
                 }
-                menu.addView(strip,1,LinearLayout.LayoutParams(-1,-2))
+                menu.addView(strip,if(searchBar.visibility==View.VISIBLE)0 else 1,LinearLayout.LayoutParams(-1,-2))
             }
             controls.visibility=View.GONE
             topControls.visibility=View.GONE
@@ -1890,7 +1922,7 @@ internal class MapsCheck(private val ctx:Context){
         routeFooter.visibility=View.GONE
         topControls.removeAllViews()
         controls.removeAllViews()
-        menu.removeAllViews()
+        menu.removeAllViews();searchBar.removeAllViews();searchBar.visibility=View.GONE
         scroll.visibility=View.GONE
         picture.visibility=View.VISIBLE
         fullPage=false
@@ -1934,7 +1966,7 @@ internal class MapsCheck(private val ctx:Context){
         val selectedMap=Dashboard.mapPackage(ctx)
         val provider=if(selectedMap=="ru.yandex.yandexmaps")"Яндекс Карты" else "2ГИС"
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
-        status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews()
+        status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews();searchBar.removeAllViews();searchBar.visibility=View.GONE
         val intent=Intent("androidx.car.app.CarAppService")
             .setClassName(selectedMap,ctx.getSharedPreferences("navigation",0).getString("service","ru.dublgis.car.CarService") ?: "ru.dublgis.car.CarService")
         val client=object:ServiceConnection{
