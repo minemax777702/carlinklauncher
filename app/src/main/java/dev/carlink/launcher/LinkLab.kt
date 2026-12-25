@@ -99,6 +99,30 @@ open class LinkLab : Activity() {
 }
 
 class WifiAudio : Service() {
+    private fun recoveringSender(p: PxcChannel, size: Int): (ByteArray) -> Boolean {
+        var failures = 0
+        var attempts = 0
+        var retryAt = 0L
+        return { data ->
+            val now = SystemClock.elapsedRealtime()
+            if (failures >= 10 && now >= retryAt && attempts < 3 &&
+                LinkProbe.channel === p && !LinkProbe.denied) {
+                attempts++
+                retryAt = now + (1000L shl (attempts - 1))
+                val started = p.sendP2C(0x20090, musicConfig(size))
+                HuTrace.note("PCM retry=$attempts queued=$started")
+            }
+            val sent = !LinkProbe.denied && LinkProbe.channel === p &&
+                p.sendP2C(0x60000030, data)
+            if (sent) {
+                if (failures >= 10) HuTrace.note("PCM: отправка возобновлена")
+                failures = 0
+                if (now >= retryAt) attempts = 0
+            } else failures++
+            sent
+        }
+    }
+
     private fun bufferedReader(queue: java.util.concurrent.ArrayBlockingQueue<ByteArray>): () -> ByteArray {
         var deadline = 0L
         return {
@@ -122,6 +146,7 @@ class WifiAudio : Service() {
         fun active() = !owner.isInterrupted && !LinkProbe.denied &&
             LinkProbe.channel === p && SystemClock.elapsedRealtime() < limit
 
+        val sendPacket = recoveringSender(p, packetBytes)
         val nextPacket = bufferedReader(queue)
         val sender = Thread({
             var sent = 0
@@ -134,7 +159,7 @@ class WifiAudio : Service() {
                     if (!active() || Thread.currentThread().isInterrupted) break
                     val audible = data.any { it.toInt() != 0 }
                     silent = if (audible) 0 else silent + 1
-                    if (p.sendP2C(0x60000030, data)) sent++ else skipped++
+                    if (sendPacket(data)) sent++ else skipped++
                     if (!tested && sent >= 5 && audible) {
                         tested = true
                         quietPhone()
