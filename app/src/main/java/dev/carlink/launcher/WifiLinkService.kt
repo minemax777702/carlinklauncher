@@ -4,7 +4,7 @@ import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
 import android.os.*
-import dev.caraalink.diagnostics.DiagnosticLogger
+
 import dev.caraalink.link.Session
 import dev.caraalink.wireless.*
 import java.net.InetAddress
@@ -100,7 +100,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         retryPending = false
         report("Поиск ГУ")
         try {
-            link = WirelessLink(this, DiagnosticLogger(), this).also { it.scan() }
+            link = WirelessLink(this, this).also { it.scan() }
         } catch (e: Exception) { report("Wi-Fi Direct: ${e.message}"); stopSelf() }
     }
 
