@@ -1118,7 +1118,8 @@ internal class MapsCheck(private val ctx:Context){
                 key(tabs,tab.title.toString(),tab.icon){
                     t.tabCallbackDelegate.sendTabSelected(tab.contentId,actionDone("Вкладка",onAccepted={refreshResults()}))
                 }.apply{
-                    isSelected=selected
+                    layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=mp(6)}
+                    isActivated=selected
                     isEnabled=!selected
                     alpha=if(selected)1f else 0.75f
                 }
