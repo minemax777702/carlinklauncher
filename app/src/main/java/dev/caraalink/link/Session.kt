@@ -48,7 +48,7 @@ internal class Session(
         if (!interactive) active.preferInteractiveRate(true)
         interactive = true
         main.removeCallbacks(settleRate)
-        if (pressed == 0) main.postDelayed(settleRate, 3000L)
+        if (pressed == 0) main.postDelayed(settleRate, 1000L)
     }
 
     private val lastEncoded = AtomicLong()
@@ -159,12 +159,12 @@ internal class Session(
         if (closed.get()) return false
         if (encoder != null && this.config == config) return true
         val epoch = generation.incrementAndGet()
-        relay.configure(config.wantFps == 0, if (config.wantFps == 0) 30 else config.wantFps.coerceIn(1, 60))
+        relay.configure(config.wantFps == 0, if (config.wantFps == 0) 30 else config.wantFps.coerceIn(1, 30))
         var candidate: CarVideoEncoder? = null
         try {
             releaseVideo()
             lastEncoded.set(android.os.SystemClock.elapsedRealtime())
-            val fps = if (config.wantFps == 0) 30 else config.wantFps.coerceIn(1, 60)
+            val fps = if (config.wantFps == 0) 30 else config.wantFps.coerceIn(1, 30)
             val requestedRate = (if (config.bitRate == 0) 4_000_000 else config.bitRate).coerceIn(250_000, 20_000_000)
             val rate = if (transport is SocketTransport) {
                 val pixels = config.encodeWidth.toLong() * config.encodeHeight
