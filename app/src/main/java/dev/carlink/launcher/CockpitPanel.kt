@@ -1033,6 +1033,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             fun huSwitch(key: String, title: String, initial: Boolean = false) {
                 settingSwitch(experiments, title, "settings", audioPrefs.getBoolean(key, initial)) { enabled ->
                     audioPrefs.edit().putBoolean(key, enabled).apply()
+                    HuTrace.note("CONFIG $key=$enabled")
                     if (key == "huDisplay" && enabled) LinkProbe.display()
                 }
             }
@@ -1080,6 +1081,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             fun toggle(key: String, title: String, initial: Boolean) {
                 settingSwitch(if (key.startsWith("pxc")) experiments else sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
                     audioPrefs.edit().putBoolean(key, it).apply()
+                    HuTrace.note("CONFIG $key=$it")
                 }
             }
             fun choice(key: String, title: String, values: List<Int>, initial: Int, unit: String) {
@@ -1130,6 +1132,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val rows = mutableListOf<TextView>()
             fun selectRoute(mode: Int) {
                 audioPrefs.edit().putInt("audioRoute", mode).apply()
+                HuTrace.note("CONFIG audioRoute=$mode")
                 rows.forEachIndexed { index, row ->
                     row.text = (if (mode == index) "✓ " else "") + modes[index]
                 }

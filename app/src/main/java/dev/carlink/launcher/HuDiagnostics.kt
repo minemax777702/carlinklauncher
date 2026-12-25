@@ -163,6 +163,12 @@ internal object HuTrace {
         keys.clear()
         start = SystemClock.elapsedRealtime()
         active = true
+        val prefs = c.getSharedPreferences("wireless",0)
+        for (key in listOf("huDisplay","huMic","huCalls","huReverse","huNight","huWheel","pxcExperiment","pxcMusic","pxcNoBt","pcmMute","wifiAudioPriority")) {
+            note("CONFIG $key=" + prefs.getBoolean(key,key=="huWheel" || key=="pcmMute"))
+        }
+        note("CONFIG audioRoute=" + prefs.getInt("audioRoute",0))
+        note("HU initial night=${LinkProbe.night} reversing=${LinkProbe.reverse} mic=${LinkProbe.mic} calls=${LinkProbe.calls}")
         last=start; cpu=android.os.Process.getElapsedCpuTime()
         val app = c.applicationContext
         val target = java.io.File(app.noBackupFilesDir,"hu-last.json")
@@ -226,7 +232,7 @@ internal object HuTrace {
                 if (!name.matches(Regex("[A-Za-z_][A-Za-z_0-9]{0,39}"))) continue
                 names.put(name)
                 val v = obj.opt(name)
-                if (name in listOf("night","type","code","result","state","value","enabled","mirrorMode","carMicSupportFeature","music","tts","vr","talkie","autoChangeToBT","supportFunction","supportConnect","transportType","bluetoothPolicy","maxNaviIcon","usbSpeed","wifiSpeed","dpi","bluetooth","mode","width","height","displayRotation","status","supportH264IFrame","carConfig") && (v is Number || v is Boolean)) row.put(name,v)
+                if (name in listOf("night","reversing","supportMic","supportBTCall","type","code","result","state","value","enabled","mirrorMode","carMicSupportFeature","music","tts","vr","talkie","autoChangeToBT","supportFunction","supportConnect","transportType","bluetoothPolicy","maxNaviIcon","usbSpeed","wifiSpeed","dpi","bluetooth","mode","width","height","displayRotation","status","supportH264IFrame","carConfig") && (v is Number || v is Boolean)) row.put(name,v)
                 if (name in listOf("pxcVersion","protocolVersion","firmwareVersion") && v is String && v.matches(Regex("[0-9]{1,4}([.][0-9]{1,4}){1,4}"))) row.put(name,v)
             }
             val cfg=obj.optJSONObject("carConfig") ?: runCatching { JSONObject(obj.optString("carConfig")) }.getOrNull()

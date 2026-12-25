@@ -58,8 +58,9 @@ internal object LinkProbe {
                 mic = flag(config,"supportMic") ?: flag(obj,"supportMic")
                 calls = flag(config,"supportBTCall") ?: flag(obj,"supportBTCall")
             }
-            flag(obj,"night")?.let { night = it }
-            flag(obj,"reversing")?.let { reverse = it }
+            if (cmd == 0x10010) HuTrace.note("HU mic=$mic calls=$calls")
+            flag(obj,"night")?.let { if (night != it) HuTrace.note("HU night=$it"); night = it }
+            flag(obj,"reversing")?.let { if (reverse != it) HuTrace.note("HU reversing=$it"); reverse = it }
         }
         if (source === channel && cmd == 0x20091) {
             val reply = runCatching { org.json.JSONObject(String(body)) }.getOrNull()

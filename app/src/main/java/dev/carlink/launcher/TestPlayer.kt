@@ -94,7 +94,7 @@ internal class TestPlayer(private val box: LinearLayout) {
                     if (!owner.isInterrupted) render(mode, tune, start, owner)
                 }
             } catch (_: InterruptedException) {
-            } catch (e: Exception) { result = e.message ?: "Ошибка воспроизведения" }
+            } catch (e: Exception) { HuTrace.note("TEST error ${e.javaClass.simpleName}"); result = e.message ?: "Ошибка воспроизведения" }
             label.post { if (job === owner) { stop(); label.text = result } }
         }, "CarLinkTone").also { it.start() }
     }
@@ -106,6 +106,7 @@ internal class TestPlayer(private val box: LinearLayout) {
         var index = start
         var sent = 0
         var lost = 0
+        HuTrace.note("TEST start mode=${names[mode]} tune=$tune frame=$start")
         val data = ByteArray(3840)
         val notes = if (tune == 0) intArrayOf(60,64,67,71,69,67,64,62,57,60,64,67,65,64,62,55)
                     else intArrayOf(65,69,72,76,74,72,69,67,64,67,71,74,72,69,67,64)
@@ -154,6 +155,7 @@ internal class TestPlayer(private val box: LinearLayout) {
                     val audio = checkNotNull(track)
                     check(audio.write(data,0,data.size) == data.size) { "Ошибка AudioTrack" }
                 }
+                if (index % 250 == 0) HuTrace.note("TEST frame=$index queued=$sent rejected=$lost output=${track?.routedDevice?.type}")
                 index++
                 if (index % 10 == 1) {
                     val pos = index
@@ -164,6 +166,7 @@ internal class TestPlayer(private val box: LinearLayout) {
                 if (index >= 1000) { if (!repeat) break; index = 0 }
             }
         } finally {
+            HuTrace.note("TEST end queued=$sent rejected=$lost output=${track?.routedDevice?.type} interrupted=${owner.isInterrupted}")
             track?.release()
             if (opened) {
                 runCatching { p?.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
