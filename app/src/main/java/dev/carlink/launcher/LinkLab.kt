@@ -99,6 +99,64 @@ open class LinkLab : Activity() {
 }
 
 class WifiAudio : Service() {
+    private fun streamPcm(audio: AudioRecord, p: PxcChannel, packetBytes: Int, limit: Long) {
+        val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(6)
+        val owner = Thread.currentThread()
+        val dropped = java.util.concurrent.atomic.AtomicInteger()
+        fun active() = !owner.isInterrupted && !LinkProbe.denied &&
+            LinkProbe.channel === p && SystemClock.elapsedRealtime() < limit
+
+        val sender = Thread({
+            var sent = 0
+            var skipped = 0
+            var silent = 0
+            var tested = false
+            try {
+                while (active() && !Thread.currentThread().isInterrupted) {
+                    val data = queue.take()
+                    if (!active() || Thread.currentThread().isInterrupted) break
+                    val audible = data.any { it.toInt() != 0 }
+                    silent = if (audible) 0 else silent + 1
+                    if (p.sendP2C(0x60000030, data)) sent++ else skipped++
+                    if (!tested && sent >= 5 && audible) {
+                        tested = true
+                        quietPhone()
+                    }
+                    if (tested && silent == 75) restorePhone()
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: Exception) {
+                HuTrace.note("PCM TX: ${e.javaClass.simpleName}")
+            } finally {
+                HuTrace.note("PCM end sent=$sent skipped=$skipped dropped=${dropped.get()}")
+            }
+        }, "CarLinkPCM-TX")
+        sender.start()
+        try {
+            val buf = ByteArray(packetBytes)
+            while (active() && sender.isAlive) {
+                val n = audio.read(buf, 0, buf.size)
+                if (n <= 0) {
+                    LinkProbe.record("AudioRecord: $n")
+                    break
+                }
+                val data = buf.copyOf(n)
+                if (!queue.offer(data)) {
+                    if (queue.poll() != null) dropped.incrementAndGet()
+                    queue.offer(data)
+                }
+            }
+        } finally {
+            sender.interrupt()
+            var interrupted = Thread.interrupted()
+            while (sender.isAlive) {
+                try { sender.join() } catch (_: InterruptedException) { interrupted = true }
+            }
+            if (interrupted) owner.interrupt()
+        }
+    }
+
     private fun musicConfig(packetBytes: Int): ByteArray =
         """{"type":4,"sampleRate":48000,"channel":2,"format":3,"maxDataSize":$packetBytes,"cacheTime":500}""".toByteArray()
 
@@ -172,28 +230,7 @@ class WifiAudio : Service() {
                     audio.startRecording()
                     LinkProbe.record("Захват MEDIA запущен")
                     HuTrace.note("PCM rate=${audio.sampleRate} channels=${audio.channelCount} encoding=${audio.audioFormat} force=$force")
-                    val buf = ByteArray(packetBytes)
-                    var tested=false
-                    var silent=0
-                    var sent=0; var skipped=0; var signal=0
-                    while (!LinkProbe.denied && SystemClock.elapsedRealtime()<limit && !Thread.currentThread().isInterrupted && LinkProbe.channel === p) {
-                        val n = audio.read(buf, 0, buf.size)
-                        if (n <= 0) { LinkProbe.record("AudioRecord: $n"); break }
-                        val audible = (0 until n).any { buf[it].toInt()!=0 }
-                        if (audible) signal++
-                        silent = if (audible) 0 else silent+1
-                        if (p.sendP2C(0x60000030, if (n == buf.size) buf else buf.copyOf(n))) sent++ else skipped++
-                        if (!tested && sent >= 5 && audible) {
-                            tested=true
-                            quietPhone()
-                        }
-                        if (tested && silent==75) {
-                            LinkProbe.record("PCM: тишина 1,5 с, возврат громкости")
-                            restorePhone()
-                        }
-                        if (sent+skipped==1 || (sent+skipped)%250==0) LinkProbe.record("PCM: $sent / пропуск $skipped / не тишина $signal")
-                    }
-                    HuTrace.note("PCM end sent=$sent skipped=$skipped signal=$signal")
+                    streamPcm(audio, p, packetBytes, limit)
                 } catch (e: Exception) {
                     LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
                 } finally {
