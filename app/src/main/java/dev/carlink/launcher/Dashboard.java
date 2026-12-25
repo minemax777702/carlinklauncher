@@ -325,7 +325,7 @@ public final class Dashboard extends Activity {
                     },"CarLink-AAP").start();
                 });
             }
-            action(actions,"Эмулятор",false,v->startActivity(new Intent(this,CarPreviewActivity.class)));
+            action(actions,"Эмулятор",false,v->startActivity(new Intent(this,aa ? dev.caraalink.aa.AaPreviewActivity.class : CarPreviewActivity.class)));
         }
         action(actions, updateButtonTitle(), false, view -> Updates.INSTANCE.check(this, true));
 
