@@ -207,12 +207,38 @@ public final class Dashboard extends Activity {
                     recreate();
                 }).show());
             if(aa){
-                actions.addView(caption("Подключите телефон к совместимой магнитоле по USB или выполните сопряжение по Bluetooth. Завершите настройку Android Auto на телефоне.",16,0xffabe0ff,false));
-                action(actions,"Настроить Android Auto",false,v->{
+                actions.addView(caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Проверьте сервер и выберите подключение в AA-Bridge.",16,0xffabe0ff,false));
+                action(actions,"Настройки Android Auto",false,v->{
                     try{startActivity(new Intent("com.google.android.projection.gearhead.SETTINGS").setPackage("com.google.android.projection.gearhead"));}
-                    catch(android.content.ActivityNotFoundException | SecurityException e){
-                        startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS));
+                    catch(android.content.ActivityNotFoundException | SecurityException ex){
+                        startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
                     }
+                });
+                action(actions,"Проверить сервер и открыть AA-Bridge",false,v->{
+                    v.setEnabled(false);
+                    new Thread(()->{
+                        boolean ready=false;
+                        try(java.net.Socket socket=new java.net.Socket()){
+                            socket.connect(new java.net.InetSocketAddress("127.0.0.1",5277),1200);
+                            ready=true;
+                        }catch(java.io.IOException | SecurityException ignored){}
+                        final boolean available=ready;
+                        runOnUiThread(()->{
+                            if(isDestroyed()||isFinishing())return;
+                            v.setEnabled(true);
+                            if(!available){
+                                new android.app.AlertDialog.Builder(this).setTitle("Сервер ГУ недоступен")
+                                    .setMessage("Запустите сервер в меню Android Auto и повторите проверку.")
+                                    .setPositiveButton("Повторить",(d,i)->v.performClick()).setNegativeButton("Закрыть",null).show();
+                                return;
+                            }
+                            try{
+                                startActivity(new Intent(Intent.ACTION_MAIN).setClassName("io.github.minemax777702.androidautobridge","dev.caraalink.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            }catch(android.content.ActivityNotFoundException | SecurityException error){
+                                android.widget.Toast.makeText(this,"Не удалось открыть AA-Bridge. Проверьте установку приложения.",1).show();
+                            }
+                        });
+                    }).start();
                 });
             }
             action(actions,"Эмулятор",false,v->startActivity(new Intent(this,CarPreviewActivity.class)));
