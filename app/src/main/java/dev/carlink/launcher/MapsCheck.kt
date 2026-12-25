@@ -869,7 +869,6 @@ internal class MapsCheck(private val ctx:Context){
             return
         }
         val stage=if(command.kind==SearchDispatch.Kind.CHANGE)"Текст поиска" else "Отправка поиска"
-        android.util.Log.i("CarLinkMaps","$stage: ${command.text.length} символов")
         val done=actionDone(stage,onAccepted={
             if(searchDispatch.complete(command,true)){
                 redrawChoices()
@@ -1429,7 +1428,6 @@ internal class MapsCheck(private val ctx:Context){
     private fun render(wrapper:TemplateWrapper){
         val t=wrapper.template
         renderedTemplate=wrapper
-        android.util.Log.i("CarLinkMaps","Экран: "+t.javaClass.name)
         val previousType=lastScreenType
         lastScreenType=t.javaClass
         routeTemplate=t as? NavigationTemplate
@@ -1567,7 +1565,6 @@ internal class MapsCheck(private val ctx:Context){
             (read(header,"getStartHeaderAction") as? Action)?.let{action(it,controls)}
             (read(item,"getHeaderAction") as? Action)?.let{action(it,controls)}
         }
-        android.util.Log.i("CarLinkMaps","Действия шаблона: ${seen.size}; кнопок карты: ${controls.childCount}")
         if(mapScreen && content !is androidx.car.app.model.SearchTemplate && content !is androidx.car.app.model.GridTemplate){
             // 2GIS also sends unlabelled bitmap buttons. Keep its original zoom callbacks.
             if(!yandexUi() && nativeMapButtons==0){
@@ -1606,7 +1603,6 @@ internal class MapsCheck(private val ctx:Context){
             note(read(read(content,"getHeader"),"getTitle") ?: read(content,"getTitle"))
         }
         val providerMessage=read(content,"getMessage")
-        if(providerMessage!=null)android.util.Log.i("CarLinkMaps","Сообщение от Навигатор: ${content.javaClass.simpleName}; длина=${providerMessage.toString().length}")
         val emptyMessage=providerMessage?.toString()?.contains("ничего не найдено",true)==true
         val routePreview=content.javaClass.simpleName=="RoutePreviewNavigationTemplate"
         val emptyRoute=routePreview && navigate==null && read(content,"isLoading")!=true
@@ -1660,7 +1656,6 @@ internal class MapsCheck(private val ctx:Context){
                     val value=choice?.value ?: actual
                     checkableRow(title,value==1,row.isEnabled && toggle.isEnabled && (choice?.acknowledged!=false),false){
                         val target=1-value
-                        android.util.Log.i("CarLinkMaps","Переключатель: $title → $target")
                         choose(key,target){toggle.onCheckedChangeDelegate.sendCheckedChange(target==1,it)}
                     }
                 }
@@ -1669,7 +1664,6 @@ internal class MapsCheck(private val ctx:Context){
                     val choice=providerChoices.get(key,list.selectedIndex)
                     val selected=choice?.value ?: list.selectedIndex
                     checkableRow(title,selected==index,row.isEnabled && choice?.acknowledged!=false,true){
-                        android.util.Log.i("CarLinkMaps","Выбран пункт $index: $title")
                         choose(key,index){selection.sendSelected(index,it)}
                     }
                 }
@@ -1780,7 +1774,6 @@ internal class MapsCheck(private val ctx:Context){
             }
             menu.addView(field,0,LinearLayout.LayoutParams(-1,mp(54)).apply{bottomMargin=mp(6)})
             if(!fullPage)findButton=key(menu,"Найти"){submitSearch()}
-            android.util.Log.i("CarLinkMaps","Результаты поиска: ${search?.itemList?.items?.size ?: 0}; загрузка: ${search?.isLoading==true}")
             if(search?.isLoading==false && !search?.itemList?.items.isNullOrEmpty() &&
                 !searchDispatch.hasPendingChange()){
                 waitingForSearchResult=false
@@ -1824,7 +1817,6 @@ internal class MapsCheck(private val ctx:Context){
             if(search!=null && searchDispatch.hasPendingChange())return
             if(!listsSeen.add(list))return
             val ordinal=listsSeen.size
-            android.util.Log.i("CarLinkMaps","Список ${content.javaClass.simpleName}: ${list.items.size}, выбор: ${list.onSelectedDelegate!=null}")
             val rowViews=mutableListOf<Pair<Int,View>>()
             var line=LinearLayout(ctx)
             list.items.forEachIndexed{i,row->
@@ -1879,7 +1871,6 @@ internal class MapsCheck(private val ctx:Context){
                 }
             }
             if(list.items.isEmpty()){
-                android.util.Log.i("CarLinkMaps","Пустой список: ${content.javaClass.simpleName}; показано сообщение: ${list.noItemsMessage!=null}")
                 if(search==null && navigate==null && !addressOnly){
                     note(list.noItemsMessage)
                     if(!yandexUi() && !emptyMessage && !emptyRoute && mapScreen && list.noItemsMessage!=null){
@@ -2058,7 +2049,6 @@ internal class MapsCheck(private val ctx:Context){
         connection=null
     }
     private fun finish(message:String, disconnected:Boolean = false){
-        android.util.Log.i("CarLinkMaps",message)
         loader.visibility=View.GONE;status.visibility=View.VISIBLE;status.text=message
         val retry = (waitingForFirstFrame || disconnected) && retriesLeft > 0 && panel.isAttachedToWindow
         close()
@@ -2079,7 +2069,6 @@ internal class MapsCheck(private val ctx:Context){
         startPhoneLocation()
         val selectedMap=Dashboard.mapPackage(ctx)
         val provider=if(selectedMap=="ru.yandex.yandexmaps")"Яндекс Карты" else "2ГИС"
-        android.util.Log.i("CarLinkMaps","Проверка: $provider")
         status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews();searchBar.removeAllViews();searchBar.visibility=View.GONE
         val intent=Intent("androidx.car.app.CarAppService")
             .setClassName(selectedMap,ctx.getSharedPreferences("navigation",0).getString("service","ru.dublgis.car.CarService") ?: "ru.dublgis.car.CarService")
@@ -2186,14 +2175,12 @@ internal class MapsCheck(private val ctx:Context){
                                     val serial=++surfaceAnnouncement
                                     readySurface=null;lastArea=null
                                     val box=Bundleable.create(SurfaceContainer(source.surface,w,h,dpi))
-                                    android.util.Log.i("CarLinkMaps","Передача поверхности Навигатор: ${w}x${h}")
                                     cb.onSurfaceAvailable(box,object:IOnDoneCallback.Stub(){
                                         override fun onSuccess(response:Bundleable?){
                                             step{
                                                 if(reader===source && surfaceCallback===cb && serial==surfaceAnnouncement){
                                                     readySurface=source
                                                     updateAreas(true)
-                                                    android.util.Log.i("CarLinkMaps","Поверхность принята Навигатор")
                                                 }
                                             }
                                         }
@@ -2223,7 +2210,6 @@ internal class MapsCheck(private val ctx:Context){
                                         }
                                         return
                                     }
-                                    android.util.Log.i("CarLinkMaps","Поверхность Навигатор: ${w}x${h}")
                                     val source=android.media.ImageReader.newInstance(w,h,if(selectedMap=="ru.yandex.yandexmaps")PixelFormat.RGBA_8888 else PixelFormat.RGBX_8888,3)
                                     reader=source
                                     var bitmap:Bitmap?=null
@@ -2268,7 +2254,6 @@ internal class MapsCheck(private val ctx:Context){
                                             if(awaitingRouteFrame){
                                                 awaitingRouteFrame=false
                                                 picture.alpha=1f
-                                                android.util.Log.i("CarLinkMaps","Кадр карты после смены режима получен")
                                             }
                                             if(firstFrame){
                                                 firstFrame=false
@@ -2279,7 +2264,6 @@ internal class MapsCheck(private val ctx:Context){
                                                 updateMapMatrix()
                                                 status.visibility=View.GONE;loader.visibility=View.GONE
                                                 cancelMapTimeout()
-                                                android.util.Log.i("CarLinkMaps","Первый кадр Навигатор")
                                             }
                                             if(loader.visibility==View.VISIBLE)loader.visibility=View.GONE
                                             picture.invalidate()
@@ -2327,7 +2311,6 @@ internal class MapsCheck(private val ctx:Context){
                                                     surfaceCallback=cb
                                                     if(changed){
                                                         surfaceAnnouncement++
-                                                        android.util.Log.i("CarLinkMaps","SurfaceCallback: "+if(cb==null)"отключён" else "назначен")
                                                     }
                                                     if(cb!=null){
                                                         // The physical surface belongs to this host, not to an individual callback.
@@ -2343,7 +2326,6 @@ internal class MapsCheck(private val ctx:Context){
                                                         useLocation(location,true)
                                                         if(!receivedLocation){
                                                             receivedLocation=true
-                                                            android.util.Log.i("CarLinkMaps","Получено местоположение от Навигатор, точность: ${location.accuracy} м; курс: ${location.hasBearing()}")
                                                         }
                                                     }
                                                 }
@@ -2363,7 +2345,6 @@ internal class MapsCheck(private val ctx:Context){
                                                     activeNavigation=true
                                                     routeTrip=null
                                                     updateMapMatrix()
-                                                    android.util.Log.i("CarLinkMaps","Навигация начата")
                                                     expectRouteFrame("начало навигации")
                                                     refresh()
                                                 }
@@ -2373,7 +2354,6 @@ internal class MapsCheck(private val ctx:Context){
                                                 routeTrip=null
                                                 routeTemplate=null
                                                 updateRouteCard()
-                                                android.util.Log.i("CarLinkMaps","Навигация завершена")
                                                 expectRouteFrame("завершение навигации")
                                                 refresh()
                                             }
@@ -2384,9 +2364,7 @@ internal class MapsCheck(private val ctx:Context){
                                                 }.getOrNull()
                                                 if(trip!=null)step{
                                                     if(activeNavigation){
-                                                        val first=routeTrip==null
                                                         routeTrip=trip
-                                                        if(first)android.util.Log.i("CarLinkMaps","Данные маршрута получены")
                                                         updateRouteCard()
                                                     }
                                                 }
@@ -2398,7 +2376,6 @@ internal class MapsCheck(private val ctx:Context){
                                 val constraints=object:IConstraintHost.Stub(){
                                     override fun getContentLimit(contentType:Int):Int{
                                         val limit=MapHostConstraints.limit(contentType)
-                                        android.util.Log.i("CarLinkMaps","Ограничение списка Навигатор: тип=$contentType, лимит=$limit")
                                         return limit
                                     }
                                     override fun isAppDrivenRefreshEnabled()=true
@@ -2422,12 +2399,11 @@ internal class MapsCheck(private val ctx:Context){
                                                 val packageName=Dashboard.mapPackage(ctx)
                                                 val fine=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
                                                 val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
-                                                android.util.Log.i("CarLinkMaps","Геолокация телефона: ${locationManager.isLocationEnabled}, точная: $fine, фоновая: $background")
                                                 handler.postDelayed({
                                                     if(connection===owner && !receivedLocation)android.util.Log.w("CarLinkMaps","Навигатор не передал данные геолокации за 15 секунд")
                                                 },15000)
                                                 runCatching { manager?.startLocationUpdates(object:IOnDoneCallback.Stub(){
-                                                    override fun onSuccess(response:Bundleable?){android.util.Log.i("CarLinkMaps","Запрос геолокации принят")}
+                                                    override fun onSuccess(response:Bundleable?){}
                                                     override fun onFailure(error:Bundleable){android.util.Log.w("CarLinkMaps","GPS: "+(error.get() as? FailureResponse)?.stackTrace)}
                                                 }) }.onFailure{android.util.Log.w("CarLinkMaps","GPS",it)}
                                                 refresh={
