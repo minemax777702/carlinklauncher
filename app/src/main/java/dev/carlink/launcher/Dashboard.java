@@ -60,10 +60,10 @@ public final class Dashboard extends Activity {
         }
     }
     public static String mapPackage(Context context) {
-        return "ru.dublgis.dgismobile";
+        return context.getSharedPreferences("navigation", MODE_PRIVATE).getString("package", "ru.dublgis.dgismobile");
     }
     public static boolean usesExternalMap(Context context) {
-        return "ru.dublgis.dgismobile".equals(mapPackage(context));
+        return true;
     }
     private static java.lang.ref.WeakReference<View> pendingMapPanel = new java.lang.ref.WeakReference<>(null);
 
