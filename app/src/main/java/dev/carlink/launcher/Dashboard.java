@@ -111,7 +111,7 @@ public final class Dashboard extends Activity {
             return;
         }
 
-        if (!getSharedPreferences("projection",0).getBoolean("aa",false) && getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
+        if (getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
                 && getSharedPreferences("wireless", MODE_PRIVATE).getBoolean("enabled", false)
                 && !WifiLinkService.Companion.getActive()
                 && checkSelfPermission(Build.VERSION.SDK_INT >= 33
@@ -271,7 +271,7 @@ public final class Dashboard extends Activity {
         layout.setBaselineAligned(false);
         connectionHome = new ConnectionHome(this, false);
         boolean aa=getSharedPreferences("projection",0).getBoolean("aa",false);
-        if(aa||emulator)connectionHome.setVisibility(View.GONE);
+        if(emulator)connectionHome.setVisibility(View.GONE);
         layout.addView(connectionHome, wide ? new LinearLayout.LayoutParams(0, -1, 1.32f)
                 : new LinearLayout.LayoutParams(-1, -2));
         if (!wide) connectionHome.setFillViewport(false);
@@ -303,7 +303,7 @@ public final class Dashboard extends Activity {
                     recreate();
                 }).show());
             if(aa){
-                actions.addView(caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Проверьте совместимость сервера с CarLink.",16,0xffabe0ff,false));
+                actions.addView(caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Выберите USB или Wi-Fi для подключения к CarbitLink.",16,0xffabe0ff,false));
                 action(actions,"Настройки Android Auto",false,v->{
                     try{startActivity(new Intent("com.google.android.projection.gearhead.SETTINGS").setPackage("com.google.android.projection.gearhead"));}
                     catch(android.content.ActivityNotFoundException | SecurityException ex){
@@ -333,7 +333,7 @@ public final class Dashboard extends Activity {
             new android.appwidget.AppWidgetHost(this, 7702).deleteHost();
             getSharedPreferences("weather_widget", 0).edit().clear().apply();
         }
-        if(!aa && !emulator){
+        if(!emulator){
         android.content.SharedPreferences prefsCar = getSharedPreferences("wireless", MODE_PRIVATE);
         bluetoothStatus=action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
             String target = prefsCar.getString("address", null);
@@ -404,6 +404,8 @@ public final class Dashboard extends Activity {
     }
 
     static View createPanel(Context context) {
+        if(context.getSharedPreferences("projection",0).getBoolean("aa",false))
+            return new dev.caraalink.aa.AaCarPanel(context);
         View panel = new CockpitPanel(context);
         panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             private int attempts;
