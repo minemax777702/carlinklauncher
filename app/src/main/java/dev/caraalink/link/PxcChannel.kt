@@ -47,7 +47,6 @@ class PxcChannel(
     /** Sends a phone-to-car request on the P2C channel; false if it isn't open. */
     fun sendP2C(cmd: Int, body: ByteArray): Boolean {
         val s = p2cStream?.takeIf { !it.closed } ?: return false
-        if (cmd == 0x60000030 && s.backlogAgeMs() > 80) return false
 
         s.write(head(cmd, body, 0))
         return true
@@ -95,30 +94,6 @@ class PxcChannel(
         buffers[stream.localId] = buf
     }
 
-    internal var requestMusic = false
-    internal var disableAutoBt = false
-
-    private fun musicReply(body: ByteArray): ByteArray {
-        if (!requestMusic && !disableAutoBt) return ByteArray(0)
-        return runCatching {
-            require(body.size in 2..8192)
-            val source = org.json.JSONObject(String(body, Charsets.UTF_8))
-            val reply = org.json.JSONObject()
-            for (key in listOf("music", "autoChangeToBT", "tts", "talkie", "vr")) {
-                val value = source.opt(key)
-                if (value is Boolean) reply.put(key, value)
-            }
-            require(reply.has("music") && reply.has("autoChangeToBT"))
-            if (requestMusic) reply.put("music", true)
-            if (disableAutoBt) reply.put("autoChangeToBT", false)
-
-            reply.toString().toByteArray()
-        }.getOrElse {
-
-            ByteArray(0)
-        }
-    }
-
     private fun handle(stream: MirrorStream, cmd: Int, extra: Int, body: ByteArray) {
 
         dev.carlink.launcher.LinkProbe.receive(this, cmd, body)
@@ -149,7 +124,7 @@ class PxcChannel(
                 }
                 stream.write(head(cmd + 1, clientInfoReply(), 0))
             }
-            cmd == 0x10020 -> stream.write(head(0x10021, musicReply(body), 0))
+            cmd == 0x10020 -> stream.write(head(0x10021, ByteArray(0), 0))
             needsReply(cmd) -> stream.write(head(cmd + 1, replyBody(cmd) ?: ByteArray(0), 0))
         }
     }
