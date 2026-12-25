@@ -82,7 +82,7 @@ internal class MapsCheck(private val ctx:Context){
                 val accuracy=if(fix.hasAccuracy())"±${fix.accuracy.toInt()} м · " else ""
                 return "$accuracy$age с назад"
             }
-            val pkg="ru.dublgis.dgismobile"
+            val pkg=Dashboard.mapPackage(ctx)
             val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,pkg)==android.content.pm.PackageManager.PERMISSION_GRANTED
             val details=listOf(
                 "Геолокация CarLink · ${permission(ctx.packageName)}",
@@ -1728,22 +1728,23 @@ internal class MapsCheck(private val ctx:Context){
         close()
         waitingForFirstFrame = true
         startPhoneLocation()
-        val provider="2ГИС"
+        val packageName=Dashboard.mapPackage(ctx)
+        val provider=runCatching{ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(packageName,0)).toString()}.getOrDefault(packageName)
         android.util.Log.i("CarLinkMaps","Проверка: $provider")
         status.visibility=View.GONE;loader.visibility=View.VISIBLE;controls.removeAllViews();menu.removeAllViews()
         val intent=Intent("androidx.car.app.CarAppService")
-            .setClassName("ru.dublgis.dgismobile","ru.dublgis.car.CarService")
+            .setClassName(packageName,ctx.getSharedPreferences("navigation",0).getString("service","ru.dublgis.car.CarService") ?: "ru.dublgis.car.CarService")
         val client=object:ServiceConnection{
             override fun onServiceDisconnected(name:ComponentName){if(connection===this) finish("Сервис отключился", true)}
             override fun onBindingDied(name:ComponentName){
-                if(connection === this) finish("Связь с сервисом 2ГИС потеряна", true)
+                if(connection === this) finish("Связь с сервисом $provider потеряна", true)
             }
             override fun onNullBinding(name:ComponentName){if(connection===this) finish("Сервис не предоставил Binder")}
             override fun onServiceConnected(name:ComponentName,binder:android.os.IBinder){
                 val owner=this
                 if(connection!==owner)return
                 connectedProviderPackage=name.packageName
-                armMapTimeout(owner, 20_000L, "2ГИС не передал шаблон или кадр за 20 секунд")
+                armMapTimeout(owner, 20_000L, "${provider} не передал шаблон или кадр за 20 секунд")
                 val app=androidx.car.app.ICarApp.Stub.asInterface(binder)
                 fun step(block:()->Unit){
                     handler.post {
@@ -2070,7 +2071,7 @@ internal class MapsCheck(private val ctx:Context){
                                             app.getManager("app",callback("Менеджер"){value->
                                                 manager=value?.get() as IAppManager
                                                 val locationManager=ctx.getSystemService(android.location.LocationManager::class.java)
-                                                val packageName="ru.dublgis.dgismobile"
+                                                val packageName=Dashboard.mapPackage(ctx)
                                                 val fine=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
                                                 val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
                                                 android.util.Log.i("CarLinkMaps","Геолокация телефона: ${locationManager.isLocationEnabled}, точная: $fine, фоновая: $background")
@@ -2111,7 +2112,7 @@ internal class MapsCheck(private val ctx:Context){
         try{
             if(ctx.bindService(intent,client,Context.BIND_AUTO_CREATE)){
                 connection=client
-                armMapTimeout(client, 15_000L, "Не удалось подключиться к сервису 2ГИС за 15 секунд")
+                armMapTimeout(client, 15_000L, "Не удалось подключиться к сервису $provider за 15 секунд")
             }else finish("Android не подключил сервис: $provider")
         }catch(e:Exception){finish("Подключение: "+e.message)}
     }
