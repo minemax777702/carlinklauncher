@@ -546,7 +546,7 @@ class AaSessionProbe(
                     .onFailure { Unit }
             }
             val bench = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
-                android.provider.Settings.Global.getInt(context.contentResolver, "carlink_bench", 0) == 1
+                context.getSharedPreferences("projection", 0).getBoolean("bench", false)
             while ((running.get() || draining) && (everEstablished || index < config.maxMessages)) {
                 index++
                 if (System.currentTimeMillis() - lastPingSentAt > 5_000) {
