@@ -78,6 +78,14 @@ open class LinkLab : Activity() {
             box.addView(Button(this).apply { text = label; setOnClickListener { run(); log.text = LinkProbe.report() } })
         }
         box.addView(CheckBox(this).apply {
+            text = "Приоритет Wi-Fi Audio · ускоренное восстановление после изменения A2DP"
+            val prefs = getSharedPreferences("wireless", MODE_PRIVATE)
+            isChecked = prefs.getBoolean("wifiAudioPriority", false)
+            setOnCheckedChangeListener { _, enabled ->
+                prefs.edit().putBoolean("wifiAudioPriority", enabled).apply()
+            }
+        })
+        box.addView(CheckBox(this).apply {
             text = "Журнал PXC · до 100 событий в памяти"
             isChecked = LinkProbe.logging
             setOnCheckedChangeListener { _, value -> LinkProbe.logging = value }
@@ -109,13 +117,37 @@ open class LinkLab : Activity() {
 }
 
 class WifiAudio : Service() {
+    private val priority get() = getSharedPreferences("wireless", MODE_PRIVATE)
+        .getBoolean("wifiAudioPriority", false)
+    @Volatile private var bluetoothChanged = 0L
+    private val devices = object : AudioDeviceCallback() {
+        private fun changed(list: Array<out AudioDeviceInfo>, added: Boolean) {
+            if (priority && list.any { it.isSink && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) {
+                bluetoothChanged = SystemClock.elapsedRealtime()
+                LinkProbe.record("A2DP: доступность выхода=$added")
+            }
+        }
+        override fun onAudioDevicesAdded(list: Array<out AudioDeviceInfo>) = changed(list, true)
+        override fun onAudioDevicesRemoved(list: Array<out AudioDeviceInfo>) = changed(list, false)
+    }
+    private val playback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+            if (priority) LinkProbe.record("Активных MEDIA: " + configs.count {
+                it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
+            })
+        }
+    }
+
     private fun recoveringSender(p: PxcChannel, size: Int): (ByteArray) -> Boolean {
         var failures = 0
         var attempts = 0
         var retryAt = 0L
         return { data ->
             val now = SystemClock.elapsedRealtime()
-            if (failures >= 10 && now >= retryAt && attempts < 3 &&
+            val threshold = if (failures >= 3 && bluetoothChanged > 0L &&
+                now - bluetoothChanged < 5000L && priority &&
+                getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL) 3 else 10
+            if (failures >= threshold && now >= retryAt && attempts < 3 &&
                 LinkProbe.channel === p && !LinkProbe.denied) {
                 attempts++
                 retryAt = now + (1000L shl (attempts - 1))
@@ -257,6 +289,9 @@ class WifiAudio : Service() {
             mp.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { stopSelf() }
             }, Handler(Looper.getMainLooper()))
+            val am = getSystemService(AudioManager::class.java)
+            runCatching { am.registerAudioDeviceCallback(devices, Handler(mainLooper)) }
+            runCatching { am.registerAudioPlaybackCallback(playback, Handler(mainLooper)) }
             worker = Thread({
                 val latch = CountDownLatch(1)
                 var recorder: AudioRecord? = null
@@ -302,6 +337,9 @@ class WifiAudio : Service() {
     }
     override fun onDestroy() {
         synchronized(this) { closing=true; restorePhone() }
+        val am = getSystemService(AudioManager::class.java)
+        runCatching { am.unregisterAudioDeviceCallback(devices) }
+        runCatching { am.unregisterAudioPlaybackCallback(playback) }
         worker?.interrupt()
         projection?.stop()
         super.onDestroy()
