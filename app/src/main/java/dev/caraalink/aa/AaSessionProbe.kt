@@ -239,6 +239,27 @@ class AaSessionProbe(
      * event (which finger went down/up/moved); [action] is the masked Android
      * MotionEvent action (including POINTER_DOWN=5 and POINTER_UP=6).
      */
+    @Volatile private var boundInput: AaTlsChannel? = null
+
+    fun sendWheelKey(code:Int):Boolean {
+        val link=boundInput ?: return false
+        if(link !== activeChannel || !running.get() || config.preview)return false
+        return try {
+            touchExecutor.execute {
+                if(link !== activeChannel)return@execute
+                try {
+                    for(down in 1 downTo 0){
+                        val key=AaProtobuf.Writer().int(1,code).int(2,down).int(3,0).int(4,0).build()
+                        val keys=AaProtobuf.Writer().message(1,key).build()
+                        val data=AaProtobuf.Writer().varint(1,System.nanoTime()/1000).message(4,keys).build()
+                        link.sendChannelSpecific(AaServiceDiscovery.CHANNEL_INPUT_SOURCE,AaFraming.MSG_INPUT_REPORT,data)
+                    }
+                } catch(e:Exception){ if(boundInput===link)boundInput=null }
+            }
+            true
+        } catch(e:java.util.concurrent.RejectedExecutionException){false}
+    }
+
     fun sendTouch(pointers: List<Triple<Int, Int, Int>>, actionIndex: Int, action: Int) {
         val channel = activeChannel ?: return
         if (pointers.isEmpty()) return
@@ -689,6 +710,7 @@ class AaSessionProbe(
                         // Key binding for steering-wheel buttons; openauto answers BindingResponse{status=OK(0)}.
                         Unit
                         channel.sendChannelSpecific(message.channelId, AaFraming.MSG_INPUT_BINDING_RESPONSE, AaProtobuf.Writer().int(1, 0).build())
+                        boundInput=channel
                     } else if (chId == AaFraming.MSG_SENSOR_REQUEST && message.channelId == AaServiceDiscovery.CHANNEL_SENSOR) {
                         // SensorRequest{type=1, min_update_period=2}. Reply
                         // SensorStartResponseMessage{status=0} on
