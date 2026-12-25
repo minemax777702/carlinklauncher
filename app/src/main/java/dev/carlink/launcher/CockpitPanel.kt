@@ -806,7 +806,11 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         val settingsTabs = LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
         val sections = mutableListOf<LinearLayout>()
         val tabButtons = mutableListOf<TextView>()
-        settings.addView(settingsTabs,LayoutParams(-1,dp(56)).apply{topMargin=dp(12)})
+        settings.addView(android.widget.HorizontalScrollView(context).apply{
+            isHorizontalScrollBarEnabled=true
+            isFillViewport=true
+            addView(settingsTabs,FrameLayout.LayoutParams(-2,-1))
+        },LayoutParams(-1,dp(56)).apply{topMargin=dp(12)})
         val groups=LinearLayout(context).apply{isBaselineAligned=false}
         settings.addView(ScrollView(context).apply {
             isFillViewport=true
@@ -835,7 +839,10 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
             }
             tabButtons.add(tab)
-            settingsTabs.addView(tab,LayoutParams(0,-1,1f).apply{if(index>0)marginStart=dp(6)})
+            tab.setSingleLine(true)
+            tab.setPadding(dp(16),0,dp(16),0)
+            tab.minimumWidth=dp(112)
+            settingsTabs.addView(tab,LayoutParams(-2,-1).apply{if(index>0)marginStart=dp(6)})
             selectSettingsTab(0)
             return column
         }
