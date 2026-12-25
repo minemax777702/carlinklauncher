@@ -191,7 +191,7 @@ object AaServiceDiscovery {
      * and sensor channels are omitted rather than guessed at — add them from
      * the protos when there is evidence they are needed.
      */
-    fun build(config: Config = Config()): ByteArray {
+    fun build(config: Config = Config(), bench: Boolean = false): ByteArray {
         val videoConfig = AaProtobuf.Writer()
             .int(1, config.resolution.protocolValue) // codec_resolution
             .int(2, config.frameRate)                // frame_rate
@@ -289,6 +289,7 @@ object AaServiceDiscovery {
                 AaProtobuf.Writer()
                     .message(1, AaProtobuf.Writer().int(1, SENSOR_LOCATION).build())
                     .message(1, AaProtobuf.Writer().int(1, SENSOR_NIGHT_MODE).build())
+                    .apply { if (bench) message(1, AaProtobuf.Writer().int(1, 13).build()) }
                     .build(),
             )
             .build()
