@@ -272,8 +272,28 @@ internal class Session(
                 if (key == lastMedia && now - lastMediaAt < 250L) return@post
                 lastMedia = key
                 lastMediaAt = now
-                val audio = context.getSystemService(android.media.AudioManager::class.java)
+                val target = runCatching {
+                    context.getSystemService(android.media.session.MediaSessionManager::class.java)
+                        .getActiveSessions(android.content.ComponentName(context, dev.carlink.launcher.NowPlayingService::class.java))
+                        .firstOrNull { it.packageName == "ru.yandex.music" && it.playbackState != null }
+                }.getOrNull()
                 runCatching {
+                    if (target != null) {
+                        val controls = target.transportControls
+                        when (key) {
+                            87 -> controls.skipToNext()
+                            88 -> controls.skipToPrevious()
+                            126 -> controls.play()
+                            127 -> controls.pause()
+                            85 -> when (target.playbackState?.state) {
+                                3, 6, 8 -> controls.pause()
+                                else -> controls.play()
+                            }
+                        }
+                        dev.carlink.launcher.HuTrace.note("MIRROR → Яндекс Музыка: $key")
+                        return@post
+                    }
+                    val audio = context.getSystemService(android.media.AudioManager::class.java)
                     for (action in 0..1) {
                         audio.dispatchMediaKeyEvent(android.view.KeyEvent(now, android.os.SystemClock.elapsedRealtime(), action, key, 0))
                     }
