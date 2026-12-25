@@ -54,7 +54,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
-        HuTrace.note("WiFi onStartCommand")
+
         if (intent?.action == "stop") { getSharedPreferences("wireless", MODE_PRIVATE).edit().putBoolean("enabled", false).apply(); stopSelf(); return START_NOT_STICKY }
         run {
             val base = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -159,7 +159,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     private fun retry(reason: String) {
-        HuTrace.note("WiFi retry")
+
         if (stopped || retryPending) return
         if (bluetoothAbsent && getSharedPreferences("wireless", MODE_PRIVATE).getString("carTarget", null) == selected && selected != null) {
             stopped = true
@@ -200,7 +200,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     override fun onDestroy() {
-        HuTrace.note("WiFi onDestroy")
+
         endSearch()
         stopped = true
         active = false
