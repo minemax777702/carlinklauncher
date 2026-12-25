@@ -1,6 +1,5 @@
 package dev.caraalink.link
 
-import dev.caraalink.diagnostics.DiagnosticLogger
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -36,7 +35,7 @@ class CarbitProtocolTest {
             override fun onDataStreamClosed(stream: MirrorStream) = Unit
             override fun onFrameRequested(stream: MirrorStream) = Unit
         }
-        val channel = MirrorControlChannel(DiagnosticLogger(), host)
+        val channel = MirrorControlChannel(host)
         val wire = Wire()
         channel.onOpen(wire)
         val message = request(0x10, capture())
