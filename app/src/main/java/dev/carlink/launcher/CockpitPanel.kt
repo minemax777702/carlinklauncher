@@ -951,6 +951,33 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         option(connections,"Wi-Fi Direct","wifi"){launch(Intent(context,WifiLinkActivity::class.java))}
         connections.addView(linkState,LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        val navigation=section("Навигация")
+        val navigationPrefs=context.getSharedPreferences("navigation",0)
+        val navigatorRows=vertical()
+        navigation.addView(navigatorRows)
+        fun refreshNavigators(){
+            navigatorRows.removeAllViews()
+            val intent=Intent("androidx.car.app.CarAppService").addCategory("androidx.car.app.category.NAVIGATION")
+            val services=context.packageManager.queryIntentServices(intent,0).map{it.serviceInfo}
+                .filter{it.exported && it.enabled}.distinctBy{it.packageName to it.name}
+                .sortedBy{it.packageName}
+            val selectedPackage=Dashboard.mapPackage(context)
+            val selectedService=navigationPrefs.getString("service","ru.dublgis.car.CarService")
+            if(services.isEmpty())navigatorRows.addView(label("Автомобильные навигаторы не найдены",20f))
+            services.forEach{service->
+                val name=context.packageManager.getApplicationLabel(service.applicationInfo).toString()
+                val selected=service.packageName==selectedPackage && service.name==selectedService
+                option(navigatorRows,(if(selected)"✓ " else "")+name,"map"){
+                    navigationPrefs.edit().putString("package",service.packageName).putString("service",service.name).apply()
+                    refreshNavigators()
+                    closeShade()
+                    if(hostCheck.panel.isAttachedToWindow)hostCheck.start()
+                }
+            }
+        }
+        option(navigation,"Обновить список","refresh-cw"){refreshNavigators()}
+        refreshNavigators()
+        navigation.addView(label("Совместимость проверяется при подключении к сервису",18f))
         val notifications=section("Уведомления")
         settingSwitch(notifications,"Уведомления","bell",notificationBannersEnabled()){ enabled ->
             prefsUi.edit().putBoolean("notification_banners",enabled).apply()
