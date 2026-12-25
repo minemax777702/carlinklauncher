@@ -41,10 +41,17 @@ class WifiLinkService : Service(), WirelessLink.Listener {
     }
 
     private var retryPending = false
-    private var retryDelay = 3000L
+    private val recovery = WifiRecoveryPolicy()
+    private var lastCarHost: String? = null
+    private var lastLocalAddress: InetAddress? = null
     private var hello: Thread? = null
     private lateinit var wake: PowerManager.WakeLock
     private val timeout = Runnable { if (connecting) retry("ГУ не ответило") }
+    private val stableConnection = Runnable {
+        if (streaming && !stopped) {
+            recovery.connectionStable()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -104,6 +111,9 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         if (old != null) worker.execute { old.close() }
         link?.disconnect()
         link?.close()
+        lastCarHost = null
+        lastLocalAddress = null
+        recovery.newGroup()
         connecting = false
         peers = emptyList()
         retryPending = false
@@ -134,17 +144,20 @@ class WifiLinkService : Service(), WirelessLink.Listener {
             NetworkInterface.getByInetAddress(address)?.name?.startsWith("p2p") != true) {
             retry("Неверная сеть ГУ"); return
         }
+        lastCarHost = host
+        lastLocalAddress = address
         val token = epoch
         lateinit var current: Session
         current = Session(this, { message -> main.post {
             if (!stopped && session === current) {
                 report(message)
                 if (message.contains("видеопоток активен")) {
-                    retryDelay = 3000L
                     endSearch()
                     streaming = true
                     connecting = false
                     main.removeCallbacks(timeout)
+                    main.removeCallbacks(stableConnection)
+                    main.postDelayed(stableConnection, 60_000L)
                 }
             }
         } }, { reason -> main.post { if (!stopped && session === current) retry(reason) } })
@@ -168,7 +181,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         }
     }
 
-    private fun retry(reason: String) {
+    private fun retry(reason: String, reuseGroup: Boolean = true) {
 
         if (stopped || retryPending) return
         if (bluetoothAbsent && getSharedPreferences("wireless", MODE_PRIVATE).getString("carTarget", null) == selected && selected != null) {
@@ -177,6 +190,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
             return
         }
         retryPending = true
+        epoch++
         if (wake.isHeld) wake.release()
         streaming = false
         beginSearch()
@@ -186,13 +200,41 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         session = null
         if (old != null) worker.execute { old.close() }
         hello?.interrupt()
-        link?.disconnect()
         main.removeCallbacksAndMessages(null)
-        main.postDelayed({ if (!stopped) restartDiscovery() }, retryDelay)
-        retryDelay = (retryDelay * 2).coerceAtMost(30000L)
+        val currentLink = link
+        val host = lastCarHost
+        val address = lastLocalAddress
+        val tryExistingGroup = recovery.tryExistingGroup(reuseGroup && currentLink != null && host != null && address != null)
+        val token = epoch
+        val delay = recovery.nextDelay()
+        main.postDelayed({
+            if (stopped || epoch != token) return@postDelayed
+            if (!tryExistingGroup) {
+                restartDiscovery()
+            } else {
+                val groupCheckTimeout = Runnable {
+                    if (!stopped && epoch == token && retryPending) restartDiscovery()
+                }
+                main.postDelayed(groupCheckTimeout, 5000L)
+                currentLink!!.hasSelectedGroup { valid ->
+                    if (stopped || epoch != token || link !== currentLink) return@hasSelectedGroup
+                    main.removeCallbacks(groupCheckTimeout)
+                    if (!valid || WirelessLink.p2pAddress() != address) {
+                        restartDiscovery()
+                    } else {
+                        retryPending = false
+                        connecting = true
+                        if (!wake.isHeld) wake.acquire()
+                        report("Подключение к ГУ")
+                        main.postDelayed(timeout, 45000L)
+                        onCarReachable(host!!, address)
+                    }
+                }
+            }
+        }, delay)
     }
 
-    override fun onGroupLost() = retry("Соединение потеряно")
+    override fun onGroupLost() = retry("Соединение потеряно", reuseGroup = false)
     override fun onWifiOff() { report("Wi-Fi выключен"); stopSelf() }
 
     private fun report(message: String) {

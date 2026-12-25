@@ -115,6 +115,27 @@ class WirelessLink(
         stopNsd()
     }
 
+    /** Recheck the selected peer before reusing a group after a transport failure. */
+    fun hasSelectedGroup(callback: (Boolean) -> Unit) {
+        if (closed || !groupFormed || selected == null) {
+            callback(false)
+            return
+        }
+        manager.requestConnectionInfo(channel) { info ->
+            if (closed || !groupFormed || !info.groupFormed) {
+                callback(false)
+            } else {
+                manager.requestGroupInfo(channel) { group ->
+                    val target = selected
+                    val matches = !closed && groupFormed && target != null && group != null &&
+                        if (info.isGroupOwner) group.clientList.any { it.deviceAddress.equals(target, true) }
+                        else group.owner?.deviceAddress.equals(target, true)
+                    callback(matches)
+                }
+            }
+        }
+    }
+
     fun close() {
         if (closed) return
         closed = true
