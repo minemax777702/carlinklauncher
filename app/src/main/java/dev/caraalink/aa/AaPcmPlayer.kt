@@ -11,7 +11,6 @@ internal class AaPcmPlayer(
     preview: Boolean,
     private val remotePcm: (ByteArray) -> Boolean = { false },
 ) {
-    private val route = AaOutputRoute(context, preview, logger)
     private var track: AudioTrack? = null
     private var closed = false
 
@@ -24,7 +23,6 @@ internal class AaPcmPlayer(
                 return
             }
             val output = track ?: createTrack().also { track = it }
-            route.refresh(output)
             val written = output.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
             if (written < 0) Unit
         }.onFailure { Unit }
@@ -46,7 +44,6 @@ internal class AaPcmPlayer(
             .build()
         try {
             check(output.state == AudioTrack.STATE_INITIALIZED)
-            route.refresh(output, force = true)
             output.play()
             return output
         } catch (e: Exception) {
