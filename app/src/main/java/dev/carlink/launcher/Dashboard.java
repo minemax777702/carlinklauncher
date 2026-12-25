@@ -209,6 +209,16 @@ public final class Dashboard extends Activity {
                     recreate();
                 }).show());
             if(aa){
+                if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                    android.widget.Switch benchSwitch = new android.widget.Switch(this);
+                    benchSwitch.setText("Стендовый режим (без автомобиля)");
+                    benchSwitch.setChecked(getSharedPreferences("projection", 0).getBoolean("bench", false));
+                    benchSwitch.setOnCheckedChangeListener((button, checked) -> {
+                        getSharedPreferences("projection", 0).edit().putBoolean("bench", checked).apply();
+                        android.widget.Toast.makeText(this, "Переподключите Android Auto", android.widget.Toast.LENGTH_LONG).show();
+                    });
+                    actions.addView(benchSwitch);
+                }
                 action(actions,"Настройка Android Auto",false,v->
                     new android.app.AlertDialog.Builder(this)
                         .setTitle("Как подключиться")
