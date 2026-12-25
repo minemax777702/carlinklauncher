@@ -99,6 +99,22 @@ open class LinkLab : Activity() {
 }
 
 class WifiAudio : Service() {
+    private fun bufferedReader(queue: java.util.concurrent.ArrayBlockingQueue<ByteArray>): () -> ByteArray {
+        var deadline = 0L
+        return {
+            if (deadline == 0L || queue.isEmpty()) {
+                while (queue.size < 3) Thread.sleep(2)
+                deadline = System.nanoTime()
+            }
+            val packet = queue.take()
+            val wait = deadline - System.nanoTime()
+            if (wait > 0) TimeUnit.NANOSECONDS.sleep(wait)
+            deadline = maxOf(deadline, System.nanoTime() - 2_000_000L) +
+                packet.size * 1_000_000_000L / 192_000L
+            packet
+        }
+    }
+
     private fun streamPcm(audio: AudioRecord, p: PxcChannel, packetBytes: Int, limit: Long) {
         val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(6)
         val owner = Thread.currentThread()
@@ -106,6 +122,7 @@ class WifiAudio : Service() {
         fun active() = !owner.isInterrupted && !LinkProbe.denied &&
             LinkProbe.channel === p && SystemClock.elapsedRealtime() < limit
 
+        val nextPacket = bufferedReader(queue)
         val sender = Thread({
             var sent = 0
             var skipped = 0
@@ -113,7 +130,7 @@ class WifiAudio : Service() {
             var tested = false
             try {
                 while (active() && !Thread.currentThread().isInterrupted) {
-                    val data = queue.take()
+                    val data = nextPacket()
                     if (!active() || Thread.currentThread().isInterrupted) break
                     val audible = data.any { it.toInt() != 0 }
                     silent = if (audible) 0 else silent + 1
