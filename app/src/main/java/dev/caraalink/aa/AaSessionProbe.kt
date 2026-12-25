@@ -139,7 +139,8 @@ class AaSessionProbe(
         private set
 
     /** Like [hasReceivedVideo] but for the current connection only; the watchdog keeps using the session-wide flag. */
-    @Volatile private var videoThisConnection = false
+    @Volatile var videoThisConnection = false
+        private set
 
     /** Like setting [videoSink] directly, but also replays cached SPS/PPS + last keyframe if we have them. */
     fun attachVideoSink(sink: (timestampUs: Long, nal: ByteArray) -> Unit) {
@@ -397,7 +398,9 @@ class AaSessionProbe(
             while (running.get() && (everEstablished || attempt < config.maxAttempts)) {
                 attempt++
                 connectionStatus = if (attempt == 1 && !everEstablished) "Подключение…" else "Повторное подключение…"
+                videoThisConnection = false
                 attemptOnce()
+                videoThisConnection = false
                 if (!running.get()) return
                 if (everEstablished) attempt = 0
                 // stop() interrupts this worker thread -- if that lands
