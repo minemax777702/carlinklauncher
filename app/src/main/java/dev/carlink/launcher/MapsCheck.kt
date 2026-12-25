@@ -787,20 +787,21 @@ internal class MapsCheck(private val ctx:Context){
     private fun layoutOverlays(){
         if(panel.width<=0 || panel.height<=0)return
         compactMap=panel.width.toFloat()/panel.height<1.6f
-        val gap=mp(10)
+        val original=yandexUi()
+        val gap=if(original)(panel.height*.019f).toInt().coerceIn(mp(7),mp(12)) else mp(10)
         val keyboardHeight=if(keyboardOpen)(panel.height*0.56f).toInt() else 0
         if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
         findButton?.visibility=if(keyboardOpen)View.GONE else View.VISIBLE
         keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
-        val cardWidth=(if(compactMap && yandexUi())(panel.width*.68f).toInt() else if(compactMap)panel.width-gap*2 else (panel.width*.40f).toInt()).coerceAtLeast(1)
+        val cardWidth=(if(compactMap && original)minOf((panel.width*.72f).toInt(),panel.width-mp(120)-gap*2) else if(compactMap)panel.width-gap*2 else (panel.width*.40f).toInt()).coerceAtLeast(1)
         val cardLayout=routeCard.layoutParams as FrameLayout.LayoutParams
-        if(cardLayout.width!=cardWidth){
+        if(cardLayout.width!=cardWidth || cardLayout.topMargin!=gap){
             routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.TOP or Gravity.START).apply{setMargins(gap,gap,0,0)}
         }
         val footerWidth=if(compactMap && yandexUi())cardWidth else if(compactMap)(panel.width*.84f).toInt() else cardWidth
         val footerGravity=Gravity.BOTTOM or (if(compactMap && !yandexUi())Gravity.CENTER_HORIZONTAL else Gravity.START)
         val footerLayout=routeFooter.layoutParams as FrameLayout.LayoutParams
-        if(footerLayout.width!=footerWidth || footerLayout.gravity!=footerGravity){
+        if(footerLayout.width!=footerWidth || footerLayout.gravity!=footerGravity || footerLayout.bottomMargin!=gap){
             routeFooter.layoutParams=FrameLayout.LayoutParams(footerWidth.coerceAtLeast(1),-2,footerGravity).apply{
                 setMargins(if(compactMap && !yandexUi())0 else gap,0,0,gap)
             }
@@ -819,6 +820,7 @@ internal class MapsCheck(private val ctx:Context){
         val width=when{
             fullPage->panel.width
             collapsedMenu->mp(64)
+            original->minOf((panel.width*(if(compactMap).72f else .48f)).toInt(),panel.width-mp(82)-gap*2)
             else->(panel.width*(if(compactMap)0.72f else 0.48f)).toInt()
         }.coerceAtLeast(1)
         val current=scroll.layoutParams as FrameLayout.LayoutParams
@@ -830,7 +832,7 @@ internal class MapsCheck(private val ctx:Context){
                 setMargins(margin,margin,0,bottom)
             }
         }
-        val horizontal=if(fullPage)minOf(mp(72),(panel.width*.10f).toInt()) else 0
+        val horizontal=if(fullPage && original)(panel.width*.10f).toInt() else if(fullPage)minOf(mp(72),(panel.width*.10f).toInt()) else 0
         val vertical=if(fullPage)mp(10) else 0
         if(menu.paddingLeft!=horizontal || menu.paddingTop!=vertical)menu.setPadding(horizontal,vertical,horizontal,vertical)
         requestMapAreas()
@@ -1087,6 +1089,37 @@ internal class MapsCheck(private val ctx:Context){
     private fun fitMapControls(){
         val count=controls.childCount
         if(panel.height<=0 || count==0)return
+        if(yandexUi()){
+            val edge=(panel.height*.019f).toInt().coerceIn(mp(7),mp(12))
+            val spacing=(panel.height*.014f).toInt().coerceAtLeast(1)
+            val rail=controls.parent as? android.widget.ScrollView ?: return
+            val frame=rail.layoutParams as FrameLayout.LayoutParams
+            val reserve=if(topControls.childCount>0)mp(66) else 0
+            val usable=(panel.height-edge*2-reserve).coerceAtLeast(1)
+            val size=minOf(mp(58),(usable-spacing*(count-1))/count).coerceAtLeast(mp(40))
+            if(frame.width!=size || frame.topMargin!=edge+reserve || frame.rightMargin!=edge || frame.bottomMargin!=edge){
+                frame.width=size
+                frame.setMargins(0,edge+reserve,edge,edge)
+                rail.layoutParams=frame
+            }
+            for(i in 0 until count){
+                val button=controls.getChildAt(i)
+                val lp=button.layoutParams as LinearLayout.LayoutParams
+                val after=if(i==count-1)0 else spacing
+                if(lp.width!=size || lp.height!=size || lp.bottomMargin!=after || lp.topMargin!=0){
+                    lp.width=size
+                    lp.height=size
+                    lp.setMargins(0,0,0,after)
+                    button.layoutParams=lp
+                }
+                button.alpha=if(button.isEnabled)1f else .48f
+                if(button is ImageButton){
+                    val inset=(size*.24f).toInt()
+                    button.setPadding(inset,inset,inset,inset)
+                }
+            }
+            return
+        }
         val gap=mp(8)
         val available=(panel.height-(if(topControls.childCount>0)mp(76) else mp(16))-
             (if(compactMap && routeFooter.visibility==View.VISIBLE)mp(64) else 0)).coerceAtLeast(mp(44))
@@ -1107,6 +1140,16 @@ internal class MapsCheck(private val ctx:Context){
         }
     }
     private fun arrangeMapActions(){
+        if(yandexUi() && !fullPage){
+            val actions=(0 until controls.childCount).map{controls.getChildAt(it)}
+            val order=listOf("chevron-left","route","list","traffic-cone","search","settings","circle-x")
+            val sorted=actions.sortedBy{button->order.indexOf(button.tag as? String ?: "").let{if(it<0)order.size else it}}
+            if(sorted!=actions){
+                controls.removeAllViews()
+                sorted.forEach{controls.addView(it)}
+            }
+            return
+        }
         val buttons=(0 until controls.childCount).map{controls.getChildAt(it)}
         for(button in buttons){
             if(button.tag !in setOf("search","settings","route","circle-x","list","traffic-cone","chevron-left"))continue
@@ -1128,7 +1171,7 @@ internal class MapsCheck(private val ctx:Context){
             orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
             minimumHeight=mp(64)
-            setPadding(mp(10),mp(4),mp(12),mp(4))
+            setPadding(if(fullPage && yandexUi())mp(14) else mp(10),mp(4),mp(12),mp(4))
         }
         header.addView(back,LinearLayout.LayoutParams(mp(48),mp(48)).apply{marginEnd=mp(12)})
         if(field!=null){
