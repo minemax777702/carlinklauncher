@@ -17,7 +17,7 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import dev.caraalink.diagnostics.DiagnosticLogger
+
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -29,7 +29,7 @@ import java.net.NetworkInterface
 @SuppressLint("MissingPermission")
 class WirelessLink(
     private val context: Context,
-    private val logger: DiagnosticLogger,
+
     private val listener: Listener,
 ) {
     interface Listener {
@@ -56,7 +56,7 @@ class WirelessLink(
             when (intent.action) {
                 WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION ->
                     if (intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1) != WifiP2pManager.WIFI_P2P_STATE_ENABLED) {
-                        logger.log("Wi-Fi Direct off")
+
                         listener.onWifiOff()
                     }
                 WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> manager.requestPeers(channel, ::onPeerList)
@@ -104,7 +104,7 @@ class WirelessLink(
             groupOwnerIntent = -1
             if (device == null || device.wpsPbcSupported()) wps.setup = WpsInfo.PBC
         }
-        logger.log("connecting to ${device?.deviceName ?: address}")
+
         manager.connect(channel, config, logged("connect"))
     }
 
@@ -134,7 +134,7 @@ class WirelessLink(
         val peers = list.deviceList.filter { !it.deviceName.isNullOrBlank() }.map { d ->
             seen[d.deviceAddress] = d
             // Every drive's log shows whether the car's address changes after a restart.
-            logger.log("peer: '${d.deviceName}' ${d.deviceAddress} type=${d.primaryDeviceType} status=${d.status}")
+
             NearbyDevice(d.deviceName, d.deviceAddress, isCarType(d.primaryDeviceType))
         }
         listener.onPeers(peers)
@@ -159,7 +159,7 @@ class WirelessLink(
 
     private fun established(info: WifiP2pInfo) {
             groupFormed = true
-            logger.log("group formed: phoneIsOwner=${info.isGroupOwner} owner=${info.groupOwnerAddress?.hostAddress}")
+
             val owner = info.groupOwnerAddress?.hostAddress
             if (!info.isGroupOwner && owner != null) listener.onCarReachable(owner, p2pAddress()) else findCarByMdns()
     }
@@ -169,19 +169,19 @@ class WirelessLink(
         stopNsd()
         var reported = false
         val l = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(type: String) = logger.log("mDNS: looking for $type")
+            override fun onDiscoveryStarted(type: String) = Unit
             override fun onDiscoveryStopped(type: String) {}
-            override fun onStartDiscoveryFailed(type: String, code: Int) = logger.log("mDNS: start failed $code")
+            override fun onStartDiscoveryFailed(type: String, code: Int) = Unit
             override fun onStopDiscoveryFailed(type: String, code: Int) {}
             override fun onServiceLost(s: NsdServiceInfo) {}
             override fun onServiceFound(s: NsdServiceInfo) {
                 @Suppress("DEPRECATION")
                 nsd.resolveService(s, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(s: NsdServiceInfo, code: Int) = logger.log("mDNS: resolve failed $code")
+                    override fun onResolveFailed(s: NsdServiceInfo, code: Int) = Unit
                     override fun onServiceResolved(s: NsdServiceInfo) {
                         @Suppress("DEPRECATION")
                         val host = s.host?.hostAddress ?: return
-                        logger.log("mDNS: '${s.serviceName}' at $host:${s.port}")
+
                         if (!reported && !closed && groupFormed) {
                             reported = true
                             main.post { if (!closed && groupFormed) listener.onCarReachable(host, p2pAddress()) }
@@ -200,8 +200,8 @@ class WirelessLink(
     }
 
     private fun logged(what: String) = object : WifiP2pManager.ActionListener {
-        override fun onSuccess() = logger.log("$what: ok")
-        override fun onFailure(reason: Int) = logger.log("$what failed: reason $reason")
+        override fun onSuccess() = Unit
+        override fun onFailure(reason: Int) = Unit
     }
 
     companion object {
