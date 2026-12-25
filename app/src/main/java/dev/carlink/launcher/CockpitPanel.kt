@@ -345,8 +345,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
 
-    private var nextRamSample = 0L
-    private var cachedRam = 0L
     private var nextHudSample = 0L
     private var lastGpsFix: Boolean? = null
     private var nextSessionScan = 0L
@@ -695,7 +693,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         hud.onGpsClick {
             closeShade()
             if(mapCard.visibility!=VISIBLE)showPage(1)
-            hostCheck.toggleLocationDetails()
         }
         hud.onCellClick {
             if(context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
