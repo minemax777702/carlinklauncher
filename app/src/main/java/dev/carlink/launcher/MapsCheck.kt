@@ -1038,7 +1038,8 @@ internal class MapsCheck(private val ctx:Context){
         fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
         val seen=providerIdentitySet<Action>()
         val sourceSeen=providerIdentitySet<Any>()
-        val content=read(t,"getContentTemplate")?:t
+        val tabContents=read(t,"getTabContents")
+        val content=read(tabContents,"getTemplate") ?: read(t,"getContentTemplate") ?: t
         val mapController=read(t,"getMapController")
         val panDelegate=(read(mapController,"getPanModeDelegate") ?: read(t,"getPanModeDelegate")) as? PanModeDelegate
         if(panDelegate==null || previousType!=lastScreenType)panMode=false
@@ -1107,6 +1108,21 @@ internal class MapsCheck(private val ctx:Context){
         }
         fun actions(obj:Any?,target:LinearLayout?=null){
             (obj as? List<*>)?.filterIsInstance<Action>()?.forEach{action(it,target)}
+        }
+        if(t is androidx.car.app.model.TabTemplate){
+            val activeTab=t.activeTabContentId
+            val tabs=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL}
+            menu.addView(tabs)
+            t.tabs.forEach{tab->
+                val selected=tab.contentId==activeTab
+                key(tabs,tab.title.toString(),tab.icon){
+                    t.tabCallbackDelegate.sendTabSelected(tab.contentId,actionDone("Вкладка",onAccepted={refreshResults()}))
+                }.apply{
+                    isSelected=selected
+                    isEnabled=!selected
+                    alpha=if(selected)1f else 0.75f
+                }
+            }
         }
         if(navigate!=null)action(navigate,menu)
         for(item in listOf(t,content,mapController).filterNotNull()){
