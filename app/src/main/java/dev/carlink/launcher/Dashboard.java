@@ -92,7 +92,6 @@ public final class Dashboard extends Activity {
             Context source = panel.getContext();
             source.startActivity(intent, options.toBundle());
             pendingMapPanel.clear();
-            android.util.Log.i("CarLinkMaps", "Запрошен запуск навигатора на смартфоне");
         } catch (RuntimeException error) {
             android.util.Log.w("CarLinkMaps", "Не удалось открыть навигатора на смартфоне", error);
         }
@@ -224,8 +223,6 @@ public final class Dashboard extends Activity {
                     new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
         }
         android.content.SharedPreferences prefsCar = getSharedPreferences("wireless", MODE_PRIVATE);
-        action(actions, "Диагностика ГУ", false, v -> startActivity(new android.content.Intent(this, HuDiagnostics.class)));
-        action(actions, "CarbitLink · звук и диагностика", false, v -> startActivity(new android.content.Intent(this, LinkLab.class)));
         action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
             String target = prefsCar.getString("address", null);
             if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
