@@ -935,18 +935,23 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         durationSetting("Все уведомления","notification_seconds",5)
         durationSetting("Уведомления с ответом","notification_reply_seconds",10)
-        val permissions=subsection(connections,"Разрешения","settings")
-        fun appSettings(pkg:String){
-            launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg)))
+        subsection(connections,"Разрешения","settings"){ panel,open ->
+            panel.removeAllViews()
+            if(open){
+                val pkg=Dashboard.mapPackage(context)
+                fun missing(id:String)=context.packageManager.checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION,id)!=android.content.pm.PackageManager.PERMISSION_GRANTED
+                fun location(id:String,title:String){
+                    if(missing(id))option(panel,title,"locate-fixed"){
+                        launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+id)))
+                    }
+                }
+                location(context.packageName,"Геолокация CarLink")
+                location(pkg,"Геолокация навигатора")
+                if(context.getSystemService(android.app.NotificationManager::class.java)?.isNotificationListenerAccessGranted(android.content.ComponentName(context,NowPlayingService::class.java))!=true)
+                    option(panel,"Музыка и уведомления","bell"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}
+                if(panel.childCount==0)panel.addView(label("Все необходимые разрешения выданы",18f))
+            }
         }
-        option(permissions,"Сотовая сеть","signal"){
-            if(context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
-                launch(Intent(context,Dashboard.SignalPermission::class.java))
-            else hud.showNetworkDetails()
-        }
-        option(permissions,"CarLink","settings"){appSettings(context.packageName)}
-        option(permissions,"Навигация","locate-fixed"){appSettings(Dashboard.mapPackage(context))}
-        option(permissions,"Доступ к уведомлениям","list"){launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}
 
         for(card in listOf(mapCard,musicCard)){
             card.clipToOutline=true
