@@ -1253,7 +1253,55 @@ internal class MapsCheck(private val ctx:Context){
         }
         if(content.javaClass.simpleName=="MediaPlaybackTemplate"){
             note(read(read(content,"getHeader"),"getTitle"))
-            note(read(content,"getTitle"))
+            val media=ctx.getSystemService(android.media.session.MediaSessionManager::class.java)
+            val controller=runCatching{
+                media.getActiveSessions(ComponentName(ctx,NowPlayingService::class.java))
+                    .firstOrNull{it.packageName=="ru.dublgis.dgismobile"}
+            }.getOrNull()
+            if(controller==null)note("Медиасессия приложения недоступна")
+            else{
+                val metadata=controller.metadata
+                val state=controller.playbackState
+                val transport=controller.transportControls
+                val artwork=metadata?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART)
+                    ?: metadata?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+                if(artwork!=null)menu.addView(ImageView(ctx).apply{
+                    setImageBitmap(artwork)
+                    scaleType=ImageView.ScaleType.FIT_CENTER
+                },LinearLayout.LayoutParams(-1,mp(160)))
+                note(metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE))
+                note(metadata?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST))
+                val supported=state?.actions ?: 0L
+                val duration=metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+                if(duration>0 && state!=null){
+                    val seek=SeekBar(ctx).apply{
+                        max=1000
+                        progress=(state.position.toDouble()/duration*1000).toInt().coerceIn(0,1000)
+                        isEnabled=supported and android.media.session.PlaybackState.ACTION_SEEK_TO!=0L
+                        setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                            override fun onProgressChanged(bar:SeekBar?,progress:Int,fromUser:Boolean){}
+                            override fun onStartTrackingTouch(bar:SeekBar?){}
+                            override fun onStopTrackingTouch(bar:SeekBar?){transport.seekTo(duration*(bar?.progress ?: 0)/1000)}
+                        })
+                    }
+                    menu.addView(seek)
+                }
+                fun mediaButton(label:String,flag:Long,command:()->Unit){
+                    if(supported and flag!=0L)key(menu,label){command();refreshResults()}
+                }
+                mediaButton("Предыдущий трек",android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS){transport.skipToPrevious()}
+                if(state?.state==android.media.session.PlaybackState.STATE_PLAYING)
+                    mediaButton("Пауза",android.media.session.PlaybackState.ACTION_PAUSE or android.media.session.PlaybackState.ACTION_PLAY_PAUSE){transport.pause()}
+                else mediaButton("Воспроизвести",android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PLAY_PAUSE){transport.play()}
+                mediaButton("Следующий трек",android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT){transport.skipToNext()}
+                mediaButton("Остановить",android.media.session.PlaybackState.ACTION_STOP){transport.stop()}
+                state?.customActions.orEmpty().forEach{custom->
+                    key(menu,custom.name.toString()){transport.sendCustomAction(custom.action,custom.extras);refreshResults()}
+                }
+                controller.queue.orEmpty().take(50).forEach{item->
+                    key(menu,item.description.title?.toString().orEmpty()){transport.skipToQueueItem(item.queueId);refreshResults()}.isEnabled=supported and android.media.session.PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM!=0L
+                }
+            }
         }
         fun choose(key:String,value:Int,action:(OnDoneCallback)->Unit){
             val change=providerChoices.begin(key,value)
