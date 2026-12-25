@@ -419,22 +419,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun updateTelemetry(){
-        if(!telemetry.isShown)return
-        val now=android.os.SystemClock.elapsedRealtime()
-        val frames=hostCheck.receivedFrames()
-        val elapsed=now-sampleTime
-        val fps=if(sampleTime>0 && elapsed>0) ((frames-sampleFrames)*1000+elapsed/2)/elapsed else null
-        sampleTime=now
-        sampleFrames=frames
-        if(telemetry.y+((telemetry.parent as? View)?.translationY ?: 0f)+telemetry.height<=0f)return
-        if(now >= nextRamSample){
-            cachedRam=android.os.Debug.getPss()/1024
-            nextRamSample=now+5000L
-        }
-        val ram=cachedRam
-        telemetry.showChanged("Навигация: ${fps ?: "—"} FPS    •    Экран: ${width} × ${height}    •    ОЗУ процесса: $ram МиБ")
-    }
 
     private val hostCheck = MapsCheck(context)
     private val weatherPreferences = context.getSharedPreferences("weather", Context.MODE_PRIVATE)
@@ -469,7 +453,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if (!allowed && dockPage == 4) showPage(0)
     }
     private val bannerQueue = java.util.ArrayDeque<NowPlayingService.Banner>()
-    private var notificationTestSwitch: Switch? = null
     private var activeBanner: NowPlayingService.Banner? = null
     private val bannerApp = label("",13f,accent).apply { setSingleLine() }
     private val bannerTitle = label("",19f,ink).apply {
@@ -574,58 +557,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     private fun deviceLocked() =
         context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
 
-    private fun clearTestNotifications() {
-        bannerQueue.removeIf { it.automaticTest }
-        if(activeBanner?.automaticTest==true) dismissNotificationBanner()
-    }
-
-    private fun setNotificationTest(value:Boolean) {
-        val allowed=value && notificationBannersEnabled() && LauncherTestNotifications.canPost(context)
-        if(value && !allowed && notificationBannersEnabled()) launch(Intent(context,NotificationTestPermissionActivity::class.java))
-        if(DisplayPanels.notificationTestEnabled!=allowed){
-            DisplayPanels.notificationTestEnabled=allowed
-            DisplayPanels.nextNotificationTestAt=0L
-            if(!allowed)LauncherTestNotifications.cancelAutomatic(context)
-            else if(!NowPlayingService.connected)Toast.makeText(context,"Разрешите CarLink доступ к уведомлениям для проверки баннеров",Toast.LENGTH_LONG).show()
-        }
-        refreshNotificationTest()
-    }
-
-    private fun refreshNotificationTest() {
-        val enabled=notificationBannersEnabled()
-        if(!enabled) {
-            if(DisplayPanels.notificationTestEnabled)LauncherTestNotifications.cancelAutomatic(context)
-            DisplayPanels.notificationTestEnabled=false
-            DisplayPanels.nextNotificationTestAt=0L
-        }
-        val testing=DisplayPanels.notificationTestEnabled && enabled
-        notificationTestSwitch?.let{ control ->
-            control.isEnabled=enabled
-            control.alpha=if(enabled)1f else 0.45f
-            if(control.isChecked!=testing) control.isChecked=testing
-        }
-        if(!testing){
-            clearTestNotifications()
-            return
-        }
-        if(!isAttachedToWindow || DisplayPanels.owner!==this) return
-        val now=android.os.SystemClock.elapsedRealtime()
-        if(now<DisplayPanels.nextNotificationTestAt) return
-        if(!LauncherTestNotifications.canPost(context)){
-            setNotificationTest(false)
-            return
-        }
-        DisplayPanels.nextNotificationTestAt=now+7000L
-        // Real notifications always take priority over generated test banners.
-        if(activeBanner!=null || bannerQueue.isNotEmpty()) return
-        val sequence=DisplayPanels.notificationTestSequence++
-        val samples=listOf(
-            "Проверка отображения на экране автомобиля.",
-            "Проверка быстрых ответов: выберите любой из четырёх вариантов.",
-            "Пример длинного текста для проверки переноса строки и размеров баннера уведомления."
-        )
-        LauncherTestNotifications.post(context,samples[sequence.mod(samples.size)],sequence.mod(2)==1,true)
-    }
 
     private fun notificationDuration(banner:NowPlayingService.Banner):Long {
         val prefs=context.getSharedPreferences("appearance",Context.MODE_PRIVATE)
@@ -633,19 +564,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         return seconds.coerceIn(2,30)*1000L
     }
 
-    private fun sendCustomNotification(value:String,withReply:Boolean) {
-        if(value.isBlank()){
-            Toast.makeText(context,"Введите текст уведомления",Toast.LENGTH_SHORT).show()
-            return
-        }
-        if(!LauncherTestNotifications.canPost(context)){
-            launch(Intent(context,NotificationTestPermissionActivity::class.java))
-            return
-        }
-        if(LauncherTestNotifications.post(context,value.trim().take(400),withReply,false)){
-            if(!NowPlayingService.connected)Toast.makeText(context,"Уведомление отправлено. Разрешите CarLink доступ к уведомлениям.",Toast.LENGTH_LONG).show()
-        }else Toast.makeText(context,"Не удалось отправить уведомление",Toast.LENGTH_SHORT).show()
-    }
 
     private fun enqueueNotificationBanner(banner: NowPlayingService.Banner) {
         if (banner.secret && deviceLocked()) return
@@ -896,11 +814,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             if(weatherPreferences.getBoolean("enabled",true)!=checked)
                 weatherPreferences.edit().putBoolean("enabled",checked).apply()
         }
-        settingSwitch(appearance,"Производительность","gauge",prefsUi.getBoolean("metrics",true)){ enabled ->
-            prefsUi.edit().putBoolean("metrics",enabled).apply()
-            telemetry.visibility=if(enabled) VISIBLE else GONE
-            sampleTime=0L
-        }
         val backgroundNames=listOf("Синий","Фиолетовый","Бирюзовый","Графит")
         val backgroundOptions=vertical().apply{
             gravity=Gravity.TOP
@@ -997,8 +910,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             prefsUi.edit().putBoolean("notification_banners",enabled).apply()
             if(!enabled){
                 clearNotificationBanners()
-                setNotificationTest(false)
-            }else refreshNotificationTest()
+            }
         }
         val appList=vertical().apply{visibility=GONE}
         option(notifications,"Приложения","layout-grid"){
@@ -1009,13 +921,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         notifications.addView(appList,LayoutParams(-1,-2))
         val sound = section("Звук")
-        val tests = section("Тесты")
-        notificationTestSwitch=settingSwitch(tests,"Системный тест · 7 с","bell",DisplayPanels.notificationTestEnabled){ enabled ->
-            setNotificationTest(enabled)
-        }.apply {
-            isEnabled=notificationBannersEnabled()
-            alpha=if(isEnabled)1f else 0.45f
-        }
         fun durationSetting(title:String,key:String,initial:Int) {
             val value=label(prefsUi.getInt(key,initial).coerceIn(2,30).toString()+" с",20f).apply{gravity=Gravity.CENTER}
             val line=LinearLayout(context).apply{
@@ -1042,103 +947,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
         durationSetting("Все уведомления","notification_seconds",5)
         durationSetting("Уведомления с ответом","notification_reply_seconds",10)
-        val custom=vertical().apply{
-            gravity=Gravity.TOP
-            visibility=GONE
-            setPadding(dp(10),dp(10),dp(10),dp(10))
-            background=rounded(0xff101820.toInt(),14)
-        }
-        option(tests,"Своё уведомление","bell"){
-            custom.visibility=if(custom.visibility==VISIBLE)GONE else VISIBLE
-        }
-        tests.addView(custom,LayoutParams(-1,-2).apply{topMargin=dp(7)})
-        val customText=EditText(context).apply{
-            hint="Текст уведомления"
-            setTextColor(ink)
-            setHintTextColor(muted)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,20f*uiScale)
-            setPadding(dp(12),dp(9),dp(12),dp(9))
-            background=rounded(0xff26333e.toInt(),12)
-            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            maxLines=3
-            filters=arrayOf(android.text.InputFilter.LengthFilter(400))
-        }
-        custom.addView(customText,LayoutParams(-1,dp(80)))
-        val sendButtons=LinearLayout(context).apply{
-            gravity=Gravity.CENTER_VERTICAL
-            addView(control("Обычное"){sendCustomNotification(customText.text.toString(),false)}.apply{
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,19f*uiScale)
-            },LayoutParams(0,dp(52),1f))
-            addView(control("С ответом"){sendCustomNotification(customText.text.toString(),true)}.apply{
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,19f*uiScale)
-            },LayoutParams(0,dp(52),1f).apply{marginStart=dp(8)})
-        }
-        custom.addView(sendButtons,LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val audioPrefs = context.getSharedPreferences("wireless", 0)
         fun bindAudioSettings() {
             sound.removeAllViews()
-            val experiments = vertical()
-            tests.addView(experiments)
-            fun huSwitch(key: String, title: String, initial: Boolean = false) {
-                settingSwitch(experiments, title, "settings", audioPrefs.getBoolean(key, initial)) { enabled ->
-                    audioPrefs.edit().putBoolean(key, enabled).apply()
-                    HuTrace.note("CONFIG $key=$enabled")
-                    if (key == "huDisplay" && enabled) LinkProbe.display()
-                }
-            }
-            huSwitch("huDisplay", "Экран · отправлять размеры при подключении Wi-Fi")
-            huSwitch("huMic", "Микрофон ГУ · показать поддержку")
-            huSwitch("huCalls", "Звонки Bluetooth · показать поддержку")
-            huSwitch("huReverse", "Задняя передача · показывать сигнал ГУ")
-            huSwitch("huNight", "Ночной режим · затемнять интерфейс по сигналу ГУ")
-            huSwitch("huWheel", "Кнопки мультимедиа через CarbitLink", true)
-            val info = label("", 17f)
-            experiments.addView(info)
-            val poll = object : Runnable {
-                override fun run() {
-                    if (!info.isAttachedToWindow) return
-                    if (info.isShown) {
-                        fun value(v: Boolean?) = when(v) { true -> "да"; false -> "нет"; null -> "нет данных" }
-                        val lines = mutableListOf<String>()
-                        if (audioPrefs.getBoolean("huMic",false)) lines.add("Микрофон: " + value(LinkProbe.mic))
-                        if (audioPrefs.getBoolean("huCalls",false)) lines.add("Звонки: " + value(LinkProbe.calls))
-                        if (audioPrefs.getBoolean("huReverse",false)) lines.add("Задний ход: " + value(LinkProbe.reverse))
-                        if (audioPrefs.getBoolean("huNight",false)) lines.add("Ночь: " + value(LinkProbe.night))
-                        if (audioPrefs.getBoolean("huWheel",true)) lines.add("Код кнопки: " + (LinkProbe.wheelKey.takeIf { it != 0 } ?: "—"))
-                        info.text = lines.joinToString("\n")
-                    }
-                    info.postDelayed(this, 1000)
-                }
-            }
-            info.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: android.view.View) { v.post(poll) }
-                override fun onViewDetachedFromWindow(v: android.view.View) { v.removeCallbacks(poll) }
-            })
-            if (info.isAttachedToWindow) info.post(poll)
-            val playerBox = vertical()
-            settingSwitch(experiments, "Тестовый плеер", "settings", false) { enabled ->
-                playerBox.removeAllViews()
-                if (enabled) TestPlayer(playerBox)
-            }
-            experiments.addView(playerBox)
-            val pxcRows = mutableMapOf<String, Switch>()
-            fun refreshPxc() {
-                val wifi = audioPrefs.getInt("audioRoute", 0) == 2
-                val master = audioPrefs.getBoolean("pxcExperiment", false)
-                pxcRows.forEach { (key, row) ->
-                    val enabled = wifi && (key == "pxcExperiment" || master)
-                    row.isEnabled = enabled
-                    row.alpha = if (enabled) 1f else 0.45f
-                    if (!enabled && row.isChecked) row.isChecked = false
-                }
-            }
+            audioPrefs.edit().remove("pxcExperiment").remove("huDisplay").remove("huMic").remove("huCalls").apply()
             fun toggle(key: String, title: String, initial: Boolean) {
-                val control = settingSwitch(if (key.startsWith("pxc")) experiments else sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
+                settingSwitch(sound, title, "settings", audioPrefs.getBoolean(key, initial)) {
                     audioPrefs.edit().putBoolean(key, it).apply()
-                    HuTrace.note("CONFIG $key=$it")
-                    if (key == "pxcExperiment") refreshPxc()
                 }
-                if (key.startsWith("pxc")) pxcRows[key] = control
             }
             fun choice(key: String, title: String, values: List<Int>, initial: Int, unit: String) {
                 var index = values.indexOf(audioPrefs.getInt(key, initial))
@@ -1188,7 +1004,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val rows = mutableListOf<TextView>()
             fun selectRoute(mode: Int) {
                 audioPrefs.edit().putInt("audioRoute", mode).apply()
-                refreshPxc()
                 HuTrace.note("CONFIG audioRoute=$mode")
                 rows.forEachIndexed { index, row ->
                     row.text = (if (mode == index) "✓ " else "") + modes[index]
@@ -1209,10 +1024,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                     selectRoute(index)
                 })
             }
-            toggle("pxcExperiment", "Эксперимент 0x10021 · только режим Wi-Fi, после переподключения", false)
-            toggle("pxcMusic", "Запрашивать MUSIC по Wi-Fi", false)
-            toggle("pxcNoBt", "Запрашивать отключение автоперехода на Bluetooth", false)
-            refreshPxc()
             toggle("wifiAudioPriority", "Ускорять восстановление после изменения Bluetooth", false)
             toggle("pcmMute", "Обнулять системную громкость медиа при запуске Wi-Fi Audio", true)
             choice("pcmPrime", "Буфер со следующего запуска", listOf(40,60,80,100),60,"мс")
@@ -1225,7 +1036,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 val editor = audioPrefs.edit()
                 keys.forEach { editor.remove(it) }
                 editor.apply()
-                sound.post { tests.removeView(experiments); bindAudioSettings() }
+                sound.post { bindAudioSettings() }
                 true
             }
         }
@@ -1274,7 +1085,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
     private fun createShade():FrameLayout{
         val travel=dp(98).toFloat()
-        telemetry.visibility=if(context.getSharedPreferences("appearance",0).getBoolean("metrics",true)) VISIBLE else GONE
         val edgeHeight=dp(22)
         val shade=LinearLayout(context).apply{
             orientation=VERTICAL
@@ -1291,7 +1101,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         bar.addView(hud,LayoutParams(0,-1,1f))
         shade.gravity=Gravity.BOTTOM
         shade.addView(bar,LayoutParams(-1,dp(64)))
-        shade.addView(telemetry,LayoutParams(-1,dp(34)))
         var expanded=false
         fun settle(open:Boolean){
             expanded=open
@@ -1541,9 +1350,7 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         if(!notificationBannersEnabled() || DisplayPanels.owner !== this){
             if(activeBanner!=null || bannerQueue.isNotEmpty()) clearNotificationBanners()
         }else updateNotificationContent()
-        refreshNotificationTest()
         refreshAudioWarning()
-        updateTelemetry()
         val nowMs = android.os.SystemClock.elapsedRealtime()
         if (hud.isShown) {
             val fix = hostCheck.hasFreshLocation()
