@@ -2,7 +2,7 @@
 package dev.caraalink.link
 
 import android.os.Process
-import dev.caraalink.diagnostics.DiagnosticLogger
+
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
  * Callbacks run under one lock so the channels see the single-threaded order AdbTransport gives them.
  */
 class SocketTransport(
-    private val logger: DiagnosticLogger,
+
     private val handlerFor: (service: String) -> AdbTransport.StreamHandler?,
     private val onClosed: (reason: String) -> Unit,
     private val local: java.net.InetAddress,
@@ -37,7 +37,7 @@ class SocketTransport(
             val server = try {
                 ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(local, port)) }
             } catch (e: IOException) {
-                logger.log("listen on $port failed: ${e.message}")
+
                 stop("Unable to listen on $port")
                 return false
             }
@@ -45,7 +45,7 @@ class SocketTransport(
             thread(name = "SocketTransport-accept-$port", isDaemon = true) { acceptLoop(server, port) }
         }
         listening = servers.size == PORTS.size
-        logger.log("listening on ${servers.joinToString { it.localPort.toString() }}")
+
         return listening
     }
 
@@ -53,7 +53,7 @@ class SocketTransport(
 
         if (!running.compareAndSet(true, false)) return
         listening = false
-        logger.log("stopping: $reason")
+
         servers.forEach { runCatching { it.close() } }
         streams.forEach { it.close() }
         onClosed(reason)
@@ -64,13 +64,13 @@ class SocketTransport(
             val socket = try { server.accept() } catch (e: IOException) { break }
             val iface = runCatching { java.net.NetworkInterface.getByInetAddress(socket.localAddress)?.name }.getOrNull()
             if (!acceptsInterface(iface) || socket.inetAddress != car || streams.size >= 8) {
-                logger.log("refused tcp:$port from ${socket.remoteSocketAddress} on $iface")
+
                 runCatching { socket.close() }
                 continue
             }
             socket.tcpNoDelay = true
             val handler = handlerFor("tcp:$port")
-            logger.log("car connected to tcp:$port from ${socket.remoteSocketAddress}")
+
             accepted.incrementAndGet()
             if (handler == null) {
                 runCatching { socket.close() }
@@ -101,7 +101,7 @@ class SocketTransport(
 
             reason = "read failed on tcp:$port: ${e.message}"
         }
-        logger.log(reason)
+
         stream.close()
         streams -= stream
         synchronized(dispatch) { handler.onClose(stream) }
@@ -165,7 +165,7 @@ class SocketTransport(
             } catch (_: InterruptedException) {
             } catch (e: IOException) {
 
-                logger.log("write failed on stream $localId: ${e.message}")
+
                 close()
             }
         }
