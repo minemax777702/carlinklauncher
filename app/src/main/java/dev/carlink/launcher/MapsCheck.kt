@@ -22,6 +22,14 @@ import android.view.*
 import android.widget.*
 
 internal class MapsCheck(private val ctx:Context){
+    private val screenColor=0xff232428.toInt()
+    private val overlayColor=0xff303337.toInt()
+    private val textColor=0xffe6e7ea.toInt()
+    private val secondaryColor=0xffb9bcc4.toInt()
+    private val accentColor=0xffb3d5ff.toInt()
+    private var fullPage=false
+    private var compactMap=false
+    private var collapsedMenu=false
     private val mapScale=minOf(ctx.resources.displayMetrics.widthPixels/960f,ctx.resources.displayMetrics.heightPixels/540f).coerceIn(0.75f,2f)
     private fun mp(value:Int)=(value*mapScale+0.5f).toInt().coerceAtLeast(1)
     val status=TextView(ctx).apply { setTextColor(Color.WHITE); maxLines=3 }
@@ -419,23 +427,35 @@ internal class MapsCheck(private val ctx:Context){
     private val routeCard=LinearLayout(ctx).apply{
         orientation=LinearLayout.VERTICAL
         visibility=View.GONE
-        setPadding(16,12,16,12)
-        background=tile()
     }
     private val routeManeuver=TextView(ctx).apply{
         setTextColor(Color.WHITE)
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,26f)
-        maxLines=3
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(28).toFloat())
+        maxLines=2
+        ellipsize=android.text.TextUtils.TruncateAt.END
         gravity=Gravity.CENTER_VERTICAL
+        includeFontPadding=false
+        setPadding(mp(16),mp(12),mp(16),mp(12))
+        background=tile(0xff174497.toInt(),20)
+        minimumHeight=mp(68)
     }
     private val routeLanes=ImageView(ctx).apply{
         scaleType=ImageView.ScaleType.FIT_CENTER
         visibility=View.GONE
     }
+    private val routeFooter=LinearLayout(ctx).apply{
+        orientation=LinearLayout.HORIZONTAL
+        gravity=Gravity.CENTER_VERTICAL
+        background=tile(screenColor,20)
+        setPadding(mp(16),mp(10),mp(16),mp(10))
+        visibility=View.GONE
+    }
     private val routeEstimate=TextView(ctx).apply{
-        setTextColor(0xffabe0ff.toInt())
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,24f)
-        maxLines=3
+        setTextColor(textColor)
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(22).toFloat())
+        maxLines=2
+        includeFontPadding=false
+        gravity=Gravity.CENTER_VERTICAL
     }
     private fun localizeArrival(text: String): String =
         text.replace(Regex("""(?i)\barrival\s+(?:in|at)\s+(?=\d{1,2}:\d{2}\b)"""), "прибытие в ")
@@ -485,42 +505,51 @@ internal class MapsCheck(private val ctx:Context){
     }
     private fun formatEstimate(estimate:TravelEstimate?):String{
         if(estimate==null)return ""
-        val remaining=listOfNotNull(
-            formatDistance(estimate.remainingDistance),
-            RoutePresentation.remainingTime(estimate.remainingTimeSeconds)
-        ).joinToString(" · ")
+        val duration=RoutePresentation.remainingTime(estimate.remainingTimeSeconds)
+        val distance=formatDistance(estimate.remainingDistance)
         val arrival=estimate.arrivalTimeAtDestination?.let{
-            val time=java.time.Instant.ofEpochMilli(it.timeSinceEpochMillis)
+            java.time.Instant.ofEpochMilli(it.timeSinceEpochMillis)
                 .atOffset(java.time.ZoneOffset.ofTotalSeconds(it.zoneOffsetSeconds))
                 .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-            "Прибытие в $time"
         }
-        return listOfNotNull(remaining.takeIf{it.isNotBlank()},arrival).joinToString("\n")
+        return if(compactMap)listOfNotNull(duration,arrival,distance).joinToString(" · ")
+        else listOfNotNull(duration,listOfNotNull(arrival,distance).joinToString(" · ").takeIf{it.isNotBlank()}).joinToString("\n")
     }
     private fun updateRouteCard(){
         val nav=routeTemplate
-        if(nav==null || keyboardOpen){routeCard.visibility=View.GONE;return}
+        if(nav==null || keyboardOpen || fullPage){
+            routeCard.visibility=View.GONE
+            routeFooter.visibility=View.GONE
+            requestMapAreas()
+            return
+        }
         val info=nav.navigationInfo as? RoutingInfo
         val step=info?.currentStep ?: routeTrip?.steps?.firstOrNull()
         val distance=routeTrip?.stepTravelEstimates?.firstOrNull()?.remainingDistance ?: info?.currentDistance
         val cue=step?.cue?.toString()?.takeIf{it.isNotBlank()} ?: step?.road?.toString()
-        val maneuver=listOfNotNull(formatDistance(distance),cue?.let(RoutePresentation::localize)).joinToString("\n")
+        val maneuver=listOfNotNull(formatDistance(distance),cue?.let(RoutePresentation::localize)).joinToString(" · ")
         routeManeuver.text=maneuver
-        val glyph=icon(step?.maneuver?.icon)
+        val glyph=icon(step?.maneuver?.icon)?.apply{setBounds(0,0,mp(34),mp(34))}
         routeManeuver.setCompoundDrawables(glyph,null,null,null)
-        routeManeuver.compoundDrawablePadding=12
+        routeManeuver.compoundDrawablePadding=mp(12)
         routeManeuver.visibility=if(maneuver.isNotBlank() || glyph!=null)View.VISIBLE else View.GONE
         val lanes=icon(step?.lanesImage)
         routeLanes.setImageDrawable(lanes)
         routeLanes.visibility=if(lanes!=null)View.VISIBLE else View.GONE
         val estimate=routeTrip?.destinationTravelEstimates?.lastOrNull() ?: nav.destinationTravelEstimate
         routeEstimate.text=formatEstimate(estimate)
-        routeEstimate.visibility=if(routeEstimate.text.isNotBlank())View.VISIBLE else View.GONE
-        routeCard.visibility=if(routeManeuver.visibility==View.VISIBLE || routeLanes.visibility==View.VISIBLE || routeEstimate.visibility==View.VISIBLE)View.VISIBLE else View.GONE
+        routeFooter.visibility=if(routeEstimate.text.isNotBlank())View.VISIBLE else View.GONE
+        routeCard.visibility=if(routeManeuver.visibility==View.VISIBLE || routeLanes.visibility==View.VISIBLE)View.VISIBLE else View.GONE
+        requestMapAreas()
     }
     private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+    private val topControls=LinearLayout(ctx).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.END}
     private val menu=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
-    private val scroll=android.widget.ScrollView(ctx).apply{addView(menu);visibility=View.GONE}
+    private val scroll=android.widget.ScrollView(ctx).apply{
+        addView(menu);visibility=View.GONE
+        isVerticalScrollBarEnabled=false
+        overScrollMode=View.OVER_SCROLL_NEVER
+    }
     private val visibleLists=mutableListOf<()->Unit>()
     private val reportedRanges=mutableMapOf<Int,Triple<Int,Int,Int>>()
     private fun reportVisibleItems(){
@@ -662,22 +691,53 @@ internal class MapsCheck(private val ctx:Context){
     }
     private fun layoutOverlays(){
         if(panel.width<=0 || panel.height<=0)return
+        compactMap=panel.width.toFloat()/panel.height<1.6f
+        val gap=mp(10)
         val keyboardHeight=if(keyboardOpen)(panel.height*0.56f).toInt() else 0
         if(keyboard.layoutParams.height!=keyboardHeight)keyboard.layoutParams=FrameLayout.LayoutParams(-1,keyboardHeight,Gravity.BOTTOM)
         findButton?.visibility=if(keyboardOpen)View.GONE else View.VISIBLE
         keyboard.visibility=if(keyboardOpen)View.VISIBLE else View.GONE
-        val cardWidth=minOf((panel.width*0.52f).toInt(),520).coerceAtLeast(1)
-        if(routeCard.layoutParams.width!=cardWidth)routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)}
-        updateRouteCard()
-        fitMapControls()
-        requestMapAreas()
-        val width=(if(gridMode)panel.width-mp(75) else minOf(mp(400),(panel.width*(if(activeSearch!=null || addressOnly)0.73f else 0.52f)).toInt())).coerceAtLeast(1)
-        val current=scroll.layoutParams as FrameLayout.LayoutParams
-        if(current.width!=width || current.bottomMargin!=keyboardHeight+mp(10)){
-            scroll.layoutParams=FrameLayout.LayoutParams(width,-2,Gravity.TOP or Gravity.START).apply{
-                setMargins(mp(10),mp(10),0,keyboardHeight+mp(10))
+        val cardWidth=(if(compactMap)panel.width-gap*2 else (panel.width*.40f).toInt()).coerceAtLeast(1)
+        val cardLayout=routeCard.layoutParams as FrameLayout.LayoutParams
+        if(cardLayout.width!=cardWidth){
+            routeCard.layoutParams=FrameLayout.LayoutParams(cardWidth,-2,Gravity.TOP or Gravity.START).apply{setMargins(gap,gap,0,0)}
+        }
+        val footerWidth=if(compactMap)(panel.width*.84f).toInt() else cardWidth
+        val footerGravity=Gravity.BOTTOM or (if(compactMap)Gravity.CENTER_HORIZONTAL else Gravity.START)
+        val footerLayout=routeFooter.layoutParams as FrameLayout.LayoutParams
+        if(footerLayout.width!=footerWidth || footerLayout.gravity!=footerGravity){
+            routeFooter.layoutParams=FrameLayout.LayoutParams(footerWidth.coerceAtLeast(1),-2,footerGravity).apply{
+                setMargins(if(compactMap)0 else gap,0,0,gap)
             }
         }
+        routeManeuver.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(compactMap)22 else 28).toFloat())
+        routeEstimate.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(compactMap)20 else 22).toFloat())
+        updateRouteCard()
+        val topLayout=topControls.layoutParams as FrameLayout.LayoutParams
+        val topMargin=if(compactMap && routeCard.visibility==View.VISIBLE)maxOf(routeCard.height,mp(72))+gap*2 else gap
+        if(topLayout.topMargin!=topMargin){
+            topLayout.topMargin=topMargin
+            topControls.layoutParams=topLayout
+        }
+        fitMapControls()
+        val width=when{
+            fullPage->panel.width
+            collapsedMenu->mp(64)
+            else->(panel.width*(if(compactMap)0.72f else 0.48f)).toInt()
+        }.coerceAtLeast(1)
+        val current=scroll.layoutParams as FrameLayout.LayoutParams
+        val margin=if(fullPage)0 else gap
+        val bottom=keyboardHeight+margin
+        val height=if(fullPage)(panel.height-keyboardHeight).coerceAtLeast(1) else -2
+        if(current.width!=width || current.height!=height || current.bottomMargin!=bottom || current.topMargin!=margin || current.leftMargin!=margin){
+            scroll.layoutParams=FrameLayout.LayoutParams(width,height,Gravity.TOP or Gravity.START).apply{
+                setMargins(margin,margin,0,bottom)
+            }
+        }
+        val horizontal=if(fullPage)minOf(mp(72),(panel.width*.10f).toInt()) else 0
+        val vertical=if(fullPage)mp(10) else 0
+        if(menu.paddingLeft!=horizontal || menu.paddingTop!=vertical)menu.setPadding(horizontal,vertical,horizontal,vertical)
+        requestMapAreas()
     }
     private fun showKeyboard(show:Boolean){
         keyboardOpen=show
@@ -814,29 +874,32 @@ internal class MapsCheck(private val ctx:Context){
             }
         }
     }
-    private fun tile(color:Int=0xf019222b.toInt(),radius:Int=16)=GradientDrawable().apply{
+    private fun tile(color:Int=screenColor,radius:Int=16)=GradientDrawable().apply{
         cornerRadius=mp(radius).toFloat()
         setColor(color)
-        setStroke(1,0x337d93a3)
+    }
+    private fun rowBackground():android.graphics.drawable.Drawable{
+        val line=GradientDrawable().apply{setColor(0xff3a3b40.toInt())}
+        val layers=android.graphics.drawable.LayerDrawable(arrayOf(line))
+        layers.setLayerHeight(0,mp(1))
+        layers.setLayerGravity(0,Gravity.BOTTOM)
+        return android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x24ffffff),layers,tile(Color.WHITE,0))
     }
     private fun actionBackground(side:Boolean,primary:Boolean=false,danger:Boolean=false):android.graphics.drawable.Drawable{
-        val radius=if(side)18 else 14
-        val normal=when{
-            primary->0xffa5ddff.toInt()
-            danger->0xf04b2930.toInt()
-            else->0xf019222b.toInt()
-        }
+        val radius=if(side || primary)100 else 18
+        val normal=if(primary)accentColor else screenColor
         val states=android.graphics.drawable.StateListDrawable().apply{
-            addState(intArrayOf(-android.R.attr.state_enabled),tile(0xe01a2128.toInt(),radius))
-            addState(intArrayOf(android.R.attr.state_activated),tile(0xf03b5669.toInt(),radius))
+            addState(intArrayOf(-android.R.attr.state_enabled),tile(0xff36383c.toInt(),radius))
+            addState(intArrayOf(android.R.attr.state_activated),tile(0xff46556b.toInt(),radius))
             addState(intArrayOf(),tile(normal,radius))
         }
         return android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(if(primary)0x28000000 else 0x44a5ddff),states,null
+            android.content.res.ColorStateList.valueOf(if(primary)0x28000000 else 0x33ffffff),states,null
         )
     }
     init{
-        panel.setBackgroundColor(0xff14191e.toInt())
+        panel.background=tile(screenColor,24)
+        panel.clipToOutline=true
         panel.addView(loader,FrameLayout.LayoutParams(54,54,Gravity.CENTER))
         panel.addView(scroll,FrameLayout.LayoutParams(300,-2).apply{setMargins(mp(10),mp(10),0,mp(10))})
         scroll.setOnScrollChangeListener{_,_,_,_,_->reportVisibleItems()}
@@ -845,12 +908,15 @@ internal class MapsCheck(private val ctx:Context){
             isVerticalScrollBarEnabled=false
             overScrollMode=View.OVER_SCROLL_NEVER
             addView(controls)
-        },FrameLayout.LayoutParams(mp(55),-2,Gravity.END or Gravity.CENTER_VERTICAL).apply{setMargins(0,mp(9),mp(10),mp(9))})
+        },FrameLayout.LayoutParams(mp(58),-2,Gravity.END or Gravity.BOTTOM).apply{setMargins(0,mp(9),mp(10),mp(10))})
+        panel.addView(topControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply{setMargins(0,mp(10),mp(10),0)})
         routeCard.addView(routeManeuver,LinearLayout.LayoutParams(-1,-2))
-        routeCard.addView(routeLanes,LinearLayout.LayoutParams(-1,64))
-        routeCard.addView(routeEstimate,LinearLayout.LayoutParams(-1,-2))
-        panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(14,0,0,14)})
-        routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
+        routeCard.addView(routeLanes,LinearLayout.LayoutParams(-1,mp(48)).apply{topMargin=mp(4)})
+        panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.TOP or Gravity.START).apply{setMargins(mp(10),mp(10),0,0)})
+        routeFooter.addView(routeEstimate,LinearLayout.LayoutParams(0,-2,1f))
+        panel.addView(routeFooter,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(mp(10),0,0,mp(10))})
+        routeCard.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas();if(compactMap)panel.post{layoutOverlays()}}
+        routeFooter.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->requestMapAreas()}
         panel.addView(locationDetails,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         panel.addView(keyboard,FrameLayout.LayoutParams(-1,0,Gravity.BOTTOM))
         buildKeyboard()
@@ -873,9 +939,8 @@ internal class MapsCheck(private val ctx:Context){
         val primary=!side && displayTitle in setOf("Найти","Начать маршрут")
         val danger=displayTitle=="Завершить"
         val ink=when{
-            primary->0xff102432.toInt()
-            danger->0xffffc5cc.toInt()
-            else->0xffeaf0f4.toInt()
+            primary->0xff12324b.toInt()
+            else->textColor
         }
         val glyph=mapped?.let{Lucide(it,mp(if(side)31 else 25)).apply{
             setBounds(0,0,mp(if(side)31 else 25),mp(if(side)31 else 25))
@@ -896,30 +961,33 @@ internal class MapsCheck(private val ctx:Context){
             isAllCaps=false;minWidth=0;stateListAnimator=null
             contentDescription=displayTitle
             text=displayTitle
-            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            typeface=Typeface.create("sans-serif",Typeface.NORMAL)
             gravity=if(side || primary)Gravity.CENTER else Gravity.CENTER_VERTICAL
             setTextColor(ink)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(side)24 else 19).toFloat())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(if(side)24 else 23).toFloat())
             if(glyph!=null){
                 setCompoundDrawables(glyph,null,null,null)
                 compoundDrawablePadding=mp(10)
             }
-            if(side)setPadding(0,0,0,0)else setPadding(mp(14),mp(10),mp(12),mp(10))
-            minHeight=if(side)0 else mp(58)
+            if(side)setPadding(0,0,0,0)else setPadding(mp(16),mp(10),mp(16),mp(10))
+            minHeight=if(side)0 else mp(64)
             maxLines=if(side)2 else 4
         }
-        view.background=actionBackground(side,primary,danger)
+        view.tag=mapped
+        view.background=if(!side && !primary && parent===menu)rowBackground() else actionBackground(side,primary,danger)
         view.setOnClickListener{
             runCatching{action()}.onFailure{showActionError(title,it)}
         }
-        parent.addView(view,LinearLayout.LayoutParams(-1,if(side)mp(62) else -2).apply{bottomMargin=mp(6)})
+        parent.addView(view,LinearLayout.LayoutParams(-1,if(side)mp(56) else -2).apply{bottomMargin=if(side)mp(8) else 0})
         return view
     }
     private fun fitMapControls(){
         val count=controls.childCount
-        if(count==0 || panel.height<=0)return
-        val gap=mp(6)
-        val height=((panel.height-mp(18)-gap*count)/count).coerceIn(mp(48),mp(55))
+        if(panel.height<=0 || count==0)return
+        val gap=mp(8)
+        val available=(panel.height-(if(topControls.childCount>0)mp(76) else mp(16))-
+            (if(compactMap && routeFooter.visibility==View.VISIBLE)mp(64) else 0)).coerceAtLeast(mp(44))
+        val height=((available-gap*count)/count).coerceIn(mp(40),mp(56))
         for(i in 0 until count){
             val child=controls.getChildAt(i)
             val layout=child.layoutParams as LinearLayout.LayoutParams
@@ -930,17 +998,55 @@ internal class MapsCheck(private val ctx:Context){
             }
             child.alpha=if(child.isEnabled)1f else 0.48f
             if(child is ImageButton){
-                val padding=(height*0.22f).toInt()
+                val padding=(height*0.23f).toInt()
                 child.setPadding(padding,padding,padding,padding)
             }
         }
+    }
+    private fun arrangeMapActions(){
+        val buttons=(0 until controls.childCount).map{controls.getChildAt(it)}
+        for(button in buttons){
+            if(button.tag !in setOf("search","settings","route","circle-x","list","traffic-cone","chevron-left"))continue
+            if(fullPage || topControls.childCount>=3)continue
+            controls.removeView(button)
+            topControls.addView(button,LinearLayout.LayoutParams(mp(56),mp(56)).apply{marginStart=mp(8)})
+        }
+    }
+    private fun addPageHeader(title:String,field:View?=null){
+        val existing=(0 until controls.childCount).map{controls.getChildAt(it)}.firstOrNull{it.tag=="chevron-left"}
+        val back=existing ?: ImageButton(ctx).apply{
+            setImageDrawable(Lucide("chevron-left",mp(28)))
+            contentDescription="Назад"
+            background=actionBackground(true)
+            setOnClickListener{goBack()}
+        }
+        (back.parent as? android.view.ViewGroup)?.removeView(back)
+        val header=LinearLayout(ctx).apply{
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.CENTER_VERTICAL
+            minimumHeight=mp(64)
+            setPadding(mp(10),mp(4),mp(12),mp(4))
+        }
+        header.addView(back,LinearLayout.LayoutParams(mp(48),mp(48)).apply{marginEnd=mp(12)})
+        if(field!=null){
+            (field.parent as? android.view.ViewGroup)?.removeView(field)
+            header.addView(field,LinearLayout.LayoutParams(0,mp(52),1f))
+        }else header.addView(TextView(ctx).apply{
+            text=title
+            setTextColor(textColor)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(26).toFloat())
+            includeFontPadding=false
+            maxLines=2
+            ellipsize=android.text.TextUtils.TruncateAt.END
+        },LinearLayout.LayoutParams(0,-2,1f))
+        menu.addView(header,0,LinearLayout.LayoutParams(-1,-2))
     }
     private fun checkableRow(title:String,checked:Boolean,enabled:Boolean,radio:Boolean,action:()->Unit){
         val line=LinearLayout(ctx).apply{
             gravity=Gravity.CENTER_VERTICAL
             setPadding(mp(14),mp(10),mp(14),mp(10))
             minimumHeight=mp(64)
-            background=actionBackground(false)
+            background=rowBackground()
             isEnabled=enabled
         }
         val mark=object:View(ctx){
@@ -950,29 +1056,36 @@ internal class MapsCheck(private val ctx:Context){
                 strokeJoin=Paint.Join.ROUND
             }
             override fun onDraw(canvas:Canvas){
-                val size=width.toFloat()
-                val r=if(radio)size/2 else size*.22f
-                ink.color=if(checked)0xffabe0ff.toInt() else 0xffa4afbf.toInt()
-                ink.style=Paint.Style.STROKE
+                val w=width.toFloat()
+                val h=height.toFloat()
                 val inset=ink.strokeWidth/2
-                canvas.drawRoundRect(inset,inset,size-inset,size-inset,r,r,ink)
-                if(!checked)return
+                ink.color=if(checked)accentColor else secondaryColor
                 if(radio){
-                    ink.style=Paint.Style.FILL
-                    canvas.drawCircle(size/2,size/2,size*.24f,ink)
+                    val radius=minOf(w,h)/2-inset
+                    ink.style=Paint.Style.STROKE
+                    canvas.drawCircle(w/2,h/2,radius,ink)
+                    if(checked){
+                        ink.style=Paint.Style.FILL
+                        canvas.drawCircle(w/2,h/2,radius*.53f,ink)
+                    }
                 }else{
-                    canvas.drawLine(size*.23f,size*.5f,size*.43f,size*.7f,ink)
-                    canvas.drawLine(size*.43f,size*.7f,size*.78f,size*.31f,ink)
+                    val radius=h/2
+                    ink.style=if(checked)Paint.Style.FILL else Paint.Style.STROKE
+                    canvas.drawRoundRect(inset,inset,w-inset,h-inset,radius,radius,ink)
+                    ink.style=Paint.Style.FILL
+                    ink.color=if(checked)0xff073c61.toInt() else secondaryColor
+                    val thumb=h*.36f
+                    canvas.drawCircle(if(checked)w-radius else radius,h/2,thumb,ink)
                 }
             }
         }
         line.addView(TextView(ctx).apply{
             text=RoutePresentation.localize(title)
             setTextColor(Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(18).toFloat())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(23).toFloat())
             includeFontPadding=false
         },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=mp(14)})
-        line.addView(mark,LinearLayout.LayoutParams(mp(24),mp(24)))
+        line.addView(mark,LinearLayout.LayoutParams(mp(if(radio)26 else 46),mp(26)))
         line.alpha=if(enabled)1f else .55f
         line.contentDescription=title
         line.accessibilityDelegate=object:View.AccessibilityDelegate(){
@@ -987,15 +1100,26 @@ internal class MapsCheck(private val ctx:Context){
             line.isEnabled=false
             runCatching{action()}.onFailure{line.isEnabled=true;showActionError("Настройка",it)}
         }
-        menu.addView(line,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=mp(6)})
+        menu.addView(line,LinearLayout.LayoutParams(-1,-2))
     }
     private fun collapsePlacesMenu() {
-        val button = key(menu, if (historyExpanded) "Свернуть список" else "Избранное и места", semanticIcon = if (historyExpanded) "chevron-up" else "chevron-down") {
+        collapsedMenu=!historyExpanded
+        val button = key(menu, if (historyExpanded) "Свернуть список" else "Избранное и места", semanticIcon = if (historyExpanded) "chevron-up" else "list") {
             toggleHistory()
         }
         menu.removeView(button)
         menu.addView(button, 0)
         if (!historyExpanded) {
+            button.background=actionBackground(true)
+            if(button is Button){
+                button.text=""
+                button.setPadding(0,0,0,0)
+                button.gravity=Gravity.CENTER
+                val image=Lucide("list",mp(28)).apply{setBounds(0,0,mp(28),mp(28))}
+                button.setCompoundDrawables(null,null,null,null)
+                button.foreground=android.graphics.drawable.InsetDrawable(image,mp(17))
+            }
+            button.layoutParams=LinearLayout.LayoutParams(mp(64),mp(64))
             for (index in 1 until menu.childCount) menu.getChildAt(index).visibility = View.GONE
             visibleLists.clear()
             mapBadges.clear()
@@ -1031,7 +1155,9 @@ internal class MapsCheck(private val ctx:Context){
         mapBadges.clear()
         visibleLists.clear()
         controls.removeAllViews()
+        topControls.removeAllViews()
         menu.removeAllViews()
+        collapsedMenu=false
         findButton=null
 
         val previousScroll=if(previousType==lastScreenType)scroll.scrollY else 0
@@ -1040,6 +1166,12 @@ internal class MapsCheck(private val ctx:Context){
         val sourceSeen=providerIdentitySet<Any>()
         val tabContents=read(t,"getTabContents")
         val content=read(tabContents,"getTemplate") ?: read(t,"getContentTemplate") ?: t
+        fullPage=!mapScreen || content is androidx.car.app.model.SearchTemplate || content is androidx.car.app.model.GridTemplate
+        picture.visibility=if(fullPage)View.INVISIBLE else View.VISIBLE
+        val screenTitle=RoutePresentation.localize((read(read(content,"getHeader"),"getTitle") ?: read(content,"getTitle") ?: "").toString())
+        scroll.background=tile(if(fullPage)screenColor else overlayColor,24)
+        scroll.clipToOutline=true
+        scroll.isFillViewport=fullPage
         val mapController=read(t,"getMapController")
         val panDelegate=(read(mapController,"getPanModeDelegate") ?: read(t,"getPanModeDelegate")) as? PanModeDelegate
         if(panDelegate==null || previousType!=lastScreenType)panMode=false
@@ -1057,7 +1189,9 @@ internal class MapsCheck(private val ctx:Context){
             if(click==null && !isBack && !(isPan && panDelegate!=null))return
             if(isBack)hasBack=true
             if(isPan)hasPan=true
-            val parent=target ?: if(title.isBlank())controls else menu
+            val semantic=MapActionGlyph.resolve(title)
+            val parent=target ?: if(title.isBlank() || (mapScreen && !fullPage &&
+                semantic in setOf("search","settings","route","circle-x","list","traffic-cone")))controls else menu
             val name=title.ifBlank{when{
                 isBack->"‹"
                 isPan->"Перемещение карты"
@@ -1166,8 +1300,9 @@ internal class MapsCheck(private val ctx:Context){
         fun note(value:Any?){
             if(value==null)return
             menu.addView(TextView(ctx).apply{
-                text=RoutePresentation.localize(value.toString());setTextColor(0xffc7d1dc.toInt());background=tile()
-                setPadding(mp(14),mp(11),mp(14),mp(11));setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(17).toFloat())
+                text=RoutePresentation.localize(value.toString());setTextColor(secondaryColor)
+                setPadding(mp(16),mp(12),mp(16),mp(12));setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(20).toFloat())
+                if(content is androidx.car.app.model.MessageTemplate || content.javaClass.simpleName=="LongMessageTemplate")gravity=Gravity.CENTER
             })
         }
         if(content.javaClass.simpleName=="LongMessageTemplate"){
@@ -1274,8 +1409,8 @@ internal class MapsCheck(private val ctx:Context){
                 setSingleLine()
                 showSoftInputOnFocus=false
                 imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-                background=tile()
-                setPadding(mp(14),mp(10),mp(14),mp(10))
+                background=tile(0xff383c44.toInt(),100)
+                setPadding(mp(16),mp(10),mp(16),mp(10))
                 setCompoundDrawables(Lucide("search",mp(22)).apply{
                     setBounds(0,0,mp(22),mp(22))
                     colorFilter=PorterDuffColorFilter(0xffa4afbf.toInt(),PorterDuff.Mode.SRC_IN)
@@ -1317,6 +1452,13 @@ internal class MapsCheck(private val ctx:Context){
                     redrawChoices()
                 }
                 key(menu,"Изменить адрес"){destination=null;showKeyboard(true);redrawChoices()}
+                addPageHeader("Маршрут")
+                fullPage=true
+                picture.visibility=View.INVISIBLE
+                scroll.background=tile(screenColor,24)
+                scroll.isFillViewport=true
+                controls.visibility=View.GONE
+                topControls.visibility=View.GONE
                 scroll.visibility=View.VISIBLE
                 scroll.scrollTo(0,0)
                 layoutOverlays()
@@ -1331,7 +1473,7 @@ internal class MapsCheck(private val ctx:Context){
                 handler.removeCallbacks(clearSearchWaiting)
             }
             if(search?.itemList?.items.isNullOrEmpty() || searchDispatch.hasPendingChange()){
-                if(query.isBlank())note("Введите улицу и номер дома")
+                if(query.isBlank())note(search?.itemList?.noItemsMessage ?: "Ничего нет")
                 else if(addresses.isNotEmpty()){
                     note("Адреса · Android")
                     for(address in addresses)key(menu,address.label){
@@ -1373,12 +1515,34 @@ internal class MapsCheck(private val ctx:Context){
             var line=LinearLayout(ctx)
             list.items.forEachIndexed{i,row->
                 if(row is androidx.car.app.model.GridItem){
-                    if(i%2==0){line=LinearLayout(ctx);menu.addView(line)}
+                    if(i%3==0){line=LinearLayout(ctx);menu.addView(line)}
                     val cell=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
                     line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=6})
                     val title=listOfNotNull(row.title?.toString(),row.text?.toString()).joinToString("\n").ifBlank{"⋯"}
                     val click=row.onClickDelegate
-                    key(cell,title,row.image){click?.sendClick(actionDone("Пункт меню"))}.isEnabled=click!=null
+                    val category=LinearLayout(ctx).apply{
+                        orientation=LinearLayout.VERTICAL
+                        gravity=Gravity.CENTER
+                        minimumHeight=mp(118)
+                        background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x24ffffff),null,tile(Color.WHITE,18))
+                        isEnabled=click!=null
+                        contentDescription=title
+                        if(click!=null)setOnClickListener{click.sendClick(actionDone("Пункт меню"))}
+                        alpha=if(click!=null)1f else .55f
+                    }
+                    val image=icon(row.image)
+                    if(image!=null)category.addView(ImageView(ctx).apply{
+                        setImageDrawable(image)
+                        scaleType=ImageView.ScaleType.FIT_CENTER
+                    },LinearLayout.LayoutParams(mp(54),mp(54)))
+                    category.addView(TextView(ctx).apply{
+                        text=RoutePresentation.localize(title)
+                        setTextColor(textColor)
+                        gravity=Gravity.CENTER
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(21).toFloat())
+                        setPadding(mp(4),mp(8),mp(4),0)
+                    },LinearLayout.LayoutParams(-1,-2))
+                    cell.addView(category,LinearLayout.LayoutParams(-1,-2))
                     rowViews.add(i to line)
                 }
                 if(row is Row){
@@ -1449,8 +1613,34 @@ internal class MapsCheck(private val ctx:Context){
             (historyShown || favorites || (hasPlaces && mapScreen && !activeNavigation &&
                 listsSeen.none { it.onSelectedDelegate!=null }))) collapsePlacesMenu()
         else historyExpanded=false
+        if(addressOnly && !fullPage){
+            fullPage=true
+            picture.visibility=View.INVISIBLE
+            scroll.background=tile(screenColor,24)
+            scroll.isFillViewport=true
+        }
+        if(fullPage){
+            addPageHeader(screenTitle.ifBlank{if(grid || search!=null || addressOnly)"Поиск" else ""},if(search!=null || addressOnly)searchField else null)
+            val remaining=(0 until controls.childCount).map{controls.getChildAt(it)}
+            if(remaining.isNotEmpty()){
+                val actions=LinearLayout(ctx).apply{gravity=Gravity.END}
+                for(button in remaining){
+                    controls.removeView(button)
+                    actions.addView(button,LinearLayout.LayoutParams(mp(56),mp(56)).apply{marginStart=mp(8)})
+                }
+                menu.addView(actions,1)
+            }
+            controls.visibility=View.GONE
+            topControls.visibility=View.GONE
+        }else{
+            if(!collapsedMenu && menu.childCount>0 && screenTitle.isNotBlank() && routeTemplate==null)addPageHeader(screenTitle)
+            if(!hasBack && routeTemplate==null && controls.childCount>0)key(controls,"‹"){goBack()}
+            controls.visibility=View.VISIBLE
+            topControls.visibility=View.VISIBLE
+            arrangeMapActions()
+        }
         scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
-        if(!hasBack)key(controls,"‹"){goBack()}
+        if(collapsedMenu)scroll.background=tile(Color.TRANSPARENT,24)
         layoutOverlays()
         if(keyboardOpen)keyboard.bringToFront()
         scroll.post{scroll.scrollTo(0,previousScroll);reportVisibleItems()}
@@ -1501,6 +1691,13 @@ internal class MapsCheck(private val ctx:Context){
         currentLocation=null;visibleMapArea=null;cancelAddressSearch();addressOnly=false;navigateTo=null;searchSubmitAfter=0L;waitingForSearchResult=false
         frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
         routeCard.visibility=View.GONE
+        routeFooter.visibility=View.GONE
+        topControls.removeAllViews()
+        controls.removeAllViews()
+        menu.removeAllViews()
+        scroll.visibility=View.GONE
+        picture.visibility=View.VISIBLE
+        fullPage=false
         mapBadges.clear()
         visibleLists.clear();reportedRanges.clear()
         handler.removeCallbacks(sendSearchChange)
@@ -1614,12 +1811,17 @@ internal class MapsCheck(private val ctx:Context){
                                     val ph=panel.height
                                     val controlsView=controls.parent as? View
                                     var left=0
-                                    if(scroll.visibility==View.VISIBLE && menu.childCount>0)left=maxOf(left,scroll.right)
-                                    if(routeCard.visibility==View.VISIBLE)left=maxOf(left,routeCard.right)
-                                    val right=if(controls.childCount>0 && controlsView!=null && controlsView.left>0)controlsView.left else pw
-                                    val bottom=if(keyboardOpen && keyboard.top>0)keyboard.top else ph
+                                    if(!fullPage && scroll.visibility==View.VISIBLE && menu.childCount>0 && !collapsedMenu)left=maxOf(left,scroll.right)
+                                    if(!compactMap && routeCard.visibility==View.VISIBLE)left=maxOf(left,routeCard.right)
+                                    val right=if(!fullPage && controls.childCount>0 && controlsView!=null && controlsView.left>0)controlsView.left else pw
+                                    val top=if(compactMap && routeCard.visibility==View.VISIBLE)routeCard.bottom else 0
+                                    val bottom=when{
+                                        keyboardOpen && keyboard.top>0->keyboard.top
+                                        compactMap && routeFooter.visibility==View.VISIBLE && routeFooter.top>top->routeFooter.top
+                                        else->ph
+                                    }
                                     if(right<=left)left=0
-                                    val bounds=RectF(left.toFloat(),0f,right.toFloat(),bottom.toFloat())
+                                    val bounds=RectF(left.toFloat(),top.toFloat(),right.toFloat(),bottom.toFloat())
                                     inverse.mapRect(bounds)
                                     val area=Rect()
                                     bounds.roundOut(area)
