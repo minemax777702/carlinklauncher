@@ -187,14 +187,21 @@ class NowPlayingService : NotificationListenerService() {
 
 object BannerApps {
     private fun prefs(c: android.content.Context) = c.getSharedPreferences("banner_apps", 0)
+    private fun migrateMaps(p: android.content.SharedPreferences) {
+        if (!p.getBoolean("mapsMutedV1", false)) {
+            p.edit().putBoolean("app:ru.yandex.yandexmaps", false).putBoolean("mapsMutedV1", true).apply()
+        }
+    }
     fun allowed(c: android.content.Context, id: String): Boolean {
         val p = prefs(c)
+        migrateMaps(p)
         return p.getBoolean("app:$id", id != "ru.dublgis.dgismobile" && id != "ru.yandex.music" && p.getBoolean("new", true))
     }
 
     fun mount(host: android.widget.LinearLayout) {
         val c=host.context
         val p = prefs(c)
+        migrateMaps(p)
         val box = android.widget.LinearLayout(c).apply { orientation = 1 }
         val search = android.widget.EditText(c).apply { hint = "Поиск приложений"; setSingleLine() }
         val system = android.widget.CheckBox(c).apply { text = "Показать системные"; isChecked = p.getBoolean("system", false) }
