@@ -182,7 +182,8 @@ internal class Session(
             onMain { display = CarDisplay(context, video.inputSurface, config.encodeWidth, config.encodeHeight) }
             encoder = video
             this.config = config
-            wirelessChannel?.let { dev.carlink.launcher.LinkProbe.attach(it, config.encodeWidth.toInt(), config.encodeHeight.toInt()) }
+            wirelessChannel?.let { dev.carlink.launcher.LinkProbe.attach(it, config.encodeWidth.toInt(), config.encodeHeight.toInt())
+            if (context.getSharedPreferences("wireless", 0).getBoolean("huDisplay", false)) dev.carlink.launcher.LinkProbe.display() }
             status("CarbitLink: ${config.encodeWidth} × ${config.encodeHeight}")
             true
         } catch (e: Exception) {
@@ -280,7 +281,10 @@ internal class Session(
                 if (key == lastMedia && now - lastMediaAt < 250L) return@post
                 lastMedia = key
                 lastMediaAt = now
-                dev.carlink.launcher.MusicKeys.send(context, key)
+                if (context.getSharedPreferences("wireless", 0).getBoolean("huWheel", true)) {
+                    dev.carlink.launcher.LinkProbe.wheelKey = key
+                    dev.carlink.launcher.MusicKeys.send(context, key)
+                }
             }
             return
         }

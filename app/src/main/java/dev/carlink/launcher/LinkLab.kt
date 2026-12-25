@@ -12,6 +12,17 @@ import java.util.concurrent.TimeUnit
 
 internal object LinkProbe {
     val audioBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile var wheelKey = 0
+    @Volatile var night: Boolean? = null
+    @Volatile var reverse: Boolean? = null
+    @Volatile var mic: Boolean? = null
+    @Volatile var calls: Boolean? = null
+    private fun flag(obj: org.json.JSONObject, key: String): Boolean? =
+        when (obj.opt(key)?.toString()) {
+            "true", "1" -> true
+            "false", "0" -> false
+            else -> null
+        }
     @Volatile var lastPcm = 0L
     @Volatile var pcmSource: PxcChannel? = null
     @Volatile var pcmStatus = "Wi-Fi Audio выключен"
@@ -27,7 +38,7 @@ internal object LinkProbe {
         record("Видео $w × $h")
     }
     @Synchronized fun detach(source: PxcChannel) {
-        if (channel === source) channel = null
+        if (channel === source) { channel = null; night = null; reverse = null; mic = null; calls = null; wheelKey = 0 }
     }
     @Synchronized fun display() {
         val sent = channel?.sendP2C(0x20020, dimensions.toByteArray()) == true
@@ -40,6 +51,16 @@ internal object LinkProbe {
     }
     @Synchronized fun report() = events.joinToString("\n")
     fun receive(source: PxcChannel, cmd: Int, body: ByteArray) {
+        if ((cmd == 0x10010 || cmd == 0x10200 || cmd == 0x10460) && body.size in 2..131072) runCatching {
+            val obj = org.json.JSONObject(String(body, Charsets.UTF_8))
+            if (cmd == 0x10010) {
+                val config = obj.optJSONObject("carConfig") ?: runCatching { org.json.JSONObject(obj.optString("carConfig")) }.getOrNull() ?: obj
+                mic = flag(config,"supportMic") ?: flag(obj,"supportMic")
+                calls = flag(config,"supportBTCall") ?: flag(obj,"supportBTCall")
+            }
+            flag(obj,"night")?.let { night = it }
+            flag(obj,"reversing")?.let { reverse = it }
+        }
         if (source === channel && cmd == 0x20091) {
             val reply = runCatching { org.json.JSONObject(String(body)) }.getOrNull()
             denied = reply?.optBoolean("success",true)==false || reply?.optBoolean("enabled",true)==false || (reply?.optInt("error",0) ?: 0)!=0

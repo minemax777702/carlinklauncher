@@ -1030,6 +1030,41 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             sound.removeAllViews()
             val experiments = vertical()
             tests.addView(experiments)
+            fun huSwitch(key: String, title: String, initial: Boolean = false) {
+                settingSwitch(experiments, title, "settings", audioPrefs.getBoolean(key, initial)) { enabled ->
+                    audioPrefs.edit().putBoolean(key, enabled).apply()
+                    if (key == "huDisplay" && enabled) LinkProbe.display()
+                }
+            }
+            huSwitch("huDisplay", "Экран · отправлять размеры при подключении Wi-Fi")
+            huSwitch("huMic", "Микрофон ГУ · показать поддержку")
+            huSwitch("huCalls", "Звонки Bluetooth · показать поддержку")
+            huSwitch("huReverse", "Задняя передача · показывать сигнал ГУ")
+            huSwitch("huNight", "Ночной режим · затемнять интерфейс по сигналу ГУ")
+            huSwitch("huWheel", "Кнопки мультимедиа через CarbitLink", true)
+            val info = label("", 17f)
+            experiments.addView(info)
+            val poll = object : Runnable {
+                override fun run() {
+                    if (!info.isAttachedToWindow) return
+                    if (info.isShown) {
+                        fun value(v: Boolean?) = when(v) { true -> "да"; false -> "нет"; null -> "нет данных" }
+                        val lines = mutableListOf<String>()
+                        if (audioPrefs.getBoolean("huMic",false)) lines.add("Микрофон: " + value(LinkProbe.mic))
+                        if (audioPrefs.getBoolean("huCalls",false)) lines.add("Звонки: " + value(LinkProbe.calls))
+                        if (audioPrefs.getBoolean("huReverse",false)) lines.add("Задний ход: " + value(LinkProbe.reverse))
+                        if (audioPrefs.getBoolean("huNight",false)) lines.add("Ночь: " + value(LinkProbe.night))
+                        if (audioPrefs.getBoolean("huWheel",true)) lines.add("Код кнопки: " + (LinkProbe.wheelKey.takeIf { it != 0 } ?: "—"))
+                        info.text = lines.joinToString("\n")
+                    }
+                    info.postDelayed(this, 1000)
+                }
+            }
+            info.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: android.view.View) { v.post(poll) }
+                override fun onViewDetachedFromWindow(v: android.view.View) { v.removeCallbacks(poll) }
+            })
+            if (info.isAttachedToWindow) info.post(poll)
             val playerBox = vertical()
             settingSwitch(experiments, "Тестовый плеер", "settings", false) { enabled ->
                 playerBox.removeAllViews()
@@ -1433,7 +1468,14 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private var fallbackShown = false
 
+    private val huPrefs by lazy { context.getSharedPreferences("wireless", 0) }
+    private var huDim = false
     private fun refresh() {
+        val dim = LinkProbe.night == true && huPrefs.getBoolean("huNight", false)
+        if (dim != huDim) {
+            huDim = dim
+            alpha = if (dim) 0.78f else 1f
+        }
         refreshMenuBackground()
         if(!notificationBannersEnabled() || DisplayPanels.owner !== this){
             if(activeBanner!=null || bannerQueue.isNotEmpty()) clearNotificationBanners()
