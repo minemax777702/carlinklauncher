@@ -609,11 +609,19 @@ internal class MapsCheck(private val ctx:Context){
         }
         val info=nav.navigationInfo as? RoutingInfo
         val step=info?.currentStep ?: routeTrip?.steps?.firstOrNull()
-        val distance=routeTrip?.stepTravelEstimates?.firstOrNull()?.remainingDistance ?: info?.currentDistance
-        val cue=step?.cue?.toString()?.takeIf{it.isNotBlank()} ?: step?.road?.toString()
-        val maneuver=listOfNotNull(formatDistance(distance),cue?.let{mapLabel(it)}).joinToString(" · ")
+        val tripStep=routeTrip?.steps?.firstOrNull()
+        val original=yandexUi()
+        val fallback=tripStep?.takeIf{original && (step===it || (step?.maneuver?.type!=null && step?.maneuver?.type==it.maneuver?.type && !step?.road?.toString().isNullOrBlank() && step?.road?.toString()==it.road?.toString()))}
+        val tripDistance=routeTrip?.stepTravelEstimates?.firstOrNull()?.remainingDistance
+        val distance=if(original)info?.currentDistance ?: tripDistance else tripDistance ?: info?.currentDistance
+        val label=formatDistance(distance).orEmpty()
+        val cue=step?.cue?.toString()?.trim().orEmpty().ifBlank{fallback?.cue?.toString()?.trim().orEmpty()}
+        val road=step?.road?.toString()?.trim().orEmpty().ifBlank{fallback?.road?.toString()?.trim().orEmpty()}
+        val lines=listOf(cue,road).filter{it.isNotBlank() && it!=label}.distinctBy{it.lowercase()}
+        val maneuver=if(original)label else listOf(label,mapLabel(cue.ifBlank{road})).filter{it.isNotBlank()}.joinToString(" · ")
         routeManeuver.text=maneuver
-        val glyph=icon(step?.maneuver?.icon)?.apply{setBounds(0,0,mp(34),mp(34))}
+        val iconSize=if(original)widgetUnit(36) else mp(34)
+        val glyph=icon(step?.maneuver?.icon ?: fallback?.maneuver?.icon)?.apply{setBounds(0,0,iconSize,iconSize)}
         if(glyph==null){
             val arrow=when(step?.maneuver?.type){
                 androidx.car.app.navigation.model.Maneuver.TYPE_TURN_NORMAL_LEFT->"←"
@@ -628,7 +636,23 @@ internal class MapsCheck(private val ctx:Context){
         routeManeuver.setCompoundDrawables(glyph,null,null,null)
         routeManeuver.compoundDrawablePadding=mp(12)
         routeManeuver.visibility=if(routeManeuver.text.isNotBlank() || glyph!=null)View.VISIBLE else View.GONE
-        val lanes=icon(step?.lanesImage)
+        if(original && lines.isNotEmpty()){
+            val styled=android.text.SpannableStringBuilder(routeManeuver.text)
+            for(line in lines){
+                if(styled.isNotEmpty())styled.append("\n")
+                val start=styled.length
+                styled.append(line)
+                styled.setSpan(android.text.style.AbsoluteSizeSpan(widgetUnit(if(compactMap)16 else 18)),start,styled.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            routeManeuver.text=styled
+            routeManeuver.visibility=View.VISIBLE
+        }
+        routeManeuver.maxLines=if(original)3 else 2
+        val inset=if(original)widgetUnit(12) else mp(16)
+        val vertical=if(original)widgetUnit(9) else mp(12)
+        routeManeuver.setPadding(inset,vertical,inset,vertical)
+        routeManeuver.minimumHeight=if(original)widgetUnit(56) else mp(68)
+        val lanes=icon(step?.lanesImage ?: fallback?.lanesImage)
         routeLanes.setImageDrawable(lanes)
         routeLanes.visibility=if(lanes!=null)View.VISIBLE else View.GONE
         val estimate=routeTrip?.destinationTravelEstimates?.lastOrNull() ?: nav.destinationTravelEstimate
