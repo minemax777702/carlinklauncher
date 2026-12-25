@@ -294,29 +294,30 @@ class WifiAudio : Service() {
     private fun musicConfig(packetBytes: Int): ByteArray =
         """{"type":4,"sampleRate":48000,"channel":2,"format":3,"maxDataSize":$packetBytes,"cacheTime":${soundPrefs.getInt("pcmCache", 500).coerceIn(100, 1000)}}""".toByteArray()
 
-    private var savedVolume = 0
+    private var mutedByCapture = false
     private var closing = false
     @Synchronized private fun quietPhone() {
-        if (closing) return
+        if (closing || mutedByCapture) return
         runCatching {
             val manager = getSystemService(AudioManager::class.java)
             val stream = AudioManager.STREAM_MUSIC
-            val level = manager.getStreamVolume(stream)
-            if (level <= 0 || manager.isVolumeFixed || manager.mode != AudioManager.MODE_NORMAL) return
-            manager.setStreamVolume(stream, 0, 0)
-            savedVolume = level
-            LinkProbe.record("Громкость MEDIA: ${manager.getStreamVolume(stream)}")
-        }.onFailure { LinkProbe.record("Не удалось отключить MEDIA") }
+            if (manager.isStreamMute(stream) || manager.getStreamVolume(stream) <= 0 ||
+                manager.isVolumeFixed || manager.mode != AudioManager.MODE_NORMAL) return
+            manager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+            mutedByCapture = manager.isStreamMute(stream)
+            LinkProbe.record("MEDIA ADJUST_MUTE: $mutedByCapture")
+        }.onFailure { LinkProbe.record("Не удалось приглушить MEDIA: ${it.javaClass.simpleName}") }
     }
     @Synchronized private fun restorePhone() {
-        val level = savedVolume
-        if (level <= 0) return
+        if (!mutedByCapture) return
         runCatching {
             val manager = getSystemService(AudioManager::class.java)
-            if (manager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0)
-                manager.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0)
-            savedVolume = 0
-        }.onFailure { LinkProbe.record("Ошибка восстановления MEDIA") }
+            val stream = AudioManager.STREAM_MUSIC
+            if (manager.isStreamMute(stream))
+                manager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+            mutedByCapture = manager.isStreamMute(stream)
+            LinkProbe.record("MEDIA ADJUST_UNMUTE: ${!mutedByCapture}")
+        }.onFailure { LinkProbe.record("Ошибка восстановления MEDIA: ${it.javaClass.simpleName}") }
     }
     private var worker: Thread? = null
     private var projection: MediaProjection? = null
