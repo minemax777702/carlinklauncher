@@ -93,6 +93,7 @@ open class LinkLab : Activity() {
         button("Обновить журнал") {}
         box.addView(log)
         setContentView(ScrollView(this).apply { addView(box) })
+        if (state == null && intent.getBooleanExtra("requestWifiAudio", false)) launchAudio()
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)

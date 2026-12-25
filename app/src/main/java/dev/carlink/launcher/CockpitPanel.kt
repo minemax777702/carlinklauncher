@@ -1045,14 +1045,28 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 row = option(sound, caption(), "settings") { change(1) }
                 row.setOnLongClickListener { change(-1); true }
             }
-            val modes = listOf("Обычный", "Bluetooth · отключить Wi-Fi Audio", "Wi-Fi · подтвердите захват на телефоне")
-            var mode = audioPrefs.getInt("audioRoute", 0).coerceIn(0, 2)
-            lateinit var route: TextView
-            route = option(sound, "Звук: " + modes[mode], "settings") {
-                mode = (mode + 1) % modes.size
+            val modes = listOf("Обычный", "Bluetooth · остановить Wi-Fi Audio", "Wi-Fi · запросить захват на телефоне")
+            val rows = mutableListOf<TextView>()
+            fun selectRoute(mode: Int) {
                 audioPrefs.edit().putInt("audioRoute", mode).apply()
-                route.text = "Звук: " + modes[mode]
-                if (mode == 1) context.stopService(android.content.Intent(context, WifiAudio::class.java))
+                rows.forEachIndexed { index, row ->
+                    row.text = (if (mode == index) "✓ " else "") + modes[index]
+                }
+                val app = context.applicationContext
+                if (mode == 1) app.stopService(android.content.Intent(app, WifiAudio::class.java))
+                if (mode == 2) runCatching {
+                    val request = android.content.Intent(app, LinkLab::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra("requestWifiAudio", true)
+                    app.startActivity(request, android.app.ActivityOptions.makeBasic()
+                        .setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle())
+                }.onFailure { HuTrace.note("Откройте Wi-Fi Audio на телефоне") }
+            }
+            modes.forEachIndexed { index, title ->
+                val selected = audioPrefs.getInt("audioRoute", 0) == index
+                rows.add(option(sound, (if (selected) "✓ " else "") + title, "settings") {
+                    selectRoute(index)
+                })
             }
             toggle("wifiAudioPriority", "Ускорять восстановление после изменения Bluetooth", false)
             toggle("pcmMute", "Обнулять системную громкость медиа при запуске Wi-Fi Audio", true)
