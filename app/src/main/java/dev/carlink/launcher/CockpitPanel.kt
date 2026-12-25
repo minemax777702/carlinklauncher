@@ -1076,6 +1076,15 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 override fun onViewDetachedFromWindow(v: android.view.View) { v.removeCallbacks(refresh) }
             })
             if (indicator.isAttachedToWindow) indicator.post(refresh)
+            var testPanel: android.widget.LinearLayout? = null
+            option(sound, "Тестовый плеер", "settings") {
+                if (testPanel != null) { sound.removeView(testPanel); testPanel = null } else {
+                val panel = android.widget.LinearLayout(context).apply { orientation = android.widget.LinearLayout.VERTICAL }
+                TestPlayer(panel)
+                sound.addView(panel, sound.indexOfChild(indicator) + 1)
+                testPanel = panel
+                }
+            }
             val modes = listOf("Обычный", "Bluetooth · остановить Wi-Fi Audio", "Wi-Fi · запросить захват на телефоне")
             val rows = mutableListOf<TextView>()
             fun selectRoute(mode: Int) {

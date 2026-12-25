@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 internal object LinkProbe {
+    val audioBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile var lastPcm = 0L
     @Volatile var pcmSource: PxcChannel? = null
     @Volatile var pcmStatus = "Wi-Fi Audio выключен"
@@ -296,6 +297,7 @@ class WifiAudio : Service() {
             runCatching { am.registerAudioDeviceCallback(devices, Handler(mainLooper)) }
             runCatching { am.registerAudioPlaybackCallback(playback, Handler(mainLooper)) }
             worker = Thread({
+                if (!LinkProbe.audioBusy.compareAndSet(false,true)) { stopSelf(); return@Thread }
                 fun transmit(p: PxcChannel) {
                     val latch = CountDownLatch(1)
                     var recorder: AudioRecord? = null
@@ -364,6 +366,7 @@ class WifiAudio : Service() {
                 } catch (e: Exception) {
                     LinkProbe.record("PCM: ${e.javaClass.simpleName}")
                 } finally {
+                    LinkProbe.audioBusy.set(false)
                     LinkProbe.pcmSource = null
                     LinkProbe.pcmStatus = "Wi-Fi Audio выключен"
                     stopSelf()
