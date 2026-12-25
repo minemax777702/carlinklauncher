@@ -1496,6 +1496,54 @@ internal class MapsCheck(private val ctx:Context){
                 renderList(items,read(section,"getHeader"))
             }
         }
+        (read(content,"getSections") as? List<*>)?.forEach{section->
+            note(read(section,"getTitle"))
+            val delegate=read(section,"getItemsDelegate") as? androidx.car.app.serialization.ListDelegate<*> ?: return@forEach
+            if(delegate.size<=0){note(read(section,"getNoItemsMessage"));return@forEach}
+            val target=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
+            menu.addView(target)
+            val owner=connection
+            var selected=(read(section,"getInitialSelectedIndex") as? Int) ?: -1
+            val selection=read(section,"isSelectionGroup")==true
+            fun load(start:Int){
+                if(start>=delegate.size || connection!==owner || target.parent!==menu)return
+                val end=minOf(start+19,delegate.size-1)
+                delegate.requestItemRange(start,end,object:OnDoneCallback{
+                    override fun onSuccess(response:Bundleable?){
+                        handler.post{
+                            if(connection!==owner || target.parent!==menu)return@post
+                            val items=runCatching{response?.get() as? List<*>}.getOrNull() ?: return@post
+                            items.forEachIndexed{offset,item->
+                                when(item){
+                                    is Row->{
+                                        val title=(listOf(item.title)+item.texts).joinToString("\n"){rowText(it)}
+                                        val toggle=item.toggle
+                                        val view=key(target,title,item.image){
+                                            if(toggle!=null)toggle.onCheckedChangeDelegate.sendCheckedChange(!toggle.isChecked,actionDone("Переключатель",onAccepted={refreshResults()}))
+                                            else item.onClickDelegate?.sendClick(actionDone("Строка",onAccepted={refreshResults()}))
+                                        }
+                                        view.isEnabled=item.isEnabled && (toggle?.isEnabled ?: true)
+                                        view.isActivated=if(toggle!=null)toggle.isChecked else selection && selected==start+offset
+                                    }
+                                    is androidx.car.app.model.GridItem->key(target,listOfNotNull(item.title,item.text).joinToString("\n"),item.image){
+                                        item.onClickDelegate?.sendClick(actionDone("Пункт меню",onAccepted={refreshResults()}))
+                                    }.isEnabled=item.onClickDelegate!=null
+                                }
+                            }
+                            if(end+1<delegate.size)key(target,"Показать ещё"){
+                                target.removeViewAt(target.childCount-1)
+                                load(end+1)
+                            }
+                            layoutOverlays()
+                        }
+                    }
+                    override fun onFailure(response:Bundleable){
+                        handler.post{if(target.parent===menu)key(target,"Повторить загрузку"){load(start)}}
+                    }
+                })
+            }
+            load(0)
+        }
         val favorites = (0 until menu.childCount).any { index ->
             val child = menu.getChildAt(index)
             child.contentDescription?.toString()?.contains("Избранное", true)==true ||
