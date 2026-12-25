@@ -403,14 +403,12 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
     private val mediaObserver = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            HuTrace.note("Media state=${state?.state}")
             stateDirty = true
         }
         override fun onQueueChanged(queue: MutableList<android.media.session.MediaSession.QueueItem>?) {
             queueDeadline = 0L
         }
         override fun onMetadataChanged(metadata: MediaMetadata?) {
-            HuTrace.note("Media metadata changed")
             mediaDirty = true
         }
         override fun onSessionDestroyed() {
@@ -567,7 +565,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 
     private fun enqueueNotificationBanner(banner: NowPlayingService.Banner) {
         if (banner.secret && deviceLocked()) return
-        if(banner.automaticTest && !DisplayPanels.notificationTestEnabled)return
         if (activeBanner?.key == banner.key) {
             showNotificationBanner(banner)
             return
@@ -1004,19 +1001,18 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
             val rows = mutableListOf<TextView>()
             fun selectRoute(mode: Int) {
                 audioPrefs.edit().putInt("audioRoute", mode).apply()
-                HuTrace.note("CONFIG audioRoute=$mode")
                 rows.forEachIndexed { index, row ->
                     row.text = (if (mode == index) "✓ " else "") + modes[index]
                 }
                 val app = context.applicationContext
                 if (mode == 1) app.stopService(android.content.Intent(app, WifiAudio::class.java))
                 if (mode == 2) runCatching {
-                    val request = android.content.Intent(app, LinkLab::class.java)
+                    val request = android.content.Intent(app, WifiAudioPermissionActivity::class.java)
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                         .putExtra("requestWifiAudio", true)
                     app.startActivity(request, android.app.ActivityOptions.makeBasic()
                         .setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle())
-                }.onFailure { HuTrace.note("Откройте Wi-Fi Audio на телефоне") }
+                }
             }
             modes.forEachIndexed { index, title ->
                 val selected = audioPrefs.getInt("audioRoute", 0) == index
@@ -1909,7 +1905,6 @@ internal object MusicKeys {
                 .firstOrNull { it.packageName == MusicAccess.MUSIC && it.playbackState != null }
         }.getOrNull() ?: fallback?.takeIf { it.packageName == MusicAccess.MUSIC }
         if (target == null) {
-            HuTrace.note("Нет сессии Яндекс Музыки: $key")
             return
         }
         runCatching {
@@ -1925,7 +1920,6 @@ internal object MusicKeys {
                 }
                 else -> return
             }
-            HuTrace.note("Яндекс Музыка: команда $key")
-        }.onFailure { HuTrace.note("Ошибка медиакоманды $key") }
+        }
     }
 }
