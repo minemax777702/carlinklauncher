@@ -19,6 +19,7 @@
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <queries>
+  <package android:name="ru.yandex.yandexmaps"/>
   <package android:name="ru.dublgis.dgismobile"/>
   <package android:name="ru.yandex.music"/>
   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
