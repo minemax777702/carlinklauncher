@@ -121,6 +121,33 @@ public final class Dashboard extends Activity {
         }
     }
 
+    private static String checkAutoVersion(){
+        try(java.net.Socket socket=new java.net.Socket()){
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1",5277),1500);
+            socket.setSoTimeout(3000);
+            java.io.DataOutputStream out=new java.io.DataOutputStream(socket.getOutputStream());
+            java.io.DataInputStream in=new java.io.DataInputStream(socket.getInputStream());
+            out.write(new byte[]{0,3,0,6,0,1,0,1,0,1});
+            out.flush();
+            int channel=in.readUnsignedByte();
+            int flags=in.readUnsignedByte();
+            int size=in.readUnsignedShort();
+            if(channel!=0 || flags!=3 || size!=8 || in.readUnsignedShort()!=2)
+                return "Неожиданный ответ сервера ГУ. Проверьте версию Android Auto.";
+            int major=in.readUnsignedShort();
+            int minor=in.readUnsignedShort();
+            int status=in.readUnsignedShort();
+            if(status!=0)return "Сервер отклонил версию протокола. Код: "+status;
+            return "Ответ Android Auto: AAP "+major+"."+minor+". Проверка завершена. Проекция ещё недоступна.";
+        }catch(java.net.ConnectException e){
+            return "Запустите сервер ГУ в Android Auto и повторите проверку.";
+        }catch(java.net.SocketTimeoutException e){
+            return "Сервер не ответил вовремя. Перезапустите сервер ГУ.";
+        }catch(java.io.IOException | SecurityException e){
+            return "Соединение прервано. Отключите другие клиенты Android Auto и повторите проверку.";
+        }
+    }
+
     private void startEmulator() {
         startForegroundService(new Intent(this, EmulatorLinkService.class));
     }
@@ -207,38 +234,26 @@ public final class Dashboard extends Activity {
                     recreate();
                 }).show());
             if(aa){
-                actions.addView(caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Проверьте сервер и выберите подключение в AA-Bridge.",16,0xffabe0ff,false));
+                actions.addView(caption("1. В настройках Android Auto нажмите 10 раз на версию и подтвердите режим разработчика.\n2. В меню ⋮ запустите сервер головного устройства.\n3. Проверьте совместимость сервера с CarLink.",16,0xffabe0ff,false));
                 action(actions,"Настройки Android Auto",false,v->{
                     try{startActivity(new Intent("com.google.android.projection.gearhead.SETTINGS").setPackage("com.google.android.projection.gearhead"));}
                     catch(android.content.ActivityNotFoundException | SecurityException ex){
                         startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
                     }
                 });
-                action(actions,"Проверить сервер и открыть AA-Bridge",false,v->{
+                TextView result=caption("Проекция пока недоступна",16,0xffabe0ff,false);
+                actions.addView(result);
+                action(actions,"Проверить протокол Android Auto",false,v->{
                     v.setEnabled(false);
+                    result.setText("Согласование версии Android Auto…");
                     new Thread(()->{
-                        boolean ready=false;
-                        try(java.net.Socket socket=new java.net.Socket()){
-                            socket.connect(new java.net.InetSocketAddress("127.0.0.1",5277),1200);
-                            ready=true;
-                        }catch(java.io.IOException | SecurityException ignored){}
-                        final boolean available=ready;
+                        String message=checkAutoVersion();
                         runOnUiThread(()->{
                             if(isDestroyed()||isFinishing())return;
                             v.setEnabled(true);
-                            if(!available){
-                                new android.app.AlertDialog.Builder(this).setTitle("Сервер ГУ недоступен")
-                                    .setMessage("Запустите сервер в меню Android Auto и повторите проверку.")
-                                    .setPositiveButton("Повторить",(d,i)->v.performClick()).setNegativeButton("Закрыть",null).show();
-                                return;
-                            }
-                            try{
-                                startActivity(new Intent(Intent.ACTION_MAIN).setClassName("io.github.minemax777702.androidautobridge","dev.caraalink.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                            }catch(android.content.ActivityNotFoundException | SecurityException error){
-                                android.widget.Toast.makeText(this,"Не удалось открыть AA-Bridge. Проверьте установку приложения.",1).show();
-                            }
+                            result.setText(message);
                         });
-                    }).start();
+                    },"CarLink-AAP").start();
                 });
             }
             action(actions,"Эмулятор",false,v->startActivity(new Intent(this,CarPreviewActivity.class)));
