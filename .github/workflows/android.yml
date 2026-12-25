@@ -1,5 +1,17 @@
 name: Build CarLink
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '*.gradle'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'buildSrc/**'
+      - '.github/workflows/android.yml'
 permissions:
   contents: write
 jobs:
