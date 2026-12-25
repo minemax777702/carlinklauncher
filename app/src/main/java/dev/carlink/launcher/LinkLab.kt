@@ -78,16 +78,7 @@ internal object LinkProbe {
     }
 }
 
-open class LinkLab : Activity() {
-    private fun openBluetoothProfiles() {
-        Toast.makeText(this, "Выберите автомобиль и отключите только «Мультимедиа». Проверьте кнопки руля: они могут отключиться вместе со звуком.", Toast.LENGTH_LONG).show()
-        runCatching {
-            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
-        }.onFailure {
-            Toast.makeText(this, "Откройте настройки Bluetooth вручную", Toast.LENGTH_SHORT).show()
-        }
-    }
-
+class WifiAudioPermissionActivity : Activity() {
     protected fun launchAudio() {
         if (getSharedPreferences("wireless", MODE_PRIVATE).getInt("audioRoute", 0) == 1) {
             Toast.makeText(this, "Wi-Fi Audio отключён: Настройки → Звук → Bluetooth", Toast.LENGTH_LONG).show()
@@ -101,24 +92,7 @@ open class LinkLab : Activity() {
     private val manager get() = getSystemService(MediaProjectionManager::class.java)
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (this is HuDiagnostics) return
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val log = TextView(this).apply { setTextIsSelectable(true); text = LinkProbe.report() }
-        fun button(label: String, run: () -> Unit) {
-            box.addView(Button(this).apply { text = label; setOnClickListener { run(); log.text = LinkProbe.report() } })
-        }
-        box.addView(CheckBox(this).apply {
-            text = "Журнал PXC · до 100 событий в памяти"
-            isChecked = LinkProbe.logging
-            setOnCheckedChangeListener { _, value -> LinkProbe.logging = value }
-        })
-        button("Запустить Wi-Fi Audio · разрешить захват") { launchAudio() }
-        button("Bluetooth · настройка профилей автомобиля") { openBluetoothProfiles() }
-        button("Остановить звук") { stopService(Intent(this, WifiAudio::class.java)) }
-        button("Передать текущий размер ГУ · 0x20020") { LinkProbe.display() }
-        button("Обновить журнал") {}
-        box.addView(log)
-        setContentView(ScrollView(this).apply { addView(box) })
+        if(state==null) launchAudio()
         if (state == null && intent.getBooleanExtra("requestWifiAudio", false)) launchAudio()
     }
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
@@ -130,7 +104,7 @@ open class LinkLab : Activity() {
         super.onActivityResult(code, result, data)
         if (code==2 && result!=RESULT_OK) HuTrace.note("Захват отменён")
         if (code == 2 && result == RESULT_OK && data != null)
-            runCatching { startForegroundService(Intent(this, WifiAudio::class.java).putExtra("grant", data).putExtra("force",this is HuDiagnostics)) }.onFailure { HuTrace.note("Ошибка запуска: "+it.javaClass.simpleName) }
+            runCatching { startForegroundService(Intent(this, WifiAudio::class.java).putExtra("grant", data)) }.onFailure { HuTrace.note("Ошибка запуска: "+it.javaClass.simpleName) }
     }
 }
 
@@ -339,7 +313,7 @@ class WifiAudio : Service() {
                 NotificationChannel("wifi_pcm", "Звук автомобиля", NotificationManager.IMPORTANCE_LOW))
             startForeground(10932, Notification.Builder(this, "wifi_pcm")
                 .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("CarbitLink · передача звука")
-                .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, LinkLab::class.java), PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, WifiAudioPermissionActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                 .build(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             val mp = requireNotNull(getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, grant))
             projection = mp
