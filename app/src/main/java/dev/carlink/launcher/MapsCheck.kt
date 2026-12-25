@@ -1328,7 +1328,9 @@ internal class MapsCheck(private val ctx:Context){
         fun action(a:Action,target:LinearLayout?=null){
             if(!seen.add(a))return
             val click=a.onClickDelegate
-            val title=if(a===navigate)"Начать маршрут" else a.title?.toString().orEmpty()
+            val title=a.title?.toString().orEmpty().ifBlank{
+                if(a===navigate)"Начать маршрут" else ""
+            }
             val isBack=a.type==Action.TYPE_BACK
             val isPan=a.type==Action.TYPE_PAN
             if(isBack && hasBack || isPan && hasPan)return
@@ -1411,6 +1413,9 @@ internal class MapsCheck(private val ctx:Context){
             actions(read(read(item,"getActionStrip"),"getActions"))
             actions(read(read(item,"getMapActionStrip"),"getActions"),controls)
             actions(read(item,"getActions"))
+            (read(item,"getAction") as? Action)?.let{action(it,menu)}
+            (read(item,"getFloatingActionButton") as? Action)?.let{action(it,controls)}
+            actions(read(item,"getFloatingActions"),controls)
             val header=read(item,"getHeader")
             actions(read(header,"getEndHeaderActions"))
             (read(header,"getStartHeaderAction") as? Action)?.let{action(it,controls)}
@@ -1543,6 +1548,8 @@ internal class MapsCheck(private val ctx:Context){
                 }
                 else->note(title)
             }
+            actions(read(row,"getActions"),menu)
+            (read(row,"getAction") as? Action)?.let{action(it,menu)}
         }
         (read(pane,"getRows") as? List<*>)?.forEachIndexed{index,row->
             if(row is Row)renderRow(row,index=index)else note(read(row,"getTitle"))
@@ -1789,7 +1796,12 @@ internal class MapsCheck(private val ctx:Context){
                     controls.removeView(button)
                     actions.addView(button,LinearLayout.LayoutParams(mp(56),mp(56)).apply{marginStart=mp(8)})
                 }
-                menu.addView(actions,1)
+                val strip=android.widget.HorizontalScrollView(ctx).apply{
+                    isFillViewport=true
+                    isHorizontalScrollBarEnabled=true
+                    addView(actions,android.widget.FrameLayout.LayoutParams(-2,-2))
+                }
+                menu.addView(strip,1,LinearLayout.LayoutParams(-1,-2))
             }
             controls.visibility=View.GONE
             topControls.visibility=View.GONE
