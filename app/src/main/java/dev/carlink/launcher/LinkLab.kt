@@ -29,27 +29,21 @@ internal object LinkProbe {
     @Volatile var channel: PxcChannel? = null
     @Volatile var denied=false
     @Volatile var ack: CountDownLatch? = null
-    @Volatile var logging = false
-    private val events = java.util.ArrayDeque<String>()
+
+
     private var dimensions = ""
     @Synchronized fun attach(source: PxcChannel, w: Int, h: Int) {
         channel = source
         dimensions = """{"displayRotation":1,"width":$w,"height":$h,"enableAccessibility":false,"enableAOAHid":false}"""
-        record("Видео $w × $h")
+
     }
     @Synchronized fun detach(source: PxcChannel) {
         if (channel === source) { channel = null; night = null; reverse = null; mic = null; calls = null; wheelKey = 0 }
     }
     @Synchronized fun display() {
         val sent = channel?.sendP2C(0x20020, dimensions.toByteArray()) == true
-        record("0x20020: $sent $dimensions")
-    }
-    @Synchronized fun record(line: String) {
 
-        if (events.size >= 100) events.removeFirst()
-        events.addLast("${SystemClock.elapsedRealtime()} $line")
     }
-    @Synchronized fun report() = events.joinToString("\n")
     fun receive(source: PxcChannel, cmd: Int, body: ByteArray) {
         if ((cmd == 0x10010 || cmd == 0x10200 || cmd == 0x10460) && body.size in 2..131072) runCatching {
             val obj = org.json.JSONObject(String(body, Charsets.UTF_8))
@@ -68,13 +62,6 @@ internal object LinkProbe {
 
             ack?.countDown()
         }
-        if (!logging || cmd == 0x70000000 || cmd == 0x70000001) return
-        val keys = if (body.size in 2..8192 && body[0].toInt() == 123) runCatching {
-            org.json.JSONObject(String(body, Charsets.UTF_8)).keys().asSequence().filter {
-                it.matches(Regex("[a-zA-Z_]{1,32}"))
-            }.take(24).joinToString()
-        }.getOrDefault("") else ""
-        record("RX 0x${cmd.toString(16)} ${body.size} B $keys")
     }
 }
 
@@ -119,7 +106,7 @@ class WifiAudio : Service() {
         private fun changed(list: Array<out AudioDeviceInfo>, added: Boolean) {
             if (priority && list.any { it.isSink && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) {
                 bluetoothChanged = SystemClock.elapsedRealtime()
-                LinkProbe.record("A2DP: доступность выхода=$added")
+
             }
         }
         override fun onAudioDevicesAdded(list: Array<out AudioDeviceInfo>) = changed(list, true)
@@ -127,9 +114,7 @@ class WifiAudio : Service() {
     }
     private val playback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-            if (priority) LinkProbe.record("Активных MEDIA: " + configs.count {
-                it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
-            })
+            
         }
     }
 
@@ -214,7 +199,7 @@ class WifiAudio : Service() {
 
         val sendPacket = recoveringSender(p, packetBytes)
         val nextPacket = bufferedReader(queue, dropped)
-        val gaps = PcmGapMeter("capture")
+
         val sender = Thread({
             var sent = 0
             var skipped = 0
@@ -226,7 +211,7 @@ class WifiAudio : Service() {
                     if (!active() || Thread.currentThread().isInterrupted) break
                     val audible = data.any { it.toInt() != 0 }
                     silent = if (audible) 0 else silent + 1
-                    if (gaps.record(sendPacket(data), data.size)) sent++ else skipped++
+                    if (sendPacket(data)) sent++ else skipped++
                     if (!tested && sent >= 5 && audible) {
                         tested = true
                         if (soundPrefs.getBoolean("pcmMute", true)) quietPhone()
@@ -238,7 +223,7 @@ class WifiAudio : Service() {
             } catch (e: Exception) {
 
             } finally {
-                gaps.finish()
+
 
             }
         }, "CarLinkPCM-TX")
@@ -248,7 +233,7 @@ class WifiAudio : Service() {
             while (active() && sender.isAlive) {
                 val n = audio.read(buf, 0, buf.size)
                 if (n <= 0) {
-                    LinkProbe.record("AudioRecord: $n")
+
                     break
                 }
                 val data = buf.copyOf(n)
@@ -284,8 +269,8 @@ class WifiAudio : Service() {
             manager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
             mutedByCapture = manager.isStreamMute(stream)
             if (!mutedByCapture) soundPrefs.edit().remove("pcmMuteRecoveryPending").commit()
-            LinkProbe.record("MEDIA ADJUST_MUTE: $mutedByCapture")
-        }.onFailure { LinkProbe.record("Не удалось приглушить MEDIA: ${it.javaClass.simpleName}") }
+
+        }
     }
     @Synchronized private fun restorePhone() {
         if (!mutedByCapture) return
@@ -296,8 +281,8 @@ class WifiAudio : Service() {
                 manager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
             mutedByCapture = manager.isStreamMute(stream)
             if (!mutedByCapture) soundPrefs.edit().remove("pcmMuteRecoveryPending").commit()
-            LinkProbe.record("MEDIA ADJUST_UNMUTE: ${!mutedByCapture}")
-        }.onFailure { LinkProbe.record("Ошибка восстановления MEDIA: ${it.javaClass.simpleName}") }
+
+        }
     }
     private var worker: Thread? = null
     private var projection: MediaProjection? = null
@@ -337,9 +322,9 @@ class WifiAudio : Service() {
                         val packetBytes = 3840
                         if (!p.sendP2C(0x20090, musicConfig(packetBytes))) return
                         if (!latch.await(2, TimeUnit.SECONDS)) {
-                            LinkProbe.record("Нет ответа 0x20091 за 2 с")
+
                             if (!force || LinkProbe.channel !== p) return
-                            LinkProbe.record("Пробная передача без ACK · 30 минут")
+
                         }
                         if (LinkProbe.denied) return
                         val limit = if (latch.count>0) SystemClock.elapsedRealtime() + 30L * 60_000L else Long.MAX_VALUE
@@ -351,15 +336,15 @@ class WifiAudio : Service() {
                             .setBufferSizeInBytes(maxOf(15360, AudioRecord.getMinBufferSize(48000, 12, 2))).build()
                         recorder = audio
                         audio.startRecording()
-                        LinkProbe.record("Захват MEDIA запущен")
+
 
                         LinkProbe.pcmStatus = "Wi-Fi: нет отправки PCM"
                         streamPcm(audio, p, packetBytes, limit)
                     } catch (e: Exception) {
-                        LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
+
                     } finally {
                         if (LinkProbe.ack === latch) LinkProbe.ack = null
-                        LinkProbe.record("Завершение PCM")
+
                         restorePhone()
                         runCatching { recorder?.release() }
                         runCatching { p.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
@@ -393,7 +378,7 @@ class WifiAudio : Service() {
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (e: Exception) {
-                    LinkProbe.record("PCM: ${e.javaClass.simpleName}")
+
                 } finally {
                     LinkProbe.audioBusy.set(false)
                     LinkProbe.pcmSource = null
@@ -402,7 +387,7 @@ class WifiAudio : Service() {
                 }
             }, "CarLinkPCM").apply { start() }
         } catch (e: Exception) {
-            LinkProbe.record("Захват: ${e.javaClass.simpleName}")
+
             stopSelf()
         }
         return START_NOT_STICKY
@@ -418,38 +403,3 @@ class WifiAudio : Service() {
     }
 }
 
-internal class PcmGapMeter(private val source: String) {
-    private var expected = 0L
-    private var rejects = 0
-    private var count = 0
-    private var total = 0L
-    private var peak = 0L
-
-    fun record(accepted: Boolean, bytes: Int): Boolean {
-        val now = android.os.SystemClock.elapsedRealtimeNanos()
-        if (!accepted) {
-            if (expected == 0L) expected = now
-            rejects++
-            return false
-        }
-        measure(now, false)
-        expected = now + bytes * 1_000_000_000L / 192_000L
-        rejects = 0
-        return true
-    }
-
-    private fun measure(now: Long, open: Boolean) {
-        if (expected == 0L) return
-        val gap = (now - expected).coerceAtLeast(0L)
-        if (gap < 10_000_000L) return
-        count++
-        total += gap
-        peak = maxOf(peak, gap)
-
-    }
-
-    fun finish() {
-        measure(android.os.SystemClock.elapsedRealtimeNanos(), true)
-
-    }
-}
