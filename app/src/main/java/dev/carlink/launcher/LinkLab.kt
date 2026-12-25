@@ -303,8 +303,11 @@ class WifiAudio : Service() {
             val stream = AudioManager.STREAM_MUSIC
             if (manager.isStreamMute(stream) || manager.getStreamVolume(stream) <= 0 ||
                 manager.isVolumeFixed || manager.mode != AudioManager.MODE_NORMAL) return
+            if (!soundPrefs.edit().putBoolean("pcmMuteRecoveryPending", true).commit()) return
+            mutedByCapture = true
             manager.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
             mutedByCapture = manager.isStreamMute(stream)
+            if (!mutedByCapture) soundPrefs.edit().remove("pcmMuteRecoveryPending").commit()
             LinkProbe.record("MEDIA ADJUST_MUTE: $mutedByCapture")
         }.onFailure { LinkProbe.record("Не удалось приглушить MEDIA: ${it.javaClass.simpleName}") }
     }
@@ -316,6 +319,7 @@ class WifiAudio : Service() {
             if (manager.isStreamMute(stream))
                 manager.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
             mutedByCapture = manager.isStreamMute(stream)
+            if (!mutedByCapture) soundPrefs.edit().remove("pcmMuteRecoveryPending").commit()
             LinkProbe.record("MEDIA ADJUST_UNMUTE: ${!mutedByCapture}")
         }.onFailure { LinkProbe.record("Ошибка восстановления MEDIA: ${it.javaClass.simpleName}") }
     }
