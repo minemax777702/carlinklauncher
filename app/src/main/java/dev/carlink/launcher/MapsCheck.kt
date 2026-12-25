@@ -1199,6 +1199,43 @@ internal class MapsCheck(private val ctx:Context){
             note(read(content,"getAdditionalText"))
             val method=read(content,"getSignInMethod")
             when(method?.javaClass?.simpleName){
+                "InputSignInMethod"->{
+                    val input=method as androidx.car.app.model.signin.InputSignInMethod
+                    note(input.errorMessage)
+                    val field=EditText(ctx).apply{
+                        hint=input.hint?.toString()
+                        setSingleLine()
+                        inputType=when{
+                            input.inputType==2->129
+                            input.keyboardType==2->33
+                            input.keyboardType==3->3
+                            input.keyboardType==4->2
+                            else->1
+                        }
+                        setTextColor(0xffeaf0f4.toInt())
+                        setHintTextColor(0xffa4afbf.toInt())
+                        background=tile()
+                        setText(input.defaultValue?.toString().orEmpty())
+                        imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                        importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+                    }
+                    menu.addView(field)
+                    val delegate=input.inputCallbackDelegate
+                    fun submit(){
+                        delegate.sendInputSubmitted(field.text.toString(),actionDone("Авторизация"))
+                        (ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(field.windowToken,0)
+                    }
+                    field.addTextChangedListener(object:android.text.TextWatcher{
+                        override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                        override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
+                            delegate.sendInputTextChanged(s.toString(),actionDone("Ввод"))
+                        }
+                        override fun afterTextChanged(s:android.text.Editable?){}
+                    })
+                    field.setOnEditorActionListener{_,_,_->submit();true}
+                    key(menu,"Продолжить"){submit()}
+                }
+                "QRCodeSignInMethod"->note("Для безопасной авторизации откройте приложение на смартфоне")
                 "PinSignInMethod"->note(read(method,"getPin"))
                 "ProviderSignInMethod"->(read(method,"getAction") as? Action)?.let{action(it,menu)}
                 else->note("Для продолжения авторизации откройте приложение на смартфоне")
