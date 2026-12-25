@@ -280,12 +280,13 @@ internal class Session(
                 lastMediaAt = now
                 if (context.getSharedPreferences("wireless", 0).getBoolean("huWheel", true)) {
                     dev.carlink.launcher.LinkProbe.wheelKey = key
-                    dev.carlink.launcher.MusicKeys.send(context, key)
+                    if(dev.caraalink.aa.AaSessionProbe.active?.sendWheelKey(key)!=true) dev.carlink.launcher.MusicKeys.send(context, key)
                 }
             }
             return
         }
         if (key == MirrorControlChannel.KEY_HOME || key == MirrorControlChannel.KEY_BACK) {
+            if(key == MirrorControlChannel.KEY_BACK && dev.caraalink.aa.AaSessionProbe.active?.sendWheelKey(4)==true)return
             main.post { display?.home() }
         }
     }
