@@ -868,9 +868,10 @@ internal class MapsCheck(private val ctx:Context){
             }.getOrNull()
         return drawable?.mutate()?.apply{setBounds(0,0,42,42)}
     }
+    private fun providerNativeUi()=connectedProviderPackage in setOf("ru.yandex.yandexnavi","ru.yandex.yandexmaps")
     private fun key(parent:LinearLayout,title:String,image:Any?=null,semanticIcon:String?=null,action:()->Unit):View{
         val side=parent===controls
-        val displayTitle=RoutePresentation.localize(title)
+        val displayTitle=if(providerNativeUi())title else RoutePresentation.localize(title)
         val mapped=semanticIcon ?: MapActionGlyph.resolve(displayTitle)
         val primary=!side && displayTitle in setOf("Найти","Начать маршрут")
         val danger=displayTitle=="Завершить"
@@ -879,7 +880,7 @@ internal class MapsCheck(private val ctx:Context){
             danger->0xffffc5cc.toInt()
             else->0xffeaf0f4.toInt()
         }
-        val glyph=mapped?.let{Lucide(it,mp(if(side)31 else 25)).apply{
+        val glyph=(if(providerNativeUi())icon(image)?.apply{setBounds(0,0,mp(if(side)31 else 25),mp(if(side)31 else 25))} else null) ?: mapped?.let{Lucide(it,mp(if(side)31 else 25)).apply{
             setBounds(0,0,mp(if(side)31 else 25),mp(if(side)31 else 25))
             colorFilter=PorterDuffColorFilter(ink,PorterDuff.Mode.SRC_IN)
         }} ?: icon(image)?.apply {
@@ -1014,6 +1015,7 @@ internal class MapsCheck(private val ctx:Context){
 
     private fun render(wrapper:TemplateWrapper){
         val t=wrapper.template
+        val nativeUi=providerNativeUi()
         renderedTemplate=wrapper
         android.util.Log.i("CarLinkMaps","Экран: "+t.javaClass.name)
         val previousType=lastScreenType
@@ -1052,7 +1054,7 @@ internal class MapsCheck(private val ctx:Context){
         fun action(a:Action,target:LinearLayout?=null){
             if(!seen.add(a))return
             val click=a.onClickDelegate
-            val title=if(a===navigate)"Начать маршрут" else a.title?.toString().orEmpty()
+            val title=if(a===navigate && !nativeUi)"Начать маршрут" else a.title?.toString().orEmpty()
             val isBack=a.type==Action.TYPE_BACK
             val isPan=a.type==Action.TYPE_PAN
             if(isBack && hasBack || isPan && hasPan)return
@@ -1078,7 +1080,7 @@ internal class MapsCheck(private val ctx:Context){
                 else ""
             }.getOrDefault("")
             val mapButtonName=if(title.isNotBlank())title else "№${controls.childCount+1} [$iconId]"
-            val locate=mapButton && isLocationAction(title,resourceName,t.javaClass.simpleName,controls.childCount+1,iconId)
+            val locate=!nativeUi && mapButton && isLocationAction(title,resourceName,t.javaClass.simpleName,controls.childCount+1,iconId)
             val glyph=when{
                 locate->"locate-fixed"
                 isPan->"move"
@@ -1101,7 +1103,7 @@ internal class MapsCheck(private val ctx:Context){
                             override fun onFailure(response:Bundleable){callback.onFailure(response)}
                         })
                     }
-                    else->click?.sendClick(if(mapButton)mapActionCallback(mapButtonName,locate) else actionDone(title.ifBlank{"Кнопка карты"}))
+                    else->click?.sendClick(if(mapButton && !nativeUi)mapActionCallback(mapButtonName,locate) else actionDone(title.ifBlank{"Действие приложения"},onAccepted={refreshResults()}))
                 }
             }
             view.isEnabled=a.isEnabled
@@ -1130,7 +1132,7 @@ internal class MapsCheck(private val ctx:Context){
         if(navigate!=null)action(navigate,menu)
         for(item in listOf(t,content,mapController).filterNotNull()){
             if(!sourceSeen.add(item))continue
-            actions(read(read(item,"getActionStrip"),"getActions"))
+            actions(read(read(item,"getActionStrip"),"getActions"),if(nativeUi && mapScreen)controls else null)
             actions(read(read(item,"getMapActionStrip"),"getActions"),controls)
             actions(read(item,"getActions"))
             val header=read(item,"getHeader")
@@ -1141,7 +1143,7 @@ internal class MapsCheck(private val ctx:Context){
         android.util.Log.i("CarLinkMaps","Действия шаблона: ${seen.size}; кнопок карты: ${controls.childCount}")
         if(mapScreen && content !is androidx.car.app.model.SearchTemplate && content !is androidx.car.app.model.GridTemplate){
             // 2GIS also sends unlabelled bitmap buttons. Keep its original zoom callbacks.
-            if(nativeMapButtons==0){
+            if(nativeMapButtons==0 && !nativeUi){
                 key(controls,"+"){scaleBy(1.5f)}
                 key(controls,"−"){scaleBy(1f/1.5f)}
             }
@@ -1168,7 +1170,7 @@ internal class MapsCheck(private val ctx:Context){
         fun note(value:Any?){
             if(value==null)return
             menu.addView(TextView(ctx).apply{
-                text=RoutePresentation.localize(value.toString());setTextColor(0xffc7d1dc.toInt());background=tile()
+                text=if(nativeUi)value.toString() else RoutePresentation.localize(value.toString());setTextColor(0xffc7d1dc.toInt());background=tile()
                 setPadding(mp(14),mp(11),mp(14),mp(11));setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(17).toFloat())
             })
         }
@@ -1182,9 +1184,9 @@ internal class MapsCheck(private val ctx:Context){
         val emptyRoute=routePreview && navigate==null && read(content,"isLoading")!=true
         val emptyPlaces=mapScreen && (read(content,"getItemList") as? ItemList)?.let{it.items.isEmpty() && it.noItemsMessage!=null}==true
         if(!emptyMessage && !emptyRoute && !emptyPlaces)addressOnly=false
-        if(emptyMessage && activeSearch!=null && query.isNotBlank())addressOnly=true
+        if(!nativeUi && emptyMessage && activeSearch!=null && query.isNotBlank())addressOnly=true
         if(content !is androidx.car.app.model.SearchTemplate && !addressOnly)note(providerMessage)
-        if((emptyMessage || emptyRoute) && !addressOnly && content !is androidx.car.app.model.SearchTemplate){
+        if(!nativeUi && (emptyMessage || emptyRoute) && !addressOnly && content !is androidx.car.app.model.SearchTemplate){
             key(menu,"Указать адрес"){addressOnly=true;showKeyboard(true);redrawChoices()}
         }
         if(navigate!=null && read(content,"isLoading")==true)note("Построение маршрута…")
@@ -1496,7 +1498,7 @@ internal class MapsCheck(private val ctx:Context){
                     line.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{rightMargin=6})
                     val title=listOfNotNull(row.title?.toString(),row.text?.toString()).joinToString("\n").ifBlank{"⋯"}
                     val click=row.onClickDelegate
-                    key(cell,title,row.image){click?.sendClick(actionDone("Пункт меню"))}.isEnabled=click!=null
+                    key(cell,title,row.image){click?.sendClick(actionDone("Пункт меню",onAccepted={refreshResults()}))}.isEnabled=click!=null
                     rowViews.add(i to line)
                 }
                 if(row is Row){
@@ -1516,7 +1518,7 @@ internal class MapsCheck(private val ctx:Context){
                 android.util.Log.i("CarLinkMaps","Пустой список: ${content.javaClass.simpleName}; показано сообщение: ${list.noItemsMessage!=null}")
                 if(search==null && navigate==null && !addressOnly){
                     note(list.noItemsMessage)
-                    if(!emptyMessage && !emptyRoute && mapScreen && list.noItemsMessage!=null){
+                    if(!nativeUi && !emptyMessage && !emptyRoute && mapScreen && list.noItemsMessage!=null){
                         key(menu,"Указать адрес"){addressOnly=true;showKeyboard(true);redrawChoices()}
                     }
                 }
@@ -1603,7 +1605,7 @@ internal class MapsCheck(private val ctx:Context){
                                             if(toggle!=null)toggle.onCheckedChangeDelegate.sendCheckedChange(!toggle.isChecked,actionDone("Переключатель",onAccepted={refreshResults()}))
                                             else item.onClickDelegate?.sendClick(actionDone("Строка",onAccepted={refreshResults()}))
                                         }
-                                        view.isEnabled=item.isEnabled && (toggle?.isEnabled ?: true)
+                                        view.isEnabled=item.isEnabled && (toggle?.isEnabled ?: (item.onClickDelegate!=null))
                                         view.isActivated=if(toggle!=null)toggle.isChecked else selection && selected==start+offset
                                     }
                                     is androidx.car.app.model.GridItem->key(target,listOfNotNull(item.title,item.text).joinToString("\n"),item.image){
@@ -1632,7 +1634,7 @@ internal class MapsCheck(private val ctx:Context){
             child.contentDescription?.toString()?.contains("Избранное", true)==true ||
                 (child as? TextView)?.text?.contains("Избранное", true)==true
         }
-        if (!routePreview && navigate==null && search==null && !addressOnly &&
+        if (!nativeUi && !routePreview && navigate==null && search==null && !addressOnly &&
             (historyShown || favorites || (hasPlaces && mapScreen && !activeNavigation &&
                 listsSeen.none { it.onSelectedDelegate!=null }))) collapsePlacesMenu()
         else historyExpanded=false
