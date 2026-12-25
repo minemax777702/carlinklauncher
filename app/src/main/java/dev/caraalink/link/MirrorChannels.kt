@@ -2,7 +2,7 @@
 package dev.caraalink.link
 
 import android.view.MotionEvent
-import dev.caraalink.diagnostics.DiagnosticLogger
+
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -111,7 +111,7 @@ private class ReqFramer {
 
 /** Mirror control channel, tcp:10921. */
 class MirrorControlChannel(
-    private val logger: DiagnosticLogger,
+
     private val host: MirrorHost,
 ) : AdbTransport.StreamHandler {
 
@@ -133,7 +133,7 @@ class MirrorControlChannel(
 
     private fun handle(stream: MirrorStream, type: Int, body: ByteArray) {
         if (type != REQ_SCREEN_EVENT && type != REQ_HEARTBEAT) {
-            logger.log("MIRROR ctrl 0x%04X len=%d".format(type, body.size))
+
         }
         when (type) {
             REQ_GET_VERSION -> stream.write(req(0x31, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(5002).putInt(1).array()))
@@ -144,7 +144,7 @@ class MirrorControlChannel(
                     stream.write(req(RLY_INIT_FAILED, null))
                     return
                 }
-                logger.log("CONFIG_CAPTURE $cfg")
+
                 val rly = ByteBuffer.allocate(if (cfg.supportExtendProtocol != 0) 9 else 8).order(ByteOrder.LITTLE_ENDIAN)
                     .putInt(H264).putShort(cfg.encodeWidth.toShort()).putShort(cfg.encodeHeight.toShort())
                 if (cfg.supportExtendProtocol != 0) rly.put(cfg.supportExtendProtocol.toByte())
@@ -186,7 +186,7 @@ class MirrorControlChannel(
 
 /** Mirror data channel, tcp:10920: the car pulls (0x72) or we push H.264 frames. */
 class MirrorDataChannel(
-    private val logger: DiagnosticLogger,
+
     private val host: MirrorHost,
 ) : AdbTransport.StreamHandler {
 
@@ -194,7 +194,7 @@ class MirrorDataChannel(
 
     override fun onOpen(stream: MirrorStream) {
         framers[stream.localId] = ReqFramer()
-        logger.log("MIRROR data stream open (local ${stream.localId})")
+
         host.onDataStreamOpen(stream)
     }
 
