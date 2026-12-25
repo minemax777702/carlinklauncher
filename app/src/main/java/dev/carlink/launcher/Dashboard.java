@@ -19,8 +19,6 @@ public final class Dashboard extends Activity {
     private static final int REQUEST_BLUETOOTH_STATUS = 72;
     private ConnectionHome connectionHome;
     private Button bluetoothStatus;
-    private Button signalPermission;
-    private Button notificationAccess;
 
     private String updateButtonTitle() {
         try {
@@ -31,13 +29,6 @@ public final class Dashboard extends Activity {
         }
     }
 
-    private void refreshNotificationAccess() {
-        if (notificationAccess == null) return;
-        android.app.NotificationManager manager = getSystemService(android.app.NotificationManager.class);
-        android.content.ComponentName listener = new android.content.ComponentName(this, NowPlayingService.class);
-        boolean granted = manager != null && manager.isNotificationListenerAccessGranted(listener);
-        notificationAccess.setVisibility(granted ? View.GONE : View.VISIBLE);
-    }
 
     public static final class SignalPermission extends Activity {
         @Override protected void onCreate(Bundle state) {
@@ -120,7 +111,7 @@ public final class Dashboard extends Activity {
             return;
         }
 
-        if (getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
+        if (!getSharedPreferences("projection",0).getBoolean("aa",false) && getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null) != null
                 && getSharedPreferences("wireless", MODE_PRIVATE).getBoolean("enabled", false)
                 && !WifiLinkService.Companion.getActive()
                 && checkSelfPermission(Build.VERSION.SDK_INT >= 33
@@ -174,11 +165,6 @@ public final class Dashboard extends Activity {
         return button;
     }
 
-    private void permissions(String pkg) {
-        startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                android.net.Uri.parse("package:" + pkg)));
-    }
-
     private void showStartScreen(boolean emulator) {
         LinearLayout layout = new LinearLayout(this);
         layout.setBackgroundColor(0xff09131c);
@@ -188,6 +174,8 @@ public final class Dashboard extends Activity {
         layout.setPadding(wide ? 0 : dp(12), dp(8), dp(14), dp(12));
         layout.setBaselineAligned(false);
         connectionHome = new ConnectionHome(this, false);
+        boolean aa=getSharedPreferences("projection",0).getBoolean("aa",false);
+        if(aa||emulator)connectionHome.setVisibility(View.GONE);
         layout.addView(connectionHome, wide ? new LinearLayout.LayoutParams(0, -1, 1.32f)
                 : new LinearLayout.LayoutParams(-1, -2));
         if (!wide) connectionHome.setFillViewport(false);
@@ -204,24 +192,38 @@ public final class Dashboard extends Activity {
         actions.setGravity(wide ? Gravity.CENTER_VERTICAL : Gravity.TOP);
         actions.setPadding(dp(14), dp(14), dp(14), dp(14));
         controls.addView(actions);
-        actions.addView(caption("Управление и доступ", 18, 0xffabe0ff, true));
-        signalPermission = action(actions, "Разрешить доступ к SIM-картам", false,
-                view -> startActivity(new Intent(this, SignalPermission.class)));
+        if(!emulator){
+            action(actions,"Режим · "+(aa?"Android Auto":"CarbitLink"),false,v->
+                new android.app.AlertDialog.Builder(this).setTitle("Режим подключения")
+                .setSingleChoiceItems(new String[]{"CarbitLink","Android Auto"},aa?1:0,(d,i)->{
+                    d.dismiss();
+                    if(aa==(i==1))return;
+                    if(i==1){
+                        getSharedPreferences("wireless",0).edit().putBoolean("enabled",false).apply();
+                        stopService(new Intent(this,WifiLinkService.class));
+                        stopService(new Intent(this,UsbLinkService.class));
+                    }
+                    getSharedPreferences("projection",0).edit().putBoolean("aa",i==1).apply();
+                    recreate();
+                }).show());
+            if(aa){
+                actions.addView(caption("Подключите телефон к совместимой магнитоле по USB или выполните сопряжение по Bluetooth. Завершите настройку Android Auto на телефоне.",16,0xffabe0ff,false));
+                action(actions,"Настроить Android Auto",false,v->{
+                    try{startActivity(new Intent("com.google.android.projection.gearhead.SETTINGS").setPackage("com.google.android.projection.gearhead"));}
+                    catch(android.content.ActivityNotFoundException | SecurityException e){
+                        startActivity(new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS));
+                    }
+                });
+            }
+            action(actions,"Эмулятор",false,v->startActivity(new Intent(this,CarPreviewActivity.class)));
+        }
         action(actions, updateButtonTitle(), false, view -> Updates.INSTANCE.check(this, true));
-        action(actions, "Разрешения CarLink", false, view -> permissions(getPackageName()));
 
         if (getSharedPreferences("weather_widget", 0).contains("id")) {
             new android.appwidget.AppWidgetHost(this, 7702).deleteHost();
             getSharedPreferences("weather_widget", 0).edit().clear().apply();
         }
-        action(actions, "Разрешить геолокацию CarLink", false, view ->
-                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION}, 74));
-        action(actions, "Разрешения навигатора", false, view -> permissions(mapPackage(this)));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            bluetoothStatus = action(actions, "Разрешить Bluetooth", false, view -> requestPermissions(
-                    new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS));
-        }
+        if(!aa && !emulator){
         android.content.SharedPreferences prefsCar = getSharedPreferences("wireless", MODE_PRIVATE);
         action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
             String target = prefsCar.getString("address", null);
@@ -264,13 +266,11 @@ public final class Dashboard extends Activity {
                     ((Button)v).setText("Поиск ГУ · " + seconds[index] + " с");
                 }).show();
         });
-        notificationAccess = action(actions, "Доступ к уведомлениям", false, view ->
-                startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        }
         if (emulator) action(actions, "Отключить эмулятор", true, view -> {
             stopService(new Intent(this, EmulatorLinkService.class));
             finish();
         });
-        refreshNotificationAccess();
         if (wide) {
             setContentView(layout);
         } else {
@@ -283,18 +283,6 @@ public final class Dashboard extends Activity {
         Updates.INSTANCE.check(this, false);
     }
 
-    @Override protected void onResume() {
-        super.onResume();
-        refreshNotificationAccess();
-        if (signalPermission != null) {
-            signalPermission.setVisibility(checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
-                    == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);
-        }
-        if (bluetoothStatus != null && Build.VERSION.SDK_INT >= 31) {
-            bluetoothStatus.setVisibility(checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                    == PackageManager.PERMISSION_GRANTED ? View.GONE : View.VISIBLE);
-        }
-    }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -302,10 +290,7 @@ public final class Dashboard extends Activity {
             connectionHome.permissionResult(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
         }
         if (requestCode == REQUEST_EMULATOR_LOCATION) startEmulator();
-        if (requestCode == REQUEST_BLUETOOTH_STATUS && bluetoothStatus != null
-                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
-            bluetoothStatus.setVisibility(View.GONE);
-        }
+        if(requestCode==REQUEST_BLUETOOTH_STATUS && bluetoothStatus!=null && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED) bluetoothStatus.performClick();
     }
 
     static View createPanel(Context context) {
