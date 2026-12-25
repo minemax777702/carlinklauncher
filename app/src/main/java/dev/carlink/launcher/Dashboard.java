@@ -121,102 +121,6 @@ public final class Dashboard extends Activity {
         }
     }
 
-    private void negotiateAutoTls(java.io.DataInputStream input, java.io.DataOutputStream output)
-            throws java.io.IOException, java.security.GeneralSecurityException {
-        javax.net.ssl.SSLContext context;
-        try{
-            context=dev.caraalink.aa.AaIdentity.INSTANCE.load(this).getSslContextLeafOnly();
-        }catch(Exception e){throw new java.security.GeneralSecurityException(e);}
-        javax.net.ssl.SSLEngine engine=context.createSSLEngine();
-        engine.setUseClientMode(true);
-        engine.setEnabledProtocols(new String[]{"TLSv1.2"});
-        java.nio.ByteBuffer incoming=java.nio.ByteBuffer.allocate(65536);
-        java.nio.ByteBuffer outgoing=java.nio.ByteBuffer.allocate(65536);
-        java.nio.ByteBuffer plain=java.nio.ByteBuffer.allocate(32768);
-        java.nio.ByteBuffer empty=java.nio.ByteBuffer.allocate(0);
-        engine.beginHandshake();
-        long deadline=android.os.SystemClock.elapsedRealtime()+10000;
-        boolean read=true;
-        for(int step=0;step<128 && android.os.SystemClock.elapsedRealtime()<deadline;step++){
-            javax.net.ssl.SSLEngineResult result;
-            switch(engine.getHandshakeStatus()){
-                case NEED_TASK:
-                    Runnable task;
-                    while((task=engine.getDelegatedTask())!=null)task.run();
-                    continue;
-                case NEED_WRAP:
-                    outgoing.clear();
-                    result=engine.wrap(empty,outgoing);
-                    int length=outgoing.position();
-                    if(length>65533)throw new java.io.IOException("Oversized handshake");
-                    if(length>0){
-                        output.writeShort(3);
-                        output.writeShort(length+2);
-                        output.writeShort(3);
-                        output.write(outgoing.array(),0,length);
-                        output.flush();
-                    }
-                    break;
-                case NEED_UNWRAP:
-                    if(read || incoming.position()==0){
-                        int header=input.readUnsignedShort();
-                        int size=input.readUnsignedShort();
-                        if(header!=3 || size<=2 || size-2>incoming.remaining() || input.readUnsignedShort()!=3)
-                            throw new java.io.IOException("Invalid AAP TLS frame");
-                        input.readFully(incoming.array(),incoming.position(),size-2);
-                        incoming.position(incoming.position()+size-2);
-                    }
-                    incoming.flip();
-                    plain.clear();
-                    result=engine.unwrap(incoming,plain);
-                    incoming.compact();
-                    read=result.getStatus()==javax.net.ssl.SSLEngineResult.Status.BUFFER_UNDERFLOW;
-                    if(read)continue;
-                    break;
-                default:
-                    throw new javax.net.ssl.SSLException("Unexpected handshake state");
-            }
-            if(result.getStatus()!=javax.net.ssl.SSLEngineResult.Status.OK)
-                throw new javax.net.ssl.SSLException("TLS handshake stopped");
-            if(result.getHandshakeStatus()==javax.net.ssl.SSLEngineResult.HandshakeStatus.FINISHED)return;
-        }
-        throw new java.net.SocketTimeoutException();
-    }
-
-    private String checkAutoVersion(){
-        try(java.net.Socket socket=new java.net.Socket()){
-            socket.connect(new java.net.InetSocketAddress("127.0.0.1",5277),1500);
-            socket.setSoTimeout(3000);
-            java.io.DataOutputStream out=new java.io.DataOutputStream(socket.getOutputStream());
-            java.io.DataInputStream in=new java.io.DataInputStream(socket.getInputStream());
-            out.write(dev.caraalink.aa.AaFraming.INSTANCE.versionRequest(1,6));
-            out.flush();
-            int channel=in.readUnsignedByte();
-            int flags=in.readUnsignedByte();
-            int size=in.readUnsignedShort();
-            if(channel!=0 || flags!=3 || size!=8 || in.readUnsignedShort()!=2)
-                return "Неожиданный ответ сервера ГУ. Проверьте версию Android Auto.";
-            int major=in.readUnsignedShort();
-            int minor=in.readUnsignedShort();
-            int status=in.readUnsignedShort();
-            if(status!=0)return "Сервер отклонил версию протокола. Код: "+status;
-            try{
-                negotiateAutoTls(in,out);
-            }catch(javax.net.ssl.SSLException | java.security.GeneralSecurityException error){
-                return "Ошибка TLS · "+error.getClass().getSimpleName();
-            }
-            out.write(new byte[]{0,3,0,4,0,4,8,0});
-            out.flush();
-            return "Сервер готов · AAP "+major+"."+minor;
-        }catch(java.net.ConnectException e){
-            return "Запустите сервер ГУ в Android Auto и повторите проверку.";
-        }catch(java.net.SocketTimeoutException e){
-            return "Сервер не ответил вовремя. Перезапустите сервер ГУ.";
-        }catch(java.io.IOException | SecurityException e){
-            return "Соединение прервано. Отключите другие клиенты Android Auto и повторите проверку.";
-        }
-    }
-
     private void startEmulator() {
         startForegroundService(new Intent(this, EmulatorLinkService.class));
     }
@@ -316,20 +220,6 @@ public final class Dashboard extends Activity {
                     catch(android.content.ActivityNotFoundException | SecurityException ex){
                         startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
                     }
-                });
-                TextView result=caption("",14,0xffabe0ff,false);
-                result.setVisibility(View.GONE); actions.addView(result);
-                action(actions,"Проверить сервер",false,v->{
-                    v.setEnabled(false);
-                    result.setVisibility(View.VISIBLE); result.setText("Проверяем сервер…");
-                    new Thread(()->{
-                        String message=checkAutoVersion();
-                        runOnUiThread(()->{
-                            if(isDestroyed()||isFinishing())return;
-                            v.setEnabled(true);
-                            result.setText(message);
-                        });
-                    },"CarLink-AAP").start();
                 });
             }
             action(actions,"Эмулятор",false,v->startActivity(new Intent(this,aa ? dev.caraalink.aa.AaPreviewActivity.class : CarPreviewActivity.class)));
