@@ -1187,8 +1187,26 @@ internal class MapsCheck(private val ctx:Context){
             key(menu,"Указать адрес"){addressOnly=true;showKeyboard(true);redrawChoices()}
         }
         if(navigate!=null && read(content,"isLoading")==true)note("Построение маршрута…")
-        if(content is androidx.car.app.model.MessageTemplate || grid){
-            cancelMapTimeout();loader.visibility=View.GONE
+        if(!mapScreen){
+            waitingForFirstFrame=false
+            cancelMapTimeout()
+            cancelSurfaceRecovery()
+            loader.visibility=View.GONE
+            status.visibility=View.GONE
+        }
+        if(content.javaClass.simpleName=="SignInTemplate"){
+            note(read(content,"getInstructions"))
+            note(read(content,"getAdditionalText"))
+            val method=read(content,"getSignInMethod")
+            when(method?.javaClass?.simpleName){
+                "PinSignInMethod"->note(read(method,"getPin"))
+                "ProviderSignInMethod"->(read(method,"getAction") as? Action)?.let{action(it,menu)}
+                else->note("Для продолжения авторизации откройте приложение на смартфоне")
+            }
+        }
+        if(content.javaClass.simpleName=="MediaPlaybackTemplate"){
+            note(read(read(content,"getHeader"),"getTitle"))
+            note(read(content,"getTitle"))
         }
         fun choose(key:String,value:Int,action:(OnDoneCallback)->Unit){
             val change=providerChoices.begin(key,value)
