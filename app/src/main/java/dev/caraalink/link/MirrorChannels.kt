@@ -86,7 +86,6 @@ interface MirrorHost {
 }
 
 private fun req(type: Int, body: ByteArray?): ByteArray {
-    dev.carlink.launcher.HuTrace.packet("MIRROR_TX",type,body?.size ?: 0)
     val len = body?.size ?: 0
     return ByteBuffer.allocate(8 + len).order(ByteOrder.LITTLE_ENDIAN)
         .putShort(type.toShort()).putShort(len.toShort()).putInt(0)
@@ -119,12 +118,10 @@ class MirrorControlChannel(
     private val framers = java.util.concurrent.ConcurrentHashMap<Int, ReqFramer>()
 
     override fun onOpen(stream: MirrorStream) {
-        dev.carlink.launcher.HuTrace.packet("MirrorChannels_Open",stream.localId,0)
         framers[stream.localId] = ReqFramer()
     }
 
     override fun onClose(stream: MirrorStream) {
-        dev.carlink.launcher.HuTrace.packet("MirrorChannels_Close",stream.localId,0)
         framers.remove(stream.localId)
         host.onTouchCancel()
     }
@@ -135,7 +132,6 @@ class MirrorControlChannel(
     }
 
     private fun handle(stream: MirrorStream, type: Int, body: ByteArray) {
-        dev.carlink.launcher.HuTrace.mirror(type, body)
         if (type != REQ_SCREEN_EVENT && type != REQ_HEARTBEAT) {
             logger.log("MIRROR ctrl 0x%04X len=%d".format(type, body.size))
         }
@@ -197,21 +193,18 @@ class MirrorDataChannel(
     private val framers = java.util.concurrent.ConcurrentHashMap<Int, ReqFramer>()
 
     override fun onOpen(stream: MirrorStream) {
-        dev.carlink.launcher.HuTrace.packet("MirrorChannels_Open",stream.localId,0)
         framers[stream.localId] = ReqFramer()
         logger.log("MIRROR data stream open (local ${stream.localId})")
         host.onDataStreamOpen(stream)
     }
 
     override fun onClose(stream: MirrorStream) {
-        dev.carlink.launcher.HuTrace.packet("MirrorChannels_Close",stream.localId,0)
         framers.remove(stream.localId)
         host.onDataStreamClosed(stream)
     }
 
     override fun onData(stream: MirrorStream, data: ByteArray) {
         framers.getOrPut(stream.localId) { ReqFramer() }.feed(data) { type, _ ->
-            dev.carlink.launcher.HuTrace.packet("VIDEO_RX",type,0)
             if (type == REQ_DATA_NEXT) host.onFrameRequested(stream) else stream.write(req(0x7F02, null))
         }
     }
