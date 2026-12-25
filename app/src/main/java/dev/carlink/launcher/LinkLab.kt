@@ -11,6 +11,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 internal object LinkProbe {
+    @Volatile var lastPcm = 0L
+    @Volatile var pcmSource: PxcChannel? = null
+    @Volatile var pcmStatus = "Wi-Fi Audio выключен"
     @Volatile var channel: PxcChannel? = null
     @Volatile var denied=false
     @Volatile var ack: CountDownLatch? = null
@@ -149,6 +152,10 @@ class WifiAudio : Service() {
             }
             val sent = !LinkProbe.denied && LinkProbe.channel === p &&
                 p.sendP2C(0x60000030, data)
+            if (sent) {
+                LinkProbe.pcmSource = p
+                LinkProbe.lastPcm = SystemClock.elapsedRealtime()
+            }
             if (sent) {
                 if (failures >= 10) HuTrace.note("PCM: отправка возобновлена")
                 failures = 0
@@ -293,6 +300,7 @@ class WifiAudio : Service() {
                     val latch = CountDownLatch(1)
                     var recorder: AudioRecord? = null
                     try {
+                        LinkProbe.pcmStatus = "Wi-Fi: согласование"
                         LinkProbe.denied=false
                         LinkProbe.ack = latch
                         val packetBytes = 3840
@@ -314,6 +322,7 @@ class WifiAudio : Service() {
                         audio.startRecording()
                         LinkProbe.record("Захват MEDIA запущен")
                         HuTrace.note("PCM rate=${audio.sampleRate} channels=${audio.channelCount} encoding=${audio.audioFormat} force=$force")
+                        LinkProbe.pcmStatus = "Wi-Fi: нет отправки PCM"
                         streamPcm(audio, p, packetBytes, limit)
                     } catch (e: Exception) {
                         LinkProbe.record("Аудио: ${e.javaClass.simpleName}")
@@ -335,6 +344,7 @@ class WifiAudio : Service() {
                         }
                         if (LinkProbe.channel === current || closing ||
                             soundPrefs.getInt("audioRoute", 0) != 2) break
+                        LinkProbe.pcmStatus = "Wi-Fi: ожидание ГУ"
                         HuTrace.note("PCM: ожидание нового канала ГУ до 120 с")
                         val deadline = SystemClock.elapsedRealtime() + 120_000L
                         while (!closing && SystemClock.elapsedRealtime() < deadline &&
@@ -354,6 +364,8 @@ class WifiAudio : Service() {
                 } catch (e: Exception) {
                     LinkProbe.record("PCM: ${e.javaClass.simpleName}")
                 } finally {
+                    LinkProbe.pcmSource = null
+                    LinkProbe.pcmStatus = "Wi-Fi Audio выключен"
                     stopSelf()
                 }
             }, "CarLinkPCM").apply { start() }

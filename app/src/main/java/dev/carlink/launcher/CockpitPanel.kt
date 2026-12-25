@@ -1045,6 +1045,37 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
                 row = option(sound, caption(), "settings") { change(1) }
                 row.setOnLongClickListener { change(-1); true }
             }
+            val indicator = android.widget.TextView(context).apply {
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 15f
+                setPadding(16, 12, 16, 12)
+            }
+            sound.addView(indicator)
+            val manager = context.getSystemService(android.media.AudioManager::class.java)
+            val refresh = object : Runnable {
+                override fun run() {
+                    if (!indicator.isAttachedToWindow) return
+                    if (indicator.isShown) {
+                        val source = LinkProbe.pcmSource
+                        val sending = source != null && source === LinkProbe.channel &&
+                            android.os.SystemClock.elapsedRealtime() - LinkProbe.lastPcm in 0L..1000L
+                        val wifi = if (sending) "Wi-Fi: отправка PCM" else LinkProbe.pcmStatus
+                        val bt = runCatching {
+                            if (manager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
+                                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            }) "A2DP доступен" else "A2DP недоступен"
+                        }.getOrDefault("A2DP неизвестен")
+                        val label = "$wifi  ·  $bt"
+                        if (indicator.text.toString() != label) indicator.text = label
+                    }
+                    indicator.postDelayed(this, 1000L)
+                }
+            }
+            indicator.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: android.view.View) { v.post(refresh) }
+                override fun onViewDetachedFromWindow(v: android.view.View) { v.removeCallbacks(refresh) }
+            })
+            if (indicator.isAttachedToWindow) indicator.post(refresh)
             val modes = listOf("Обычный", "Bluetooth · остановить Wi-Fi Audio", "Wi-Fi · запросить захват на телефоне")
             val rows = mutableListOf<TextView>()
             fun selectRoute(mode: Int) {
