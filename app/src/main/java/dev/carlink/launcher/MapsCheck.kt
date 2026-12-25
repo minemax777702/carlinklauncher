@@ -126,6 +126,7 @@ internal class MapsCheck(private val ctx:Context){
         val present=currentLocation
         if(present==null || location.elapsedRealtimeNanos>=present.elapsedRealtimeNanos){
             currentLocation=android.location.Location(location)
+            acceptSpeed(location)
         }
     }
     private fun startPhoneLocation(){
@@ -348,6 +349,44 @@ internal class MapsCheck(private val ctx:Context){
         }
     })
     private var touching=false
+    private var moving=false
+    private var hiddenForMotion=false
+    private fun displayControls(){
+        val state=if(hiddenForMotion && !keyboardOpen && !fullPage)View.INVISIBLE else View.VISIBLE
+        if(!fullPage){
+            controls.visibility=state
+            topControls.visibility=state
+        }
+        requestMapAreas()
+    }
+    private val hideControls=Runnable{
+        if(moving && !touching){
+            hiddenForMotion=true
+            displayControls()
+        }
+    }
+    private fun revealControls(){
+        handler.removeCallbacks(hideControls)
+        hiddenForMotion=false
+        displayControls()
+        if(moving && !touching)handler.postDelayed(hideControls,5000L)
+    }
+    private val staleSpeed=Runnable{
+        moving=false
+        revealControls()
+    }
+    private fun acceptSpeed(fix:android.location.Location){
+        if(!fix.hasSpeed() || !fix.speed.isFinite())return
+        val age=(android.os.SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos)/1000000L
+        if(age !in 0L..9999L)return
+        handler.removeCallbacks(staleSpeed)
+        handler.postDelayed(staleSpeed,10000L-age)
+        val next=fix.speed*3.6f >= (if(moving)2f else 5f)
+        if(next!=moving){
+            moving=next
+            revealControls()
+        }
+    }
     private var pending:TemplateWrapper?=null
     private var renderedTemplate:TemplateWrapper?=null
     private val providerChoices=ProviderChoices()
@@ -367,11 +406,13 @@ internal class MapsCheck(private val ctx:Context){
         override fun dispatchTouchEvent(ev:MotionEvent):Boolean{
             if(ev.actionMasked==MotionEvent.ACTION_DOWN){
                 touching=true
+                revealControls()
                 handler.removeCallbacks(flush)
             }
             val handled=super.dispatchTouchEvent(ev)
             if(ev.actionMasked==MotionEvent.ACTION_UP || ev.actionMasked==MotionEvent.ACTION_CANCEL){
                 touching=false
+                revealControls()
                 handler.postDelayed(flush,100)
             }
             return handled
@@ -1638,6 +1679,7 @@ internal class MapsCheck(private val ctx:Context){
             controls.visibility=View.VISIBLE
             topControls.visibility=View.VISIBLE
             arrangeMapActions()
+            displayControls()
         }
         scroll.visibility=if(menu.childCount>0)View.VISIBLE else View.GONE
         if(collapsedMenu)scroll.background=tile(Color.TRANSPARENT,24)
@@ -1685,6 +1727,10 @@ internal class MapsCheck(private val ctx:Context){
         handler.removeCallbacks(resultRefresh);handler.removeCallbacks(resultRefreshLate)
         handler.removeCallbacks(clearSearchWaiting)
         stopPhoneLocation()
+        handler.removeCallbacks(hideControls)
+        handler.removeCallbacks(staleSpeed)
+        moving=false
+        hiddenForMotion=false
         handler.removeCallbacks(updateDetails)
         locationDetails.visibility=View.GONE
         providerLocation=null
@@ -1813,7 +1859,7 @@ internal class MapsCheck(private val ctx:Context){
                                     var left=0
                                     if(!fullPage && scroll.visibility==View.VISIBLE && menu.childCount>0 && !collapsedMenu)left=maxOf(left,scroll.right)
                                     if(!compactMap && routeCard.visibility==View.VISIBLE)left=maxOf(left,routeCard.right)
-                                    val right=if(!fullPage && controls.childCount>0 && controlsView!=null && controlsView.left>0)controlsView.left else pw
+                                    val right=if(!fullPage && controls.visibility==View.VISIBLE && controls.childCount>0 && controlsView!=null && controlsView.left>0)controlsView.left else pw
                                     val top=if(compactMap && routeCard.visibility==View.VISIBLE)routeCard.bottom else 0
                                     val bottom=when{
                                         keyboardOpen && keyboard.top>0->keyboard.top
