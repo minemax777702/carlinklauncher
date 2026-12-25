@@ -1235,7 +1235,17 @@ internal class MapsCheck(private val ctx:Context){
                     field.setOnEditorActionListener{_,_,_->submit();true}
                     key(menu,"Продолжить"){submit()}
                 }
-                "QRCodeSignInMethod"->note("Для безопасной авторизации откройте приложение на смартфоне")
+                "QRCodeSignInMethod"->{
+                    val uri=read(method,"getUri") as? android.net.Uri
+                    val bitmap=runCatching{
+                        val matrix=com.google.zxing.qrcode.QRCodeWriter().encode(requireNotNull(uri).toString(),com.google.zxing.BarcodeFormat.QR_CODE,320,320)
+                        Bitmap.createBitmap(IntArray(320*320){index->if(matrix[index%320,index/320])Color.BLACK else Color.WHITE},320,320,Bitmap.Config.ARGB_8888)
+                    }.getOrNull()
+                    if(bitmap!=null){
+                        menu.addView(ImageView(ctx).apply{setImageBitmap(bitmap);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="QR-код авторизации"},LinearLayout.LayoutParams(-1,mp(240)))
+                        note("Отсканируйте QR-код смартфоном")
+                    }else note("QR-код недоступен")
+                }
                 "PinSignInMethod"->note(read(method,"getPin"))
                 "ProviderSignInMethod"->(read(method,"getAction") as? Action)?.let{action(it,menu)}
                 else->note("Для продолжения авторизации откройте приложение на смартфоне")
@@ -1503,6 +1513,24 @@ internal class MapsCheck(private val ctx:Context){
             val target=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
             menu.addView(target)
             val owner=connection
+            val visibility=read(section,"getOnItemVisibilityChangedDelegate") as? androidx.car.app.model.OnItemVisibilityChangedDelegate
+            val sectionViews=mutableListOf<Pair<Int,View>>()
+            var lastRange:Pair<Int,Int>?=null
+            visibleLists.add{
+                if(target.parent===menu && visibility!=null){
+                    val bounds=Rect()
+                    val visible=sectionViews.filter{(_,view)->view.isShown && view.getGlobalVisibleRect(bounds)}
+                    if(visible.isNotEmpty()){
+                        val range=visible.first().first to (visible.last().first+1)
+                        if(range!=lastRange){
+                            runCatching{visibility.sendItemVisibilityChanged(range.first,range.second,object:OnDoneCallback{
+                                override fun onSuccess(response:Bundleable?){}
+                                override fun onFailure(response:Bundleable){handler.post{if(lastRange==range)lastRange=null}}
+                            })}.onSuccess{lastRange=range}
+                        }
+                    }
+                }
+            }
             var selected=(read(section,"getInitialSelectedIndex") as? Int) ?: -1
             val selection=read(section,"isSelectionGroup")==true
             fun load(start:Int){
@@ -1514,6 +1542,7 @@ internal class MapsCheck(private val ctx:Context){
                             if(connection!==owner || target.parent!==menu)return@post
                             val items=runCatching{response?.get() as? List<*>}.getOrNull() ?: return@post
                             items.forEachIndexed{offset,item->
+                                val before=target.childCount
                                 when(item){
                                     is Row->{
                                         val title=(listOf(item.title)+item.texts).joinToString("\n"){rowText(it)}
@@ -1529,7 +1558,9 @@ internal class MapsCheck(private val ctx:Context){
                                         item.onClickDelegate?.sendClick(actionDone("Пункт меню",onAccepted={refreshResults()}))
                                     }.isEnabled=item.onClickDelegate!=null
                                 }
+                                if(target.childCount>before)sectionViews.add(start+offset to target.getChildAt(before))
                             }
+                            target.post{reportVisibleItems()}
                             if(end+1<delegate.size)key(target,"Показать ещё"){
                                 target.removeViewAt(target.childCount-1)
                                 load(end+1)
