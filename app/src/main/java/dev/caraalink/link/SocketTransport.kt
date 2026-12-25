@@ -115,6 +115,7 @@ class SocketTransport(
 
     inner class SocketStream(override val localId: Int, val socket: Socket) : MirrorStream {
         private val queue = java.util.concurrent.ArrayBlockingQueue<Packet>(48)
+        private val capacity = java.lang.Object()
         private var pendingBytes = 0
         @Volatile private var startedWrite = 0L
         @Volatile override var closed = false
@@ -150,8 +151,9 @@ class SocketTransport(
                     paceWrite(next)
                     if (closed) break
                     out.write(next.bytes)
-                    synchronized(this@SocketStream) {
+                    synchronized(capacity) {
                         pendingBytes -= next.bytes.size
+                        capacity.notifyAll()
                     }
                     startedWrite = 0L
                 }
@@ -167,11 +169,37 @@ class SocketTransport(
 
         @Synchronized internal fun enqueue(data: ByteArray, interval: Long, pull: Boolean) {
             if (closed) return
-            if (data.size > 8 * 1024 * 1024 || pendingBytes + data.size > 16 * 1024 * 1024 || !queue.offer(Packet(data, interval, pull))) {
+            if (data.size > 8 * 1024 * 1024) {
+                dev.carlink.launcher.HuTrace.note("TCP oversized id=$localId bytes=${data.size}")
                 close()
                 return
             }
-            pendingBytes += data.size
+            synchronized(capacity) {
+                val limit = System.nanoTime() + 750_000_000L
+                var delayed = false
+                while (pendingBytes + data.size > 16 * 1024 * 1024 || queue.remainingCapacity() == 0) {
+                    if (!delayed) {
+                        delayed = true
+                        dev.carlink.launcher.HuTrace.note("TCP pressure id=$localId port=${socket.localPort} packets=${queue.size} bytes=$pendingBytes")
+                    }
+                    val remaining = limit - System.nanoTime()
+                    if (remaining <= 0L) {
+                        dev.carlink.launcher.HuTrace.note("TCP stalled 750ms id=$localId bytes=$pendingBytes")
+                        close()
+                        return
+                    }
+                    try {
+                        java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(capacity, remaining)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        close()
+                        return
+                    }
+                }
+                if (delayed) dev.carlink.launcher.HuTrace.note("TCP recovered id=$localId")
+                queue.add(Packet(data, interval, pull))
+                pendingBytes += data.size
+            }
         }
 
         override fun backlogAgeMs() = maxOf(queue.peek()?.ageMs() ?: 0L, startedWrite.let { if (it == 0L) 0L else (System.nanoTime() - it) / 1_000_000 })
