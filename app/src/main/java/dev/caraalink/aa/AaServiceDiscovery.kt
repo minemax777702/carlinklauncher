@@ -218,6 +218,7 @@ object AaServiceDiscovery {
             .build()
 
         val inputSource = AaProtobuf.Writer()
+            .int(1, 4).int(1, 85).int(1, 87).int(1, 88).int(1, 126).int(1, 127)
             .message(2, touchscreen)                 // touchscreen (repeated)
             .build()
 
