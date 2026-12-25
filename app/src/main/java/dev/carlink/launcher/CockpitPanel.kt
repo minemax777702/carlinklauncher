@@ -1814,14 +1814,13 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
     }
 
     private fun mediaAction(action: Int) {
-        val session = controller ?: return
-        runCatching {
-            when (action) {
-                0 -> session.transportControls.skipToPrevious()
-                1 -> if (session.playbackState?.state == PlaybackState.STATE_PLAYING) session.transportControls.pause() else session.transportControls.play()
-                2 -> session.transportControls.skipToNext()
-            }
+        val key = when (action) {
+            0 -> 88
+            1 -> 85
+            2 -> 87
+            else -> return
         }
+        MusicKeys.send(context, key, controller ?: mediaConnection.controller)
     }
 
     override fun onAttachedToWindow() {
@@ -1880,3 +1879,32 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
 }
 
 /** The independent display takes priority over a phone preview. */
+
+internal object MusicKeys {
+    fun send(context: android.content.Context, key: Int, fallback: android.media.session.MediaController? = null) {
+        val target = runCatching {
+            context.getSystemService(android.media.session.MediaSessionManager::class.java)
+                .getActiveSessions(android.content.ComponentName(context, NowPlayingService::class.java))
+                .firstOrNull { it.packageName == MusicAccess.MUSIC && it.playbackState != null }
+        }.getOrNull() ?: fallback?.takeIf { it.packageName == MusicAccess.MUSIC }
+        if (target == null) {
+            HuTrace.note("Нет сессии Яндекс Музыки: $key")
+            return
+        }
+        runCatching {
+            val controls = target.transportControls
+            when (key) {
+                87 -> controls.skipToNext()
+                88 -> controls.skipToPrevious()
+                126 -> controls.play()
+                127 -> controls.pause()
+                85 -> when (target.playbackState?.state) {
+                    3, 6, 8 -> controls.pause()
+                    else -> controls.play()
+                }
+                else -> return
+            }
+            HuTrace.note("Яндекс Музыка: команда $key")
+        }.onFailure { HuTrace.note("Ошибка медиакоманды $key") }
+    }
+}
