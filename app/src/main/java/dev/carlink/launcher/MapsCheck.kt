@@ -7,6 +7,8 @@ import androidx.car.app.model.Distance
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.TravelEstimate
+import androidx.car.app.navigation.model.LaneDirection
+import androidx.car.app.navigation.model.Maneuver
 import androidx.car.app.navigation.model.Trip
 import androidx.car.app.navigation.model.PanModeDelegate
 import androidx.car.app.model.Action
@@ -523,6 +525,61 @@ internal class MapsCheck(private val ctx:Context){
         background=tile(0xff103f9e.toInt(),20)
         minimumHeight=mp(68)
     }
+    private val nextTurn=TextView(ctx).apply{
+        visibility=View.GONE
+        gravity=Gravity.CENTER_VERTICAL
+        setTextColor(Color.WHITE)
+        background=tile(0xff183568.toInt(),14)
+        maxLines=1
+        ellipsize=android.text.TextUtils.TruncateAt.END
+    }
+    private val laneStrip=LinearLayout(ctx).apply{
+        visibility=View.GONE
+        background=tile(0xff162945.toInt(),14)
+    }
+    private var laneKey=""
+    private fun laneSymbol(shape:Int)=when(shape){
+        LaneDirection.SHAPE_STRAIGHT->"↑"
+        LaneDirection.SHAPE_SLIGHT_LEFT->"↖"
+        LaneDirection.SHAPE_SLIGHT_RIGHT->"↗"
+        LaneDirection.SHAPE_NORMAL_LEFT->"←"
+        LaneDirection.SHAPE_NORMAL_RIGHT->"→"
+        LaneDirection.SHAPE_SHARP_LEFT->"↙"
+        LaneDirection.SHAPE_SHARP_RIGHT->"↘"
+        LaneDirection.SHAPE_U_TURN_LEFT->"↶"
+        LaneDirection.SHAPE_U_TURN_RIGHT->"↷"
+        else->"?"
+    }
+    private fun showLaneStrip(lanes:List<androidx.car.app.navigation.model.Lane>){
+        laneStrip.visibility=if(lanes.isEmpty())View.GONE else View.VISIBLE
+        if(lanes.isEmpty())return
+        val width=routeCard.layoutParams.width.coerceAtLeast(1)
+        val key=width.toString()+":"+widgetUnit(22)+":"+lanes.joinToString("|"){lane->
+            lane.directions.joinToString(","){it.shape.toString()+":"+it.isRecommended}
+        }
+        if(key==laneKey)return
+        laneKey=key
+        laneStrip.removeAllViews()
+        val widest=lanes.maxOf{it.directions.size}.coerceAtLeast(1)
+        val size=minOf(widgetUnit(25),width*9/(10*lanes.size*widest)).coerceAtLeast(1)
+        for(lane in lanes){
+            val arrows=android.text.SpannableStringBuilder()
+            for(direction in lane.directions){
+                val start=arrows.length
+                arrows.append(laneSymbol(direction.shape))
+                val color=if(direction.isRecommended)0xff67f5bd.toInt() else 0xffb1bdd0.toInt()
+                arrows.setSpan(android.text.style.ForegroundColorSpan(color),start,arrows.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val cell=TextView(ctx).apply{
+                gravity=Gravity.CENTER
+                setSingleLine()
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,size.toFloat())
+                text=arrows
+                if(lane.directions.any{it.isRecommended})background=tile(0xff194b51.toInt(),10)
+            }
+            laneStrip.addView(cell,LinearLayout.LayoutParams(0,widgetUnit(40),1f))
+        }
+    }
     private val routeLanes=ImageView(ctx).apply{
         scaleType=ImageView.ScaleType.FIT_CENTER
         visibility=View.GONE
@@ -655,10 +712,41 @@ internal class MapsCheck(private val ctx:Context){
         val lanes=icon(step?.lanesImage ?: fallback?.lanesImage)
         routeLanes.setImageDrawable(lanes)
         routeLanes.visibility=if(lanes!=null)View.VISIBLE else View.GONE
+        val directions=step?.lanes.orEmpty().ifEmpty{fallback?.lanes.orEmpty()}
+        showLaneStrip(if(original && lanes==null)directions else emptyList())
+        val next=if(original && step!=null && info?.isLoading!=true)
+            info?.nextStep ?: routeTrip?.steps?.getOrNull(1)?.takeIf{step==tripStep}
+            else null
+        val nextIcon=icon(next?.maneuver?.icon)
+        val symbol=if(nextIcon!=null)"" else when(next?.maneuver?.type){
+            Maneuver.TYPE_TURN_NORMAL_LEFT->"←"
+            Maneuver.TYPE_TURN_NORMAL_RIGHT->"→"
+            Maneuver.TYPE_TURN_SLIGHT_LEFT->"↖"
+            Maneuver.TYPE_TURN_SLIGHT_RIGHT->"↗"
+            Maneuver.TYPE_TURN_SHARP_LEFT->"↙"
+            Maneuver.TYPE_TURN_SHARP_RIGHT->"↘"
+            Maneuver.TYPE_U_TURN_LEFT->"↶"
+            Maneuver.TYPE_U_TURN_RIGHT->"↷"
+            Maneuver.TYPE_STRAIGHT->"↑"
+            else->""
+        }
+        val instruction=next?.cue?.toString()?.trim().orEmpty().ifBlank{next?.road?.toString()?.trim().orEmpty()}
+        val showNext=next!=null && (nextIcon!=null || symbol.isNotEmpty() || instruction.isNotEmpty()) &&
+            routeManeuver.visibility==View.VISIBLE && panel.height>=widgetUnit(320)
+        nextTurn.visibility=if(showNext)View.VISIBLE else View.GONE
+        if(showNext){
+            val side=widgetUnit(24)
+            nextIcon?.setBounds(0,0,side,side)
+            nextTurn.setCompoundDrawables(nextIcon,null,null,null)
+            nextTurn.compoundDrawablePadding=widgetUnit(8)
+            nextTurn.setPadding(widgetUnit(10),widgetUnit(5),widgetUnit(10),widgetUnit(5))
+            nextTurn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,widgetUnit(17).toFloat())
+            nextTurn.text=listOf("Затем",symbol,instruction).filter{it.isNotBlank()}.joinToString(" ")
+        }
         val estimate=routeTrip?.destinationTravelEstimates?.lastOrNull() ?: nav.destinationTravelEstimate
         routeEstimate.text=formatEstimate(estimate)
         routeFooter.visibility=if(routeEstimate.text.isNotBlank())View.VISIBLE else View.GONE
-        routeCard.visibility=if(routeManeuver.visibility==View.VISIBLE || routeLanes.visibility==View.VISIBLE)View.VISIBLE else View.GONE
+        routeCard.visibility=if(routeManeuver.visibility==View.VISIBLE || routeLanes.visibility==View.VISIBLE || laneStrip.visibility==View.VISIBLE)View.VISIBLE else View.GONE
         requestMapAreas()
     }
     private val controls=LinearLayout(ctx).apply{orientation=LinearLayout.VERTICAL}
@@ -1048,6 +1136,8 @@ internal class MapsCheck(private val ctx:Context){
         panel.addView(topControls,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply{setMargins(0,mp(10),mp(10),0)})
         routeCard.addView(routeManeuver,LinearLayout.LayoutParams(-1,-2))
         routeCard.addView(routeLanes,LinearLayout.LayoutParams(-1,mp(48)).apply{topMargin=mp(4)})
+        routeCard.addView(laneStrip,LinearLayout.LayoutParams(-1,-2).apply{topMargin=mp(4)})
+        routeCard.addView(nextTurn,LinearLayout.LayoutParams(-1,-2).apply{topMargin=mp(4)})
         panel.addView(routeCard,FrameLayout.LayoutParams(300,-2,Gravity.TOP or Gravity.START).apply{setMargins(mp(10),mp(10),0,0)})
         routeFooter.addView(routeEstimate,LinearLayout.LayoutParams(0,-2,1f))
         panel.addView(routeFooter,FrameLayout.LayoutParams(300,-2,Gravity.BOTTOM or Gravity.START).apply{setMargins(mp(10),0,0,mp(10))})
