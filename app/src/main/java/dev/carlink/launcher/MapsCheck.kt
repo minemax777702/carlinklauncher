@@ -505,7 +505,7 @@ internal class MapsCheck(private val ctx:Context){
         val step=info?.currentStep ?: routeTrip?.steps?.firstOrNull()
         val distance=routeTrip?.stepTravelEstimates?.firstOrNull()?.remainingDistance ?: info?.currentDistance
         val cue=step?.cue?.toString()?.takeIf{it.isNotBlank()} ?: step?.road?.toString()
-        val maneuver=listOfNotNull(formatDistance(distance),cue?.let(RoutePresentation::localize)).joinToString("\n")
+        val maneuver=listOfNotNull(formatDistance(distance),if(providerNativeUi())cue else cue?.let(RoutePresentation::localize)).joinToString("\n")
         routeManeuver.text=maneuver
         val glyph=icon(step?.maneuver?.icon)
         routeManeuver.setCompoundDrawables(glyph,null,null,null)
@@ -615,6 +615,7 @@ internal class MapsCheck(private val ctx:Context){
     private var keyboardSymbols=false
     private var keyboardLatin=false
     private var gridMode=false
+    private var providerMapScreen=true
     private val keyboard=LinearLayout(ctx).apply{
         orientation=LinearLayout.VERTICAL
         setPadding(8,8,8,8)
@@ -673,7 +674,7 @@ internal class MapsCheck(private val ctx:Context){
         updateRouteCard()
         fitMapControls()
         requestMapAreas()
-        val width=(if(gridMode)panel.width-mp(75) else minOf(mp(400),(panel.width*(if(activeSearch!=null || addressOnly)0.73f else 0.52f)).toInt())).coerceAtLeast(1)
+        val width=(if(providerNativeUi() && !providerMapScreen)panel.width-mp(75) else if(gridMode)panel.width-mp(75) else minOf(mp(400),(panel.width*(if(activeSearch!=null || addressOnly)0.73f else 0.52f)).toInt())).coerceAtLeast(1)
         val current=scroll.layoutParams as FrameLayout.LayoutParams
         if(current.width!=width || current.bottomMargin!=keyboardHeight+mp(10)){
             scroll.layoutParams=FrameLayout.LayoutParams(width,-2,Gravity.TOP or Gravity.START).apply{
@@ -1016,12 +1017,18 @@ internal class MapsCheck(private val ctx:Context){
     private fun render(wrapper:TemplateWrapper){
         val t=wrapper.template
         val nativeUi=providerNativeUi()
+        fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
+        val tabContents=read(t,"getTabContents")
+        val content=read(tabContents,"getTemplate") ?: read(t,"getContentTemplate") ?: t
         renderedTemplate=wrapper
         android.util.Log.i("CarLinkMaps","Экран: "+t.javaClass.name)
         val previousType=lastScreenType
-        lastScreenType=t.javaClass
-        routeTemplate=t as? NavigationTemplate
-        val mapScreen=t.javaClass.simpleName in setOf("NavigationTemplate","MapTemplate","MapWithContentTemplate","PlaceListNavigationTemplate","RoutePreviewNavigationTemplate","PlaceListMapTemplate")
+        lastScreenType=if(nativeUi)content.javaClass else t.javaClass
+        routeTemplate=(content as? NavigationTemplate) ?: (t as? NavigationTemplate)
+        val mapTypes=setOf("NavigationTemplate","MapTemplate","MapWithContentTemplate","PlaceListNavigationTemplate","RoutePreviewNavigationTemplate","PlaceListMapTemplate")
+        val mapScreen=t.javaClass.simpleName in mapTypes || content.javaClass.simpleName in mapTypes
+        providerMapScreen=mapScreen
+        picture.visibility=if(!nativeUi || mapScreen)View.VISIBLE else View.INVISIBLE
         if(mapScreen && previousType!=null && previousType!=lastScreenType &&
             (activeNavigation || routeTemplate!=null || previousType==NavigationTemplate::class.java)){
             expectRouteFrame("смена шаблона навигации")
@@ -1039,12 +1046,9 @@ internal class MapsCheck(private val ctx:Context){
         findButton=null
 
         val previousScroll=if(previousType==lastScreenType)scroll.scrollY else 0
-        fun read(obj:Any?,method:String):Any?=runCatching{obj?.javaClass?.getMethod(method)?.invoke(obj)}.getOrNull()
         val seen=providerIdentitySet<Action>()
         val sourceSeen=providerIdentitySet<Any>()
-        val tabContents=read(t,"getTabContents")
-        val content=read(tabContents,"getTemplate") ?: read(t,"getContentTemplate") ?: t
-        val mapController=read(t,"getMapController")
+        val mapController=read(t,"getMapController") ?: read(content,"getMapController")
         val panDelegate=(read(mapController,"getPanModeDelegate") ?: read(t,"getPanModeDelegate")) as? PanModeDelegate
         if(panDelegate==null || previousType!=lastScreenType)panMode=false
         var hasBack=false
@@ -1174,7 +1178,7 @@ internal class MapsCheck(private val ctx:Context){
                 setPadding(mp(14),mp(11),mp(14),mp(11));setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,mp(17).toFloat())
             })
         }
-        if(content.javaClass.simpleName=="LongMessageTemplate"){
+        if(nativeUi || content.javaClass.simpleName=="LongMessageTemplate"){
             note(read(read(content,"getHeader"),"getTitle") ?: read(content,"getTitle"))
         }
         val providerMessage=read(content,"getMessage")
@@ -1382,7 +1386,7 @@ internal class MapsCheck(private val ctx:Context){
                 val requestInitial=query.isNotBlank() && search.itemList?.items.isNullOrEmpty()
                 searchDispatch.start(query,requestInitial)
                 if(requestInitial){
-                    scheduleAddresses()
+                    if(!nativeUi)scheduleAddresses()
                     handler.removeCallbacks(sendSearchChange)
                     handler.postDelayed(sendSearchChange,200)
                 }
@@ -1422,7 +1426,7 @@ internal class MapsCheck(private val ctx:Context){
                     searchDispatch.edit(query)
                     handler.removeCallbacks(sendSearchChange)
                     handler.postDelayed(sendSearchChange,180)
-                    scheduleAddresses()
+                    if(!nativeUi)scheduleAddresses()
                 }
                 override fun afterTextChanged(s:android.text.Editable?){}
             })
@@ -1451,7 +1455,10 @@ internal class MapsCheck(private val ctx:Context){
                 handler.removeCallbacks(clearSearchWaiting)
             }
             if(search?.itemList?.items.isNullOrEmpty() || searchDispatch.hasPendingChange()){
-                if(query.isBlank())note("Введите улицу и номер дома")
+                if(nativeUi){
+                    if(search?.isLoading==true || waitingForSearchResult)note("Поиск…")
+                    else note(search?.itemList?.noItemsMessage)
+                }else if(query.isBlank())note("Введите улицу и номер дома")
                 else if(addresses.isNotEmpty()){
                     note("Адреса · Android")
                     for(address in addresses)key(menu,address.label){
@@ -1690,7 +1697,7 @@ internal class MapsCheck(private val ctx:Context){
         locationDetails.visibility=View.GONE
         providerLocation=null
         currentLocation=null;visibleMapArea=null;cancelAddressSearch();addressOnly=false;navigateTo=null;searchSubmitAfter=0L;waitingForSearchResult=false
-        frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
+        frameCheckSerial++;awaitingRouteFrame=false;picture.alpha=1f;picture.visibility=View.VISIBLE;providerMapScreen=true;panMode=false;activeNavigation=false;routeTrip=null;routeTemplate=null;lastScreenType=null
         routeCard.visibility=View.GONE
         mapBadges.clear()
         visibleLists.clear();reportedRanges.clear()
