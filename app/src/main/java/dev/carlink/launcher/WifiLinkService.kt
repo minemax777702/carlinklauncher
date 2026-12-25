@@ -68,14 +68,23 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         active = true
         stopService(Intent(this, UsbLinkService::class.java))
         val address = intent?.getStringExtra("address")
+        if (intent?.getBooleanExtra("chooseAnother",false)==true && !streaming) {
+            selected=null
+            targetName=null
+            restartDiscovery()
+            return START_NOT_STICKY
+        }
         if (address != null) {
+            if(streaming || selected!=null) return START_NOT_STICKY
+            targetName=peers.firstOrNull{it.address.equals(address,true)}?.name?.takeIf{it.isNotBlank()} ?: address
             endSearch()
             bluetoothAbsent = false
             selected = address
             getSharedPreferences("wireless", MODE_PRIVATE).edit().putString("address", address).putBoolean("enabled", true).apply()
-            restartDiscovery()
+            if(link!=null && peers.any{it.address.equals(address,true)}) onPeers(peers) else restartDiscovery()
         } else if (link == null) {
-            selected = getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null)
+            selected = if(intent?.getBooleanExtra("manual",false)==true) null else getSharedPreferences("wireless", MODE_PRIVATE).getString("address", null)
+            targetName=selected
             restartDiscovery()
         }
         return START_NOT_STICKY
@@ -110,6 +119,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
         val target = selected ?: return
         if (connecting || session != null || peers.none { it.address.equals(target, true) }) return
         if (!wake.isHeld) wake.acquire()
+        targetName=peers.firstOrNull{it.address.equals(target,true)}?.name?.takeIf{it.isNotBlank()} ?: target
         connecting = true
         report("Подключение к ГУ")
         link?.connect(target)
@@ -203,6 +213,7 @@ class WifiLinkService : Service(), WirelessLink.Listener {
 
         endSearch()
         stopped = true
+        targetName=null
         active = false
         streaming = false
         status = "Отключено"
@@ -223,6 +234,8 @@ class WifiLinkService : Service(), WirelessLink.Listener {
 
     companion object {
         @Volatile internal var bluetoothAbsent = false
+        @Volatile var targetName:String?=null
+            private set
         @Volatile var active = false
             private set
         @Volatile var streaming = false
