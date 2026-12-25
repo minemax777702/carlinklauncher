@@ -545,6 +545,8 @@ class AaSessionProbe(
                 runCatching { channel.sendChannelSpecific(AaServiceDiscovery.CHANNEL_SENSOR, AaFraming.MSG_SENSOR_EVENT, batch) }
                     .onFailure { Unit }
             }
+            val bench = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                android.provider.Settings.Global.getInt(context.contentResolver, "carlink_bench", 0) == 1
             while ((running.get() || draining) && (everEstablished || index < config.maxMessages)) {
                 index++
                 if (System.currentTimeMillis() - lastPingSentAt > 5_000) {
@@ -727,7 +729,12 @@ class AaSessionProbe(
                         Unit
                         val response = AaProtobuf.Writer().int(1, 0).build() // status = STATUS_SUCCESS
                         channel.sendChannelSpecific(message.channelId, AaFraming.MSG_SENSOR_RESPONSE, response)
-                        if (sensorType == SENSOR_NIGHT_MODE) {
+                        if (bench && sensorType == 13L) {
+                            val status = AaProtobuf.Writer().int(1, 0).build()
+                            val batch = AaProtobuf.Writer().message(13, status).build()
+                            channel.sendChannelSpecific(message.channelId, AaFraming.MSG_SENSOR_EVENT, batch)
+                            android.util.Log.i("AaSessionProbe", "Bench: DrivingStatus UNRESTRICTED sent")
+                        } else if (sensorType == SENSOR_NIGHT_MODE) {
                             nightSensorStarted = true
                             sendNightIfChanged()
                         }
@@ -747,7 +754,7 @@ class AaSessionProbe(
                         val discoveryConfig = (config.previewDiscovery ?: AaServiceDiscovery.configFromSettings(context, preview = config.preview))
                             .copy(carbitSpeech = false)
                         phoneMediaAudio = discoveryConfig.phoneMediaAudio
-                        val response = AaServiceDiscovery.build(discoveryConfig)
+                        val response = AaServiceDiscovery.build(discoveryConfig, bench)
                         Unit
                         Unit
                         channel.sendControlEncrypted(AaFraming.MSG_SERVICE_DISCOVERY_RESPONSE, response)
