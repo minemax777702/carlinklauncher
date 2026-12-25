@@ -264,7 +264,6 @@ public final class Dashboard extends Activity {
                     ((Button)v).setText("Поиск ГУ · " + seconds[index] + " с");
                 }).show();
         });
-        action(actions, "Уведомления · Приложения", false, view -> BannerApps.show(this));
         notificationAccess = action(actions, "Доступ к уведомлениям", false, view ->
                 startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         if (emulator) action(actions, "Отключить эмулятор", true, view -> {
