@@ -185,9 +185,6 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
 
     }
 
-    private fun discover(address: String? = null) {
-        if (host.isFinishing || host.isDestroyed) return
-        val radio=host.applicationContext.getSystemService(WifiManager::class.java)
     private var waitingWifi=false
     override fun onWindowFocusChanged(hasWindowFocus:Boolean){
         super.onWindowFocusChanged(hasWindowFocus)
@@ -196,6 +193,9 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
             if(host.applicationContext.getSystemService(WifiManager::class.java)?.isWifiEnabled==true) discover(requestAddress)
         }
     }
+    private fun discover(address: String? = null) {
+        if (host.isFinishing || host.isDestroyed) return
+        val radio=host.applicationContext.getSystemService(WifiManager::class.java)
         if (radio?.isWifiEnabled == false) {
             requestAddress=address; waitingWifi=true; host.startActivity(Intent(if(Build.VERSION.SDK_INT>=29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS))
             return
