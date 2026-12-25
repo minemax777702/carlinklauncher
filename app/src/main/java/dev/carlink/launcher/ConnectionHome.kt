@@ -131,10 +131,7 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
         root.addView(devices,row())
         val footer = LinearLayout(host).apply { isBaselineAligned=false }
         if (picker) footer.addView(pill("Назад"){ host.finish() },LinearLayout.LayoutParams(-1,-2))
-        else footer.addView(pill("Открыть карту и музыку"){
-            host.startActivity(Intent(host,CarPreviewActivity::class.java))
-        },LinearLayout.LayoutParams(-1,-2))
-        if(picker)root.addView(footer,row(14)) else root.addView(footer,1,row(10))
+        if(picker)root.addView(footer,row(14))
         usb.action.setOnClickListener {
             if (UsbLinkService.active) host.stopService(Intent(host,UsbLinkService::class.java))
             else if (UsbLinkService.findAccessory(manager) == null) {
@@ -191,14 +188,22 @@ class ConnectionHome(private val host: Activity, private val picker: Boolean = f
     private fun discover(address: String? = null) {
         if (host.isFinishing || host.isDestroyed) return
         val radio=host.applicationContext.getSystemService(WifiManager::class.java)
+    private var waitingWifi=false
+    override fun onWindowFocusChanged(hasWindowFocus:Boolean){
+        super.onWindowFocusChanged(hasWindowFocus)
+        if(hasWindowFocus && waitingWifi){
+            waitingWifi=false
+            if(host.applicationContext.getSystemService(WifiManager::class.java)?.isWifiEnabled==true) discover(requestAddress)
+        }
+    }
         if (radio?.isWifiEnabled == false) {
-            host.startActivity(Intent(Settings.Panel.ACTION_WIFI))
+            requestAddress=address; waitingWifi=true; host.startActivity(Intent(if(Build.VERSION.SDK_INT>=29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS))
             return
         }
         val permission=if(Build.VERSION.SDK_INT>=33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         if(host.checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED){
             requestAddress=address
-            host.requestPermissions(arrayOf(permission),42)
+            host.requestPermissions(if(Build.VERSION.SDK_INT in 31..32) arrayOf(permission,Manifest.permission.ACCESS_COARSE_LOCATION) else arrayOf(permission),42)
             return
         }
         permissionDenied=false
