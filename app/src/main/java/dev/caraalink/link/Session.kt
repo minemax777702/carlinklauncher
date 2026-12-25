@@ -90,15 +90,7 @@ internal class Session(
     }
 
     private fun channels(): (String) -> AdbTransport.StreamHandler? {
-        val pxc = PxcChannel({ status("CarbitLink: ГУ подключено") }, ::featureReply).apply {
-            if (context is dev.carlink.launcher.WifiLinkService) {
-                val prefs = context.getSharedPreferences("wireless", 0)
-                if (prefs.getInt("audioRoute", 0) == 2 && prefs.getBoolean("pxcExperiment", false)) {
-                    requestMusic = prefs.getBoolean("pxcMusic", false)
-                    disableAutoBt = prefs.getBoolean("pxcNoBt", false)
-                }
-            }
-        }
+        val pxc = PxcChannel({ status("CarbitLink: ГУ подключено") }, ::featureReply)
         if (context is dev.carlink.launcher.WifiLinkService) wirelessChannel = pxc
         val control = MirrorControlChannel(this)
         val data = MirrorDataChannel(this)
