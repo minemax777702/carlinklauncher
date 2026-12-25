@@ -192,7 +192,8 @@ object BannerApps {
         return p.getBoolean("app:$id", id != "ru.dublgis.dgismobile" && id != "ru.yandex.music" && p.getBoolean("new", true))
     }
 
-    @JvmStatic fun show(c: android.app.Activity) {
+    fun mount(host: android.widget.LinearLayout) {
+        val c=host.context
         val p = prefs(c)
         val box = android.widget.LinearLayout(c).apply { orientation = 1 }
         val search = android.widget.EditText(c).apply { hint = "Поиск приложений"; setSingleLine() }
@@ -210,9 +211,18 @@ object BannerApps {
         box.addView(count)
         box.addView(list, -1, 0)
         (list.layoutParams as android.widget.LinearLayout.LayoutParams).weight = 1f
-        val dialog = android.app.AlertDialog.Builder(c).setTitle("Уведомления · Приложения")
-            .setView(box).setPositiveButton("Готово", null).show()
-        dialog.window?.setLayout(-1, -1)
+        box.setBackgroundColor(0xff171f26.toInt())
+        for(v in listOf<android.widget.TextView>(search,system,future,count)){
+            v.setTextColor(-1)
+            v.setHintTextColor(0xffbbc9da.toInt())
+            v.textSize=16f
+        }
+        count.setPadding(0,pad/2,0,pad/2)
+        host.addView(box,-1,pad*28)
+        list.setOnTouchListener { v,event ->
+            if(event.actionMasked==0)v.parent.requestDisallowInterceptTouchEvent(true)
+            false
+        }
         data class Item(val id: String, val label: String, val sys: Boolean, val info: android.content.pm.ApplicationInfo)
         val pm = c.packageManager
         LauncherWorkers.submit {
@@ -227,8 +237,8 @@ object BannerApps {
                 val defaultValue = allowNew && app.id != "ru.dublgis.dgismobile" && app.id != "ru.yandex.music"
                 if ((snapshot["app:${app.id}"] as? Boolean) ?: defaultValue) enabledIds.add(app.id)
             }
-            c.runOnUiThread {
-                if (!dialog.isShowing || c.isDestroyed) return@runOnUiThread
+            android.os.Handler(android.os.Looper.getMainLooper()).post ui@{
+                if (!box.isAttachedToWindow || box.parent!==host) return@ui
                 var rows = apps
                 fun updateCount() { count.text = "Разрешено: " + enabledIds.size + " из " + apps.size }
                 val iconSize = (pad * 2).coerceAtLeast(1)
@@ -240,12 +250,15 @@ object BannerApps {
                 val thread = android.os.HandlerThread("BannerIcons", android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 thread.start()
                 val worker = android.os.Handler(thread.looper)
-                dialog.setOnDismissListener {
+                box.addOnAttachStateChangeListener(object:android.view.View.OnAttachStateChangeListener{
+                    override fun onViewAttachedToWindow(v:android.view.View){}
+                    override fun onViewDetachedFromWindow(v:android.view.View){
                     closed.set(true)
                     worker.removeCallbacksAndMessages(null)
                     thread.quit()
                     icons.evictAll()
-                }
+                    }
+                })
                 fun bindIcon(view: android.widget.Switch, item: Item) {
                     val key = item.id
                     requests.remove(view)?.set(false)
@@ -273,7 +286,7 @@ object BannerApps {
                             drawable.draw(android.graphics.Canvas(result))
                             result
                         }.getOrNull()?.also { icons.put(key, it) } ?: return@post
-                        c.runOnUiThread {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post ui@{
                             if (!closed.get() && view.tag == key) display(bitmap)
                         }
                     }
@@ -286,6 +299,8 @@ object BannerApps {
                         val item = rows[position]
                         val toggle = recycled as? android.widget.Switch ?: android.widget.Switch(c)
                         toggle.setOnCheckedChangeListener(null)
+                        toggle.setTextColor(-1)
+                        toggle.minimumHeight=pad*3
                         toggle.text = item.label
                         toggle.setPadding(0,pad/2,0,pad/2)
                         toggle.compoundDrawablePadding = pad
@@ -315,7 +330,9 @@ object BannerApps {
                 }
                 for (value in listOf(true,false)) {
                     val button = android.widget.Button(c)
-                    button.text = if (value) "Включить все" else "Отключить все"
+                    button.text = if (value) "Выбрать все" else "Отключить все"
+                    button.setTextColor(-1)
+                    button.setBackgroundColor(0xff29435c.toInt())
                     button.isAllCaps = false
                     button.setOnClickListener {
                         val edit = p.edit()
@@ -336,6 +353,6 @@ object BannerApps {
                 })
                 refresh()
             }
-        } ?: run { dialog.dismiss(); android.widget.Toast.makeText(c, "Повторите позже", android.widget.Toast.LENGTH_SHORT).show() }
+        } ?: run { host.removeView(box); android.widget.Toast.makeText(c, "Повторите позже", android.widget.Toast.LENGTH_SHORT).show() }
     }
 }
