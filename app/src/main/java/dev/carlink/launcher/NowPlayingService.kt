@@ -58,7 +58,6 @@ class NowPlayingService : NotificationListenerService() {
             createdAt = SystemClock.elapsedRealtime(),
             canReply = reply != null,
             replyVersion = sbn.postTime,
-            automaticTest = sbn.packageName==packageName && sbn.tag==LauncherTestNotifications.AUTO_TAG
         )
         bannerListeners.toList().forEach { it(banner) }
     }
@@ -148,7 +147,6 @@ class NowPlayingService : NotificationListenerService() {
         val createdAt: Long,
         val canReply: Boolean = false,
         val replyVersion: Long = 0L,
-        val automaticTest: Boolean = false
     )
 
     private data class ReplyTarget(val pending:android.app.PendingIntent,val input:android.app.RemoteInput,val version:Long,val requiresUnlock:Boolean)
