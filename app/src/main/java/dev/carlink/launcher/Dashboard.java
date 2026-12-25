@@ -225,7 +225,7 @@ public final class Dashboard extends Activity {
         }
         if(!aa && !emulator){
         android.content.SharedPreferences prefsCar = getSharedPreferences("wireless", MODE_PRIVATE);
-        action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
+        bluetoothStatus=action(actions, "Bluetooth автомобиля · " + prefsCar.getString("btLabel", "Выбрать"), false, v -> {
             String target = prefsCar.getString("address", null);
             if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_STATUS);
