@@ -122,10 +122,15 @@ internal class MapsCheck(private val ctx:Context){
     }
     private var localLocationListener:android.location.LocationListener?=null
     private fun useLocation(location:android.location.Location,fromProvider:Boolean){
+        val ageNs=android.os.SystemClock.elapsedRealtimeNanos()-location.elapsedRealtimeNanos
+        if(ageNs !in 0L..30_000_000_000L)return
         if(fromProvider){
             providerLocation=android.location.Location(location)
         }
         val present=currentLocation
+        if(present!=null && present.hasAccuracy() && location.hasAccuracy() &&
+            location.accuracy>present.accuracy*2+20 &&
+            location.elapsedRealtimeNanos-present.elapsedRealtimeNanos<5_000_000_000L)return
         if(present==null || location.elapsedRealtimeNanos>=present.elapsedRealtimeNanos){
             currentLocation=android.location.Location(location)
             acceptSpeed(location)
@@ -146,9 +151,9 @@ internal class MapsCheck(private val ctx:Context){
         val providers=if(fine)listOf(android.location.LocationManager.GPS_PROVIDER,android.location.LocationManager.NETWORK_PROVIDER)
             else listOf(android.location.LocationManager.NETWORK_PROVIDER)
         for(provider in providers)runCatching{
-            if(manager.isProviderEnabled(provider)){
+            if(provider in manager.allProviders){
                 manager.getLastKnownLocation(provider)?.let{useLocation(it,false)}
-                manager.requestLocationUpdates(provider,1000L,0f,listener,handler.looper)
+                manager.requestLocationUpdates(provider,if(provider=="gps")1000L else 5000L,0f,listener,handler.looper)
             }
         }.onFailure{android.util.Log.w("CarLinkMaps","GPS смартфона: $provider",it)}
     }
@@ -2395,17 +2400,23 @@ internal class MapsCheck(private val ctx:Context){
                                         app.onAppResume(callback("Активация"){
                                             app.getManager("app",callback("Менеджер"){value->
                                                 manager=value?.get() as IAppManager
-                                                val locationManager=ctx.getSystemService(android.location.LocationManager::class.java)
-                                                val packageName=Dashboard.mapPackage(ctx)
-                                                val fine=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_FINE_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
-                                                val background=ctx.packageManager.checkPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,packageName)==android.content.pm.PackageManager.PERMISSION_GRANTED
-                                                handler.postDelayed({
-                                                    if(connection===owner && !receivedLocation)android.util.Log.w("CarLinkMaps","Навигатор не передал данные геолокации за 15 секунд")
-                                                },15000)
-                                                runCatching { manager?.startLocationUpdates(object:IOnDoneCallback.Stub(){
-                                                    override fun onSuccess(response:Bundleable?){}
-                                                    override fun onFailure(error:Bundleable){android.util.Log.w("CarLinkMaps","GPS: "+(error.get() as? FailureResponse)?.stackTrace)}
-                                                }) }.onFailure{android.util.Log.w("CarLinkMaps","GPS",it)}
+                                                val source=manager
+                                                if(source!=null){
+                                                    var attempts=0
+                                                    val subscribe=object:Runnable{
+                                                        override fun run(){
+                                                            if(connection!==owner || manager!==source)return
+                                                            val fix=providerLocation
+                                                            if(fix==null || android.os.SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos>20_000_000_000L){
+                                                                if(attempts>0)runCatching{source.stopLocationUpdates(silentDone())}
+                                                                runCatching{source.startLocationUpdates(silentDone())}
+                                                                attempts++
+                                                            }else attempts=0
+                                                            handler.postDelayed(this,if(attempts>=3)60000L else 15000L)
+                                                        }
+                                                    }
+                                                    subscribe.run()
+                                                }
                                                 refresh={
                                                     if(busy)again=true else {
                                                     busy=true
