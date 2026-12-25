@@ -91,7 +91,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
         encoded(java.nio.ByteBuffer.wrap(data), isConfig, isKey)
 
     @Synchronized fun encoded(source: java.nio.ByteBuffer, isConfig: Boolean, isKey: Boolean) {
-        if (!isConfig) dev.carlink.launcher.HuTrace.video(true,source.remaining(),0L)
+
         if (!source.hasRemaining()) return
         if (isConfig) {
             val data = ByteArray(source.remaining()).also { source.get(it) }
