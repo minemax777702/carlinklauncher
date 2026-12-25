@@ -344,17 +344,6 @@ class CockpitPanel(context: Context) : LinearLayout(context) {
         }
     }
 
-    private val telemetry by lazy {
-        TextView(context).apply {
-            gravity=Gravity.CENTER
-            textSize=13f
-            setTextColor(0xffc4deef.toInt())
-            background=rounded(0xf2141e27.toInt(),12)
-            isClickable=true
-        }
-    }
-    private var sampleTime=0L
-    private var sampleFrames=0L
 
     private var nextRamSample = 0L
     private var cachedRam = 0L
