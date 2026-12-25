@@ -50,7 +50,7 @@ class SocketTransport(
     }
 
     override fun stop(reason: String) {
-        dev.carlink.launcher.HuTrace.note("TCP stop caller="+Throwable().stackTrace.getOrNull(1)?.methodName)
+
         if (!running.compareAndSet(true, false)) return
         listening = false
         logger.log("stopping: $reason")
@@ -94,11 +94,11 @@ class SocketTransport(
             val input = stream.socket.getInputStream()
             while (true) {
                 val n = input.read(buf)
-                if (n < 0) { dev.carlink.launcher.HuTrace.note("TCP EOF port=$port localClosed=${stream.closed}"); break }
+                if (n < 0) break
                 synchronized(dispatch) { handler.onData(stream, buf.copyOf(n)) }
             }
         } catch (e: Exception) {
-            dev.carlink.launcher.HuTrace.note("TCP read port=$port localClosed=${stream.closed} ${e.javaClass.simpleName}")
+
             reason = "read failed on tcp:$port: ${e.message}"
         }
         logger.log(reason)
@@ -164,7 +164,7 @@ class SocketTransport(
                 }
             } catch (_: InterruptedException) {
             } catch (e: IOException) {
-                dev.carlink.launcher.HuTrace.note("TCP write id=$localId ${e.javaClass.simpleName}")
+
                 logger.log("write failed on stream $localId: ${e.message}")
                 close()
             }
@@ -175,7 +175,7 @@ class SocketTransport(
         @Synchronized internal fun enqueue(data: ByteArray, interval: Long, pull: Boolean) {
             if (closed) return
             if (data.size > 8 * 1024 * 1024) {
-                dev.carlink.launcher.HuTrace.note("TCP oversized id=$localId bytes=${data.size}")
+
                 close()
                 return
             }
@@ -185,11 +185,11 @@ class SocketTransport(
                 while (pendingBytes + data.size > 16 * 1024 * 1024 || queue.remainingCapacity() == 0) {
                     if (!delayed) {
                         delayed = true
-                        dev.carlink.launcher.HuTrace.note("TCP pressure id=$localId port=${socket.localPort} packets=${queue.size} bytes=$pendingBytes")
+
                     }
                     val remaining = limit - System.nanoTime()
                     if (remaining <= 0L) {
-                        dev.carlink.launcher.HuTrace.note("TCP stalled 750ms id=$localId bytes=$pendingBytes")
+
                         close()
                         return
                     }
@@ -201,7 +201,7 @@ class SocketTransport(
                         return
                     }
                 }
-                if (delayed) dev.carlink.launcher.HuTrace.note("TCP recovered id=$localId")
+
                 queue.add(Packet(data, interval, pull))
                 pendingBytes += data.size
             }
@@ -214,7 +214,7 @@ class SocketTransport(
         @Synchronized fun close() {
             if (closed) return
             closed = true
-            dev.carlink.launcher.HuTrace.note("TCP close id=$localId caller="+Throwable().stackTrace.getOrNull(1)?.methodName)
+
             queue.clear()
             writer.interrupt()
             runCatching { socket.close() }
