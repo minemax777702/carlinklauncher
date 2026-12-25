@@ -99,6 +99,9 @@ open class LinkLab : Activity() {
 }
 
 class WifiAudio : Service() {
+    private fun musicConfig(packetBytes: Int): ByteArray =
+        """{"type":4,"sampleRate":48000,"channel":2,"format":3,"maxDataSize":$packetBytes,"cacheTime":500}""".toByteArray()
+
     private var savedVolume = 0
     private var closing = false
     @Synchronized private fun quietPhone() {
@@ -150,7 +153,8 @@ class WifiAudio : Service() {
                 try {
                     LinkProbe.denied=false
                     LinkProbe.ack = latch
-                    check(p.sendP2C(0x20090, """{"type":4,"sampleRate":48000,"channel":2,"format":3}""".toByteArray()))
+                    val packetBytes = 3840
+                    check(p.sendP2C(0x20090, musicConfig(packetBytes)))
                     if (!latch.await(2, TimeUnit.SECONDS)) {
                         LinkProbe.record("Нет ответа 0x20091 за 2 с")
                         if (!force || LinkProbe.channel !== p) return@Thread
@@ -168,7 +172,7 @@ class WifiAudio : Service() {
                     audio.startRecording()
                     LinkProbe.record("Захват MEDIA запущен")
                     HuTrace.note("PCM rate=${audio.sampleRate} channels=${audio.channelCount} encoding=${audio.audioFormat} force=$force")
-                    val buf = ByteArray(3840)
+                    val buf = ByteArray(packetBytes)
                     var tested=false
                     var silent=0
                     var sent=0; var skipped=0; var signal=0
