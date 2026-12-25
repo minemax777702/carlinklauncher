@@ -95,6 +95,30 @@ class PxcChannel(
         buffers[stream.localId] = buf
     }
 
+    internal var requestMusic = false
+    internal var disableAutoBt = false
+
+    private fun musicReply(body: ByteArray): ByteArray {
+        if (!requestMusic && !disableAutoBt) return ByteArray(0)
+        return runCatching {
+            require(body.size in 2..8192)
+            val source = org.json.JSONObject(String(body, Charsets.UTF_8))
+            val reply = org.json.JSONObject()
+            for (key in listOf("music", "autoChangeToBT", "tts", "talkie", "vr")) {
+                val value = source.opt(key)
+                if (value is Boolean) reply.put(key, value)
+            }
+            require(reply.has("music") && reply.has("autoChangeToBT"))
+            if (requestMusic) reply.put("music", true)
+            if (disableAutoBt) reply.put("autoChangeToBT", false)
+            dev.carlink.launcher.HuTrace.note("0x10021 music=${reply.optBoolean("music")} autoChangeToBT=${reply.optBoolean("autoChangeToBT")}")
+            reply.toString().toByteArray()
+        }.getOrElse {
+            dev.carlink.launcher.HuTrace.note("0x10020: неизвестный формат, пустой ответ")
+            ByteArray(0)
+        }
+    }
+
     private fun handle(stream: MirrorStream, cmd: Int, extra: Int, body: ByteArray) {
         dev.carlink.launcher.HuTrace.pxc(cmd, body)
         dev.carlink.launcher.LinkProbe.receive(this, cmd, body)
@@ -125,6 +149,7 @@ class PxcChannel(
                 }
                 stream.write(head(cmd + 1, clientInfoReply(), 0))
             }
+            cmd == 0x10020 -> stream.write(head(0x10021, musicReply(body), 0))
             needsReply(cmd) -> stream.write(head(cmd + 1, replyBody(cmd) ?: ByteArray(0), 0))
         }
     }
