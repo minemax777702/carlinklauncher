@@ -128,7 +128,12 @@ class SocketTransport(
             val interval = packet.interval
             if (interval == 0L) return
             val now = System.nanoTime()
-            val budget = minOf(interval / 2, if (packet.pull) 4_000_000L else 12_000_000L)
+            // Do not add pacing latency to frames already delayed by the wireless link.
+            val budget = when {
+                queue.isNotEmpty() || packet.ageMs() >= 4L -> 0L
+                packet.pull -> minOf(interval / 4, 1_000_000L)
+                else -> minOf(interval / 4, 4_000_000L)
+            }
             val remaining = deadline - now
             val waitNs = if (previousInterval == interval && remaining in 1L..interval) {
                 minOf(remaining, (budget - (now - packet.created)).coerceAtLeast(0L))
