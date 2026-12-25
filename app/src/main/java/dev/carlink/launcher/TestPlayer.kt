@@ -111,6 +111,7 @@ internal class TestPlayer(private val box: LinearLayout) {
         var index = start
         var sent = 0
         var lost = 0
+        val gaps = if (p != null) PcmGapMeter("test") else null
         HuTrace.note("TEST start id=${owner.id} mode=${names[mode]} tune=$tune frame=$start")
         val data = ByteArray(3840)
         val notes = if (tune == 0) intArrayOf(60,64,67,71,69,67,64,62,57,60,64,67,65,64,62,55)
@@ -154,7 +155,7 @@ internal class TestPlayer(private val box: LinearLayout) {
                 if (p != null) {
                     check(LinkProbe.channel === p) { "Канал ГУ потерян или заменён" }
                     check(!LinkProbe.denied) { "ГУ отклонило звук" }
-                    if (p.sendP2C(0x60000030,data.copyOf())) sent++ else lost++
+                    if (checkNotNull(gaps).record(p.sendP2C(0x60000030,data.copyOf()), data.size)) sent++ else lost++
                     deadline = maxOf(deadline + 20000000L, System.nanoTime())
                     java.util.concurrent.TimeUnit.NANOSECONDS.sleep(deadline - System.nanoTime())
                 } else {
@@ -173,6 +174,7 @@ internal class TestPlayer(private val box: LinearLayout) {
                 if (index >= 1000) { if (!repeat) break; index = 0 }
             }
         } finally {
+            gaps?.finish()
             HuTrace.note("TEST end id=${owner.id} frame=$index queued=$sent rejected=$lost output=${track?.routedDevice?.type} interrupted=${owner.isInterrupted}")
             track?.release()
             if (opened) {

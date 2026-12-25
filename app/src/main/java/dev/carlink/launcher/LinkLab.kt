@@ -238,6 +238,7 @@ class WifiAudio : Service() {
 
         val sendPacket = recoveringSender(p, packetBytes)
         val nextPacket = bufferedReader(queue, dropped)
+        val gaps = PcmGapMeter("capture")
         val sender = Thread({
             var sent = 0
             var skipped = 0
@@ -249,7 +250,7 @@ class WifiAudio : Service() {
                     if (!active() || Thread.currentThread().isInterrupted) break
                     val audible = data.any { it.toInt() != 0 }
                     silent = if (audible) 0 else silent + 1
-                    if (sendPacket(data)) sent++ else skipped++
+                    if (gaps.record(sendPacket(data), data.size)) sent++ else skipped++
                     if (!tested && sent >= 5 && audible) {
                         tested = true
                         if (soundPrefs.getBoolean("pcmMute", true)) quietPhone()
@@ -261,6 +262,7 @@ class WifiAudio : Service() {
             } catch (e: Exception) {
                 HuTrace.note("PCM TX: ${e.javaClass.simpleName}")
             } finally {
+                gaps.finish()
                 HuTrace.note("PCM end sent=$sent skipped=$skipped dropped=${dropped.get()}")
             }
         }, "CarLinkPCM-TX")
@@ -432,5 +434,41 @@ class WifiAudio : Service() {
         worker?.interrupt()
         projection?.stop()
         super.onDestroy()
+    }
+}
+
+internal class PcmGapMeter(private val source: String) {
+    private var expected = 0L
+    private var rejects = 0
+    private var count = 0
+    private var total = 0L
+    private var peak = 0L
+
+    fun record(accepted: Boolean, bytes: Int): Boolean {
+        val now = android.os.SystemClock.elapsedRealtimeNanos()
+        if (!accepted) {
+            if (expected == 0L) expected = now
+            rejects++
+            return false
+        }
+        measure(now, false)
+        expected = now + bytes * 1_000_000_000L / 192_000L
+        rejects = 0
+        return true
+    }
+
+    private fun measure(now: Long, open: Boolean) {
+        if (expected == 0L) return
+        val gap = (now - expected).coerceAtLeast(0L)
+        if (gap < 10_000_000L) return
+        count++
+        total += gap
+        peak = maxOf(peak, gap)
+        HuTrace.note("PCM gap source=$source durationMs=${gap / 1_000_000L} rejected=$rejects open=$open")
+    }
+
+    fun finish() {
+        measure(android.os.SystemClock.elapsedRealtimeNanos(), true)
+        HuTrace.note("PCM gaps source=$source count=$count totalMs=${total / 1_000_000L} maxMs=${peak / 1_000_000L}")
     }
 }
