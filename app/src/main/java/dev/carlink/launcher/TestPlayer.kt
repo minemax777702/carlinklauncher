@@ -27,7 +27,7 @@ internal class TestPlayer(private val box: LinearLayout) {
         box.addView(label)
         button("Выход: Wi-Fi PCM") {}
             .apply { setOnClickListener {
-                stop()
+                stop("route_change")
                 route = (route + 1) % names.size
                 text = "Выход: " + names[route]
             } }
@@ -48,26 +48,27 @@ internal class TestPlayer(private val box: LinearLayout) {
             })
         })
         label.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewDetachedFromWindow(v: View) { stop() }
+            override fun onViewDetachedFromWindow(v: View) { stop("view_detached") }
             override fun onViewAttachedToWindow(v: View) {}
         })
     }
 
     private fun state(value: Int) {
-        session?.setPlaybackState(PlaybackState.Builder().setActions(566L or 32L)
+        session?.setPlaybackState(PlaybackState.Builder().setActions(566L or PlaybackState.ACTION_STOP)
             .setState(value, frame * 20L, if (value == 3) 1f else 0f).build())
     }
-    private fun pause() {
+    private fun pause(reason: String = "ui_pause") {
+        job?.let { HuTrace.note("TEST request id=${it.id} reason=$reason frame=$frame") }
         job?.interrupt(); job = null
         state(2); label.text = "Пауза"
     }
-    private fun stop() {
-        pause(); frame = 0
+    private fun stop(reason: String = "ui_stop") {
+        pause(reason); frame = 0
         session?.release(); session = null
         label.text = "Остановлено"
     }
-    private fun next() {
-        stop(); song = 1 - song; play()
+    private fun next(reason: String = "ui_next") {
+        stop(reason); song = 1 - song; play()
     }
     private fun play() {
         if (job != null) return
@@ -77,10 +78,10 @@ internal class TestPlayer(private val box: LinearLayout) {
         if (session == null) session = MediaSession(ctx, "CarLinkTest").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = play()
-                override fun onPause() = pause()
-                override fun onStop() = stop()
-                override fun onSkipToNext() = next()
-                override fun onSkipToPrevious() = next()
+                override fun onPause() = pause("session_pause")
+                override fun onStop() = stop("session_stop")
+                override fun onSkipToNext() = next("session_next")
+                override fun onSkipToPrevious() = next("session_previous")
             }, Handler(Looper.getMainLooper()))
             isActive = true
         }
@@ -89,13 +90,17 @@ internal class TestPlayer(private val box: LinearLayout) {
         job = Thread({
             val owner = Thread.currentThread()
             var result = "Завершено"
+            var reason = "completed"
             try {
                 synchronized(lock) {
                     if (!owner.isInterrupted) render(mode, tune, start, owner)
+                    if (owner.isInterrupted) reason = "interrupted"
                 }
             } catch (_: InterruptedException) {
-            } catch (e: Exception) { HuTrace.note("TEST error ${e.javaClass.simpleName}"); result = e.message ?: "Ошибка воспроизведения" }
-            label.post { if (job === owner) { stop(); label.text = result } }
+                reason = "interrupted"
+            } catch (e: Exception) { reason = "error:${e.javaClass.simpleName}:${if (e is IllegalStateException) e.message?.take(100) else e.stackTrace.firstOrNull()?.lineNumber}"; result = e.message ?: "Ошибка воспроизведения" }
+            HuTrace.note("TEST termination id=${owner.id} reason=$reason")
+            label.post { if (job === owner) { job = null; stop(); label.text = result } }
         }, "CarLinkTone").also { it.start() }
     }
 
@@ -106,7 +111,7 @@ internal class TestPlayer(private val box: LinearLayout) {
         var index = start
         var sent = 0
         var lost = 0
-        HuTrace.note("TEST start mode=${names[mode]} tune=$tune frame=$start")
+        HuTrace.note("TEST start id=${owner.id} mode=${names[mode]} tune=$tune frame=$start")
         val data = ByteArray(3840)
         val notes = if (tune == 0) intArrayOf(60,64,67,71,69,67,64,62,57,60,64,67,65,64,62,55)
                     else intArrayOf(65,69,72,76,74,72,69,67,64,67,71,74,72,69,67,64)
@@ -147,13 +152,15 @@ internal class TestPlayer(private val box: LinearLayout) {
                     }
                 }
                 if (p != null) {
-                    check(LinkProbe.channel === p && !LinkProbe.denied) { "ГУ отключено или звук отклонён" }
+                    check(LinkProbe.channel === p) { "Канал ГУ потерян или заменён" }
+                    check(!LinkProbe.denied) { "ГУ отклонило звук" }
                     if (p.sendP2C(0x60000030,data.copyOf())) sent++ else lost++
                     deadline = maxOf(deadline + 20000000L, System.nanoTime())
                     java.util.concurrent.TimeUnit.NANOSECONDS.sleep(deadline - System.nanoTime())
                 } else {
                     val audio = checkNotNull(track)
-                    check(audio.write(data,0,data.size) == data.size) { "Ошибка AudioTrack" }
+                    val written = audio.write(data,0,data.size)
+                    check(written == data.size) { "AudioTrack write=$written expected=${data.size}" }
                 }
                 if (index % 250 == 0) HuTrace.note("TEST frame=$index queued=$sent rejected=$lost output=${track?.routedDevice?.type}")
                 index++
@@ -166,7 +173,7 @@ internal class TestPlayer(private val box: LinearLayout) {
                 if (index >= 1000) { if (!repeat) break; index = 0 }
             }
         } finally {
-            HuTrace.note("TEST end queued=$sent rejected=$lost output=${track?.routedDevice?.type} interrupted=${owner.isInterrupted}")
+            HuTrace.note("TEST end id=${owner.id} frame=$index queued=$sent rejected=$lost output=${track?.routedDevice?.type} interrupted=${owner.isInterrupted}")
             track?.release()
             if (opened) {
                 runCatching { p?.sendP2C(0x200d0, """{"type":4}""".toByteArray()) }
