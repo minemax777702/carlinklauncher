@@ -142,7 +142,7 @@ internal class FrameRelay(private val requestKey: () -> Unit, private val firstF
 
     private fun send(target: MirrorStream, data: ByteArray) {
         fun writeVideo(bytes: ByteArray) {
-            dev.carlink.launcher.HuTrace.video(false,bytes.size,target.backlogAgeMs())
+
             if (target is SocketTransport.SocketStream) target.enqueue(bytes, minimumGapNs, pull)
             else target.write(bytes)
         }
