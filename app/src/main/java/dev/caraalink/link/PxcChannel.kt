@@ -26,12 +26,12 @@ class PxcChannel(
     private val channelOf = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
     override fun onOpen(stream: MirrorStream) {
-        dev.carlink.launcher.HuTrace.packet("PxcChannel_Open",stream.localId,0)
+
         buffers[stream.localId] = ByteArray(0)
     }
 
     override fun onClose(stream: MirrorStream) {
-        dev.carlink.launcher.HuTrace.packet("PxcChannel_Close",stream.localId,0)
+
         buffers.remove(stream.localId)
         val channel = channelOf.remove(stream.localId)
         if (channel == P2C_CHANNEL && p2cStream === stream) {
@@ -111,16 +111,16 @@ class PxcChannel(
             require(reply.has("music") && reply.has("autoChangeToBT"))
             if (requestMusic) reply.put("music", true)
             if (disableAutoBt) reply.put("autoChangeToBT", false)
-            dev.carlink.launcher.HuTrace.note("0x10021 music=${reply.optBoolean("music")} autoChangeToBT=${reply.optBoolean("autoChangeToBT")}")
+
             reply.toString().toByteArray()
         }.getOrElse {
-            dev.carlink.launcher.HuTrace.note("0x10020: неизвестный формат, пустой ответ")
+
             ByteArray(0)
         }
     }
 
     private fun handle(stream: MirrorStream, cmd: Int, extra: Int, body: ByteArray) {
-        dev.carlink.launcher.HuTrace.pxc(cmd, body)
+
         dev.carlink.launcher.LinkProbe.receive(this, cmd, body)
         if (channelOf[stream.localId] == null) {
             channelOf[stream.localId] = cmd
@@ -167,7 +167,7 @@ class PxcChannel(
         .toString().toByteArray(Charsets.UTF_8)
 
     private fun head(cmd: Int, body: ByteArray, extra: Int): ByteArray {
-        dev.carlink.launcher.HuTrace.pxc(cmd,body,true)
+
         val total = 16 + body.size
         return ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(cmd).putInt(total).putInt(cmd xor total).putInt(extra).put(body).array()
