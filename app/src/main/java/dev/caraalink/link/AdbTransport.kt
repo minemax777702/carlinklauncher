@@ -3,7 +3,7 @@ package dev.caraalink.link
 
 import android.os.Process
 import android.util.Log
-import dev.caraalink.diagnostics.DiagnosticLogger
+
 import dev.caraalink.usb.UsbAccessoryConnection
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class AdbTransport(
     private val conn: UsbAccessoryConnection,
-    private val logger: DiagnosticLogger,
+
     private val handlerFor: (service: String) -> StreamHandler?,
     private val onClosed: (reason: String) -> Unit,
 ) : CarTransport {
@@ -195,7 +195,7 @@ class AdbTransport(
         watchdog?.interrupt()
         outgoing.clear()
         streams.values.toList().forEach { runCatching { it.closedByRemote() } }
-        logger.log("Transport stopped: $reason")
+
         onClosed(reason)
     }
 
@@ -204,10 +204,10 @@ class AdbTransport(
         repeat(50) { attempt ->
             try {
                 synchronized(writeLock) { conn.output.write(ByteArray(24)); conn.output.flush() }
-                logger.log("zero kick sent (attempt ${attempt + 1}), waiting for CNXN")
+
                 return true
             } catch (e: IOException) {
-                logger.log("zero kick attempt ${attempt + 1} failed: ${e.message}")
+
                 try { Thread.sleep(20) } catch (_: InterruptedException) { return false } // stopped mid-retry
             }
         }
@@ -266,7 +266,7 @@ class AdbTransport(
                 // Values per libjadbd TransportBase::handleConn (claude/roadmap.md).
                 val isNew = (arg0 == VERSION || arg0 == VERSION_SKIP_CHECKSUM) && arg1 != 0x1000
                 maxData = if (isNew) arg1.coerceIn(1024, 1024 * 1024) else 4096
-                logger.log("CNXN from head unit v=0x${Integer.toHexString(arg0)} maxdata=$arg1 '${ascii(payload)}'")
+
                 // Old streams belong to the previous connection.
                 streams.values.toList().forEach { it.closedByRemote() }
                 sendPacket(CMD_CNXN, if (isNew) VERSION_SKIP_CHECKSUM else VERSION, maxData, BANNER)
@@ -275,13 +275,13 @@ class AdbTransport(
                 val service = ascii(payload).trimEnd('\u0000')
                 val handler = handlerFor(service)
                 if (handler == null) {
-                    logger.log("OPEN '$service' remote=$arg0 -> refused")
+
                     sendPacket(CMD_CLSE, 0, arg0, EMPTY)
                     return
                 }
                 val stream = Stream(nextLocalId.getAndIncrement(), arg0, service, handler)
                 streams[stream.localId] = stream
-                logger.log("OPEN '$service' remote=$arg0 -> local=${stream.localId}")
+
                 sendPacket(CMD_OKAY, stream.localId, arg0, EMPTY)
                 handler.onOpen(stream)
             }
@@ -296,18 +296,18 @@ class AdbTransport(
                     stream.handler.onData(stream, payload)
                 } catch (e: Exception) {
                     Log.e(TAG, "handler for ${stream.service} threw", e)
-                    logger.log("handler ${stream.service} threw: $e")
+
                 }
             }
             CMD_OKAY -> streams[arg1]?.takeIf { it.remoteId == arg0 }?.onRemoteOkay()
             CMD_CLSE -> {
                 val stream = streams[arg1]
                 if (stream != null) {
-                    logger.log("CLSE '${stream.service}' local=${stream.localId}")
+
                     stream.closedByRemote()
                 }
             }
-            else -> logger.log("unhandled ADB cmd 0x${Integer.toHexString(cmd)}")
+
         }
     }
 
@@ -327,7 +327,7 @@ class AdbTransport(
                 conn.output.flush()
             }
         } catch (e: IOException) {
-            logger.log("write failed: ${e.message}")
+
             fail("write failed: ${e.message}")
         }
     }
